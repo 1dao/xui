@@ -1,0 +1,66 @@
+#include "chat_view.h"
+
+#include <math.h>
+
+static const float margin = 16;
+static const float history_width = 272;
+
+static const codua_control_spec controls[CODUA_CONTROL_COUNT] = {
+    [CODUA_EDITOR] = {CODUA_MULTILINE, "", NULL, 65536, true, false},
+    [CODUA_SEND] = {CODUA_BUTTON, "发送", NULL, 0, true, false},
+    [CODUA_MODELS] = {CODUA_CHOICES, "", NULL, 0, true, true},
+    [CODUA_SEARCH] = {CODUA_FIELD, "", "搜索会话或工作区", 240, true, true},
+    [CODUA_ARCHIVE] = {CODUA_BUTTON, "归档", NULL, 0, true, true},
+    [CODUA_ACTIONS] = {CODUA_BUTTON, "会话操作", NULL, 0, true, false},
+    [CODUA_RENAME] = {CODUA_FIELD, "", NULL, 240, false, true},
+    [CODUA_RENAME_SAVE] = {CODUA_BUTTON, "保存名称", NULL, 0, false, true},
+    [CODUA_RENAME_CANCEL] = {CODUA_BUTTON, "取消", NULL, 0, false, true},
+};
+
+const codua_control_spec *codua_chat_controls(void) { return controls; }
+
+bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
+                      xui_select_fn select_chat, void *context)
+{
+    const xui_color foreground = {239, 246, 255, 255};
+    const xui_color secondary = {169, 188, 211, 255};
+    const xui_rect unset = {0};
+    xui_widget_id caption = xui_add_label(ui, XUI_ROOT, (xui_rect){margin, 8, history_width, 32},
+        "历史会话", 19, foreground);
+    xui_widget_id new_button = xui_add_button(ui, XUI_ROOT, (xui_rect){190, 9, 98, 30},
+        "新对话", new_chat, context, NULL);
+    view->heading = xui_add_label(ui, XUI_ROOT, unset, "选择一条会话或新建对话", 19, foreground);
+    view->activity = xui_add_label(ui, XUI_ROOT, unset, "", 14, secondary);
+    view->history = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, select_chat, context, NULL);
+    view->transcript = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, NULL, NULL, NULL);
+    return caption != XUI_INVALID_WIDGET && new_button != XUI_INVALID_WIDGET &&
+        view->heading != XUI_INVALID_WIDGET && view->activity != XUI_INVALID_WIDGET &&
+        view->history != XUI_INVALID_WIDGET && view->transcript != XUI_INVALID_WIDGET;
+}
+
+void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
+                       xui_rect boxes[CODUA_CONTROL_COUNT])
+{
+    const float x = CODUA_CONVERSATION_X;
+    const float right = width - margin;
+    const float chat_width = fmaxf(0, right - x);
+    const float composer = height - margin - 64;
+
+    xui_resize(ui, width, height);
+    xui_set_bounds(ui, view->history, (xui_rect){margin, CODUA_HISTORY_TOP, history_width,
+        fmaxf(0, height - CODUA_HISTORY_TOP - margin)});
+    xui_set_bounds(ui, view->heading, (xui_rect){x, 8, fmaxf(0, chat_width - 212), 32});
+    xui_set_bounds(ui, view->activity, (xui_rect){x, 42, fmaxf(0, chat_width - 96), 24});
+    xui_set_bounds(ui, view->transcript, (xui_rect){x, CODUA_TRANSCRIPT_TOP, chat_width,
+        fmaxf(0, composer - CODUA_TRANSCRIPT_TOP - margin)});
+
+    boxes[CODUA_EDITOR] = (xui_rect){x, composer, fmaxf(0, chat_width - 72 - margin), 64};
+    boxes[CODUA_SEND] = (xui_rect){right - 72, composer, 72, 64};
+    boxes[CODUA_SEARCH] = (xui_rect){margin, 47, 200, 27};
+    boxes[CODUA_ARCHIVE] = (xui_rect){222, 47, 66, 27};
+    boxes[CODUA_MODELS] = (xui_rect){right - 200, 11, 200, 28};
+    boxes[CODUA_ACTIONS] = (xui_rect){right - 86, 43, 86, 25};
+    boxes[CODUA_RENAME] = (xui_rect){x, 43, fmaxf(0, chat_width - 142), 25};
+    boxes[CODUA_RENAME_SAVE] = (xui_rect){right - 134, 43, 72, 25};
+    boxes[CODUA_RENAME_CANCEL] = (xui_rect){right - 54, 43, 54, 25};
+}

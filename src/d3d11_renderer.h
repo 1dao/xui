@@ -1,0 +1,31 @@
+#ifndef XUI_D3D11_RENDERER_H
+#define XUI_D3D11_RENDERER_H
+
+#include "ui.h"
+#include <dxgi.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct xui_d3d11_renderer xui_d3d11_renderer;
+
+/* The device needs D3D11_CREATE_DEVICE_BGRA_SUPPORT. The host owns the swap
+ * chain and presentation. Unbind before resizing or replacing the surface. */
+HRESULT xui_d3d11_create(IDXGIDevice *device, xui_d3d11_renderer **out);
+void xui_d3d11_destroy(xui_d3d11_renderer *renderer);
+HRESULT xui_d3d11_bind_target(xui_d3d11_renderer *renderer, IDXGISurface *surface, float dpi);
+void xui_d3d11_unbind_target(xui_d3d11_renderer *renderer);
+HRESULT xui_d3d11_draw(xui_d3d11_renderer *renderer, const xui_ui *ui);
+HRESULT xui_d3d11_measure_text(xui_d3d11_renderer *renderer, const char *text, float size, xui_point *extent);
+
+/* Upload a copy of premultiplied RGBA8 data. Source rects use texture pixels.
+ * Detach the texture from any widgets before destroying it. */
+HRESULT xui_d3d11_create_texture(xui_d3d11_renderer *renderer, const void *pixels, size_t byte_count,
+                                 uint32_t width, uint32_t height, uint32_t pitch, xui_texture *out);
+void xui_d3d11_destroy_texture(xui_texture texture);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

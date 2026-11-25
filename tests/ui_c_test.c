@@ -1,0 +1,206 @@
+#include "ui.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(expr) do { \
+    if (!(expr)) { fprintf(stderr, "C API check failed at line %d: %s\n", __LINE__, #expr); exit(1); } \
+} while (0)
+
+typedef struct {
+    xui_ui *ui;
+    xui_widget_id tree;
+    int clicks, selections, tree_rows;
+    int textures;
+    xui_color button, override;
+    xui_rect clip;
+} fixture;
+
+static void set_clip(void *context, xui_rect clip)
+{
+    ((fixture *)context)->clip = clip;
+}
+
+static void fill(void *context, xui_rect bounds, xui_color color)
+{
+    fixture *test = context;
+    if (bounds.y == 60 && bounds.width == 64) {
+        if (bounds.x == 0) test->button = color;
+        if (bounds.x == 74) test->override = color;
+    }
+}
+
+static bool measure(void *context, const char *text, float size, xui_point *extent)
+{
+    CHECK(context && strcmp(text, "Click") == 0);
+    *extent = (xui_point){size * 5, size};
+    return true;
+}
+
+static void draw_texture(void *context, xui_texture texture, xui_rect source, xui_rect bounds)
+{
+    fixture *test = context;
+    CHECK(texture == &test->textures && source.x == 2 && source.width == 8);
+    CHECK(bounds.x == 12 && bounds.y == 98 && bounds.width == 24 && bounds.height == 16);
+    CHECK(test->clip.x == 12 && test->clip.height == 16);
+    ++test->textures;
+}
+
+static void draw_text(void *context, xui_rect bounds, const char *text, float size,
+                      xui_color color, xui_text_alignment alignment)
+{
+    fixture *test = context;
+    (void)bounds;
+    (void)size;
+    (void)color;
+    if (alignment == XUI_TEXT_LEADING) {
+        ++test->tree_rows;
+        CHECK(test->clip.x == 8 && test->clip.width == 112 && test->clip.height == 48);
+    } else {
+        CHECK(strcmp(text, "Click") == 0);
+    }
+}
+
+static void click(void *context)
+{
+    ++((fixture *)context)->clicks;
+}
+
+static void select_node(void *context, const char *id, const char *label)
+{
+    fixture *test = context;
+    ++test->selections;
+    CHECK(strcmp(id, "child") == 0);
+    CHECK(xui_set_tree_nodes(test->ui, test->tree, NULL, 0, false));
+    CHECK(strcmp(label, "子节点") == 0);
+}
+
+static unsigned key(xui_ui *ui, xui_input_type type, xui_key code, unsigned modifiers, bool repeat)
+{
+    const xui_input_event event = {.type = type, .modifiers = modifiers, .data.key = {code, repeat}};
+    return xui_dispatch_input(ui, &event);
+}
+
+static bool input_handler(void *context, const xui_input_event *event)
+{
+    unsigned *received = context;
+    if (event->type == XUI_INPUT_KEY_UP && event->data.key.code == XUI_KEY_C &&
+        event->modifiers == XUI_MOD_CONTROL) *received |= 1;
+    else if (event->type == XUI_INPUT_TEXT && strcmp(event->data.text, "你好") == 0) *received |= 2;
+    else if (event->type == XUI_INPUT_POINTER_DOWN && event->data.pointer.button == XUI_POINTER_SECONDARY) *received |= 4;
+    else if (event->type == XUI_INPUT_SCROLL && event->data.scroll.x == 3 && event->data.scroll.y == 0) *received |= 8;
+    else return false;
+    return true;
+}
+
+static void test_input(void)
+{
+    fixture test = {.ui = xui_create((xui_color){0, 0, 0, 255})};
+    CHECK(test.ui);
+    xui_resize(test.ui, 240, 120);
+    const xui_widget_id button = xui_add_button(test.ui, XUI_ROOT, (xui_rect){0, 0, 90, 30},
+        "Click", click, &test, NULL);
+    const xui_tree_node nodes[] = {{"parent", "父节点", 0, false}, {"child", "子节点", 1, false}};
+    test.tree = xui_add_tree(test.ui, XUI_ROOT, (xui_rect){0, 40, 180, 24}, nodes, 2, select_node, &test, NULL);
+    CHECK(test.tree != XUI_INVALID_WIDGET && button != XUI_INVALID_WIDGET);
+    const unsigned handled = XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
+    CHECK(key(test.ui, XUI_INPUT_KEY_DOWN, XUI_KEY_TAB, 0, false) == handled);
+    CHECK(xui_focused_widget(test.ui) == button);
+    CHECK(key(test.ui, XUI_INPUT_KEY_DOWN, XUI_KEY_ENTER, 0, false) == handled);
+    CHECK(key(test.ui, XUI_INPUT_KEY_DOWN, XUI_KEY_ENTER, 0, true) == handled && test.clicks == 1);
+    CHECK(key(test.ui, XUI_INPUT_KEY_DOWN, XUI_KEY_TAB, XUI_MOD_SHIFT, false) == handled);
+    CHECK(xui_focused_widget(test.ui) == test.tree);
+    CHECK(key(test.ui, XUI_INPUT_KEY_DOWN, XUI_KEY_HOME, 0, false) == handled);
+    CHECK(key(test.ui, XUI_INPUT_KEY_DOWN, XUI_KEY_RIGHT, 0, false) == handled);
+    CHECK(key(test.ui, XUI_INPUT_KEY_DOWN, XUI_KEY_DOWN, 0, false) == handled);
+    CHECK(test.selections == 0);
+    CHECK(key(test.ui, XUI_INPUT_KEY_DOWN, XUI_KEY_ENTER, 0, false) == handled && test.selections == 1);
+
+    CHECK(xui_focus(test.ui, button));
+    unsigned received = 0;
+    CHECK(xui_set_input_handler(test.ui, button, input_handler, &received));
+    CHECK(key(test.ui, XUI_INPUT_KEY_UP, XUI_KEY_C, XUI_MOD_CONTROL, false) == handled);
+    xui_input_event event = {.type = XUI_INPUT_TEXT, .data.text = "你好"};
+    CHECK(xui_dispatch_input(test.ui, &event) == handled);
+    event = (xui_input_event){.type = XUI_INPUT_POINTER_DOWN, .data.pointer = {{8, 8}, XUI_POINTER_SECONDARY}};
+    CHECK(xui_dispatch_input(test.ui, &event) == handled && test.clicks == 1);
+    event = (xui_input_event){.type = XUI_INPUT_SCROLL, .data.scroll = {{8, 8}, 3, 0}};
+    CHECK(xui_dispatch_input(test.ui, &event) == handled && received == 15);
+    event = (xui_input_event){.type = XUI_INPUT_POINTER_DOWN, .data.pointer = {{8, 8}, XUI_POINTER_PRIMARY}};
+    CHECK(xui_dispatch_input(test.ui, &event) == (handled | XUI_INPUT_CAPTURE));
+    event.type = XUI_INPUT_FOCUS_LOST;
+    CHECK(xui_dispatch_input(test.ui, &event) == XUI_INPUT_REDRAW);
+    CHECK(xui_focused_widget(test.ui) == XUI_INVALID_WIDGET);
+    event = (xui_input_event){.type = XUI_INPUT_POINTER_UP, .data.pointer = {{8, 8}, XUI_POINTER_PRIMARY}};
+    CHECK(!(xui_dispatch_input(test.ui, &event) & XUI_INPUT_HANDLED) && test.clicks == 1);
+    xui_destroy(test.ui);
+}
+
+int main(void)
+{
+    const xui_color black = {0, 0, 0, 255};
+    fixture test = {.ui = xui_create(black)};
+    CHECK(test.ui);
+    xui_resize(test.ui, 160, 120);
+    const xui_widget_id panel = xui_add_panel(test.ui, XUI_ROOT, (xui_rect){8, 8, 112, 48}, black);
+    CHECK(panel != XUI_INVALID_WIDGET);
+    const xui_tree_node invalid[] = {{"first", "第一行", 1, false}};
+    const xui_tree_node duplicates[] = {{"p", "父节点", 0, true}, {"p", "重复", 1, false}};
+    const xui_tree_node nodes[] = {
+        {"p", "父节点", 0, false}, {"child", "子节点", 1, false},
+        {"last", "末尾", 0, false}, {"overflow", "超出裁剪区", 0, false},
+    };
+    CHECK(xui_add_tree(test.ui, panel, (xui_rect){0, 0, 150, 96}, invalid, 1, NULL, NULL, NULL)
+        == XUI_INVALID_WIDGET);
+    test.tree = xui_add_tree(test.ui, panel, (xui_rect){0, 0, 150, 96}, nodes, 4, select_node, &test, NULL);
+    CHECK(test.tree != XUI_INVALID_WIDGET);
+    CHECK(!xui_set_tree_nodes(test.ui, test.tree, duplicates, 2, false));
+    CHECK(xui_add_button(test.ui, XUI_ROOT, (xui_rect){0, 60, 64, 32}, "Click", click, &test, NULL)
+        != XUI_INVALID_WIDGET);
+    const xui_button_style button = xui_default_button_style();
+    CHECK(xui_add_button(test.ui, XUI_ROOT, (xui_rect){74, 60, 64, 32}, "Click", NULL, NULL, &button)
+        != XUI_INVALID_WIDGET);
+    const xui_widget_id image = xui_add_image(test.ui, XUI_ROOT, (xui_rect){12, 98, 24, 16},
+        &test.textures, (xui_rect){2, 0, 8, 8});
+    CHECK(image != XUI_INVALID_WIDGET);
+    xui_ui *other = xui_create(black);
+    CHECK(other);
+    xui_theme theme = xui_get_theme(test.ui);
+    theme.button.normal.r = 210;
+    CHECK(xui_set_theme(test.ui, &theme));
+    theme.tree.row_height = 0;
+    CHECK(!xui_set_theme(test.ui, &theme));
+    CHECK(xui_get_theme(test.ui).button.normal.r == 210);
+    CHECK(xui_get_theme(other).button.normal.r == button.normal.r);
+    xui_destroy(other);
+
+    CHECK(!xui_pointer_down(test.ui, (xui_point){125, 20}));
+    CHECK(xui_pointer_down(test.ui, (xui_point){20, 20}));
+    CHECK(xui_pointer_up(test.ui, (xui_point){20, 20}));
+    CHECK(xui_refresh_tree_nodes(test.ui, test.tree, nodes, 4, NULL));
+    const xui_renderer renderer = {&test, set_clip, fill, draw_text, measure, draw_texture};
+    const xui_renderer minimal = {&test, set_clip, fill, draw_text, NULL, NULL};
+    xui_point extent;
+    CHECK(!xui_measure_text(&minimal, "Click", 12, &extent));
+    CHECK(xui_measure_text(&renderer, "Click", 12, &extent) && extent.x == 60 && extent.y == 12);
+    xui_draw(test.ui, &renderer);
+    CHECK(test.tree_rows == 2);
+    CHECK(test.button.r == 210 && test.override.r == button.normal.r);
+    CHECK(test.textures == 1);
+    CHECK(xui_set_image(test.ui, image, NULL, (xui_rect){0}));
+    xui_draw(test.ui, &renderer);
+    CHECK(test.textures == 1);
+    CHECK(xui_set_theme(test.ui, NULL));
+    CHECK(xui_get_theme(test.ui).button.normal.r == button.normal.r);
+    CHECK(xui_pointer_down(test.ui, (xui_point){55, 44}));
+    CHECK(xui_pointer_up(test.ui, (xui_point){55, 44}));
+    CHECK(test.selections == 1);
+    CHECK(xui_pointer_down(test.ui, (xui_point){8, 64}));
+    CHECK(xui_pointer_up(test.ui, (xui_point){8, 64}));
+    CHECK(test.clicks == 1);
+    xui_destroy(test.ui);
+    test_input();
+    puts("PASS pure C xui API");
+    return 0;
+}

@@ -1,0 +1,1071 @@
+#include "d3d11_renderer.h"
+#include "chat_view.h"
+#include "ui.hpp"
+#include "win32_input.h"
+
+#include <commctrl.h>
+#include <d2d1.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <shellapi.h>
+#include <windowsx.h>
+#include <wrl/client.h>
+
+#include <cmath>
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <unordered_map>
+
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+constexpr wchar_t window_class[] = L"xui.demo";
+constexpr xui::Color background{20, 27, 39};
+constexpr xui::Color foreground{239, 246, 255};
+constexpr xui::Color secondary{169, 188, 211};
+constexpr xui::ButtonStyle button_style{};
+constexpr xui::TreeStyle tree_style{};
+
+void check(HRESULT result, const char* operation)
+{
+    if (FAILED(result)) {
+        char message[160];
+        std::snprintf(message, sizeof(message), "%s failed (0x%08lX)", operation,
+                      static_cast<unsigned long>(result));
+        throw std::runtime_error(message);
+    }
+}
+
+void verify(bool condition, const char* message)
+{
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+struct Pixels {
+    UINT width;
+    UINT height;
+    float scale;
+    std::vector<std::uint32_t> bgra;
+
+    std::uint32_t rgb_at(xui::Point point) const
+    {
+        const auto x = static_cast<UINT>(point.x * scale);
+        const auto y = static_cast<UINT>(point.y * scale);
+        verify(x < width && y < height, "Pixel sample is outside the target");
+        return bgra[static_cast<std::size_t>(y) * width + x] & 0x00FFFFFF;
+    }
+};
+
+std::uint32_t rgb(xui::Color color)
+{
+    return (color.r << 16) | (color.g << 8) | color.b;
+}
+
+std::wstring wide_text(std::string_view utf8)
+{
+    if (utf8.empty()) return {};
+    const auto size = static_cast<int>(utf8.size());
+    const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), size, nullptr, 0);
+    verify(length > 0, "Invalid UTF-8 in xui data");
+    std::wstring wide(length, L'\0');
+    verify(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), size, wide.data(), length) == length,
+        "Could not decode UTF-8");
+    return wide;
+}
+
+std::string utf8_text(std::wstring_view wide)
+{
+    if (wide.empty()) return {};
+    const auto size = static_cast<int>(wide.size());
+    const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), size,
+        nullptr, 0, nullptr, nullptr);
+    verify(bytes > 0, "Could not encode UTF-8");
+    std::string text(bytes, '\0');
+    verify(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), size,
+        text.data(), bytes, nullptr, nullptr) == bytes, "Could not encode UTF-8");
+    return text;
+}
+
+struct History {
+    std::vector<xui::TreeNode> groups;
+    std::vector<std::wstring> profiles;
+    std::unordered_map<std::string, std::string> flags;
+};
+
+History history_nodes(std::istream& input)
+{
+    std::string line;
+    verify(std::getline(input, line) && line == "xui-history-2", "Invalid Codua history header");
+    History result;
+    while (std::getline(input, line)) {
+        if (line == "xui-history-end") break;
+        if (line.compare(0, 2, "M\t") == 0) {
+            result.profiles.push_back(wide_text(line.substr(2)));
+            continue;
+        }
+        const auto end = line.find('\t', 2);
+        verify(line.size() >= 4 && line[1] == '\t' && end != std::string::npos, "Invalid Codua history row");
+        const auto field = line.substr(2, end - 2);
+        std::string label = line.substr(end + 1);
+        if (line[0] == 'G') {
+            result.groups.push_back({"g:" + field, std::move(label), {}, true});
+        } else {
+            verify(line[0] == 'S' && !result.groups.empty() && !field.empty() && field.size() % 2 == 0
+                    && field.find_first_not_of("0123456789abcdef") == std::string::npos,
+                "Invalid Codua history session ID");
+            const auto separator = label.find('\t');
+            verify(separator != std::string::npos, "Missing Codua session flags");
+            result.flags.emplace(field, label.substr(0, separator));
+            result.groups.back().children.push_back({"s:" + field,
+                label.substr(separator + 1), {}});
+        }
+    }
+    verify(!input.bad() && (input.eof() || line == "xui-history-end"), "Could not read Codua history");
+    return result;
+}
+
+class Demo {
+public:
+    explicit Demo(bool self_test, std::filesystem::path history_path = {}, bool chat_test = false)
+        : self_test_(self_test), chat_test_(chat_test), history_path_(std::move(history_path))
+    {
+        if (!history_path_.empty()) {
+            history_stop_path_ = history_path_;
+            history_stop_path_ += L".stop";
+            history_selection_path_ = history_path_;
+            history_selection_path_ += L".select";
+            history_preview_path_ = history_path_;
+            history_preview_path_ += L".preview";
+            history_stream_path_ = history_path_;
+            history_stream_path_ += L".stream";
+            history_cancel_path_ = history_path_;
+            history_cancel_path_ += L".cancel";
+            std::ifstream input(history_path_, std::ios::binary);
+            history_ = history_nodes(input);
+            verify(codua_chat_build(&chat_, ui_.native_handle(), [](void* context) noexcept {
+                auto& app = *static_cast<Demo*>(context);
+                try {
+                    if (app.history_pending_.empty()) app.request_history("new");
+                } catch (...) { app.chat_error_ = std::current_exception(); }
+            }, [](void* context, const char* id, const char*) noexcept {
+                auto& app = *static_cast<Demo*>(context);
+                const std::string_view row(id);
+                if (row.substr(0, 2) != "s:") return;
+                try {
+                    if (app.history_pending_.empty()) app.request_history(row.substr(2));
+                    else app.history_queued_ = row.substr(2);
+                } catch (...) { app.chat_error_ = std::current_exception(); }
+            }, this), "Could not build shared chat controls");
+            refresh_history_tree();
+            return;
+        }
+
+        const auto panel = ui_.add_panel(xui::Ui::root, {24, 24, 272, 182}, {34, 45, 61});
+        ui_.add_label(panel, {20, 14, 232, 36}, "xui 控件演示", 27, foreground);
+        counter_ = ui_.add_label(panel, {20, 60, 232, 27}, "点击次数  0", 17, secondary);
+        ui_.add_button(panel, {20, 108, 144, 42}, "增加一次", [this] {
+            ui_.set_text(counter_, "点击次数  " + std::to_string(++clicks_));
+        }, button_style);
+
+        const auto history = ui_.add_panel(xui::Ui::root, {316, 24, 332, 256}, {34, 45, 61});
+        ui_.add_label(history, {16, 8, 300, 32}, "历史会话", 20, foreground);
+        selection_ = ui_.add_label(xui::Ui::root, {24, 225, 272, 32}, "请选择一个节点", 16, secondary);
+        ui_.add_tree(history, {16, 48, 300, 192}, {
+            {"work", "工作区", {
+                {"planning", "项目计划", {{"requirements", "需求整理", {}}, {"review", "方案评审", {}}}},
+                {"debug", "调试记录", {}},
+                {"theme", "配色调整", {}},
+                {"release", "发布检查", {}},
+                {"feature", "功能迭代", {}},
+                {"notes", "会议纪要", {}},
+                {"search", "搜索索引", {}},
+                {"tests", "测试记录", {}},
+                {"archive", "归档会话", {}},
+            }, true},
+            {"personal", "个人项目", {{"journal", "开发日志", {}}, {"reading", "阅读笔记", {}}}},
+        }, [this](std::string_view id, std::string_view label) {
+            selected_node_ = id;
+            ++selections_;
+            ui_.set_text(selection_, "已选  " + std::string(label));
+        }, tree_style);
+    }
+
+    ~Demo()
+    {
+        if (window_) {
+            DestroyWindow(window_);
+        }
+    }
+
+    void initialize(HINSTANCE instance)
+    {
+        WNDCLASSW window_info{};
+        window_info.hInstance = instance;
+        window_info.lpszClassName = window_class;
+        window_info.lpfnWndProc = window_proc;
+        window_info.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        verify(RegisterClassW(&window_info) != 0, "RegisterClassW failed");
+
+        constexpr DWORD style = WS_OVERLAPPEDWINDOW;
+        const UINT dpi = GetDpiForSystem();
+        const bool history = !history_path_.empty();
+        RECT size{0, 0, MulDiv(history ? 956 : 672, dpi, 96), MulDiv(history ? 630 : 304, dpi, 96)};
+        verify(AdjustWindowRectExForDpi(&size, style, FALSE, 0, dpi), "AdjustWindowRectExForDpi failed");
+        verify(CreateWindowExW(0, window_class, history ? L"Codua 历史会话" : L"xui", style, CW_USEDEFAULT, CW_USEDEFAULT,
+            size.right - size.left, size.bottom - size.top, nullptr, nullptr, instance, this) != nullptr,
+            "CreateWindowExW failed");
+        if (history) {
+            const auto* specs = codua_chat_controls();
+            for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
+                controls_[i] = create_control(instance, specs[i]);
+            }
+            for (const auto& name : history_.profiles) {
+                SendMessageW(controls_[CODUA_MODELS], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+            }
+            SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 0, 0);
+            layout_composer();
+            verify(SetTimer(window_, 1, 80, nullptr) != 0, "Could not monitor the Codua history window");
+        }
+
+        constexpr UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        HRESULT result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+            nullptr, 0, D3D11_SDK_VERSION, device_.GetAddressOf(), nullptr, d3d_context_.GetAddressOf());
+        if (FAILED(result)) {
+            result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
+                nullptr, 0, D3D11_SDK_VERSION, device_.ReleaseAndGetAddressOf(), nullptr,
+                d3d_context_.ReleaseAndGetAddressOf());
+        }
+        check(result, "D3D11CreateDevice");
+
+        ComPtr<IDXGIDevice> dxgi_device;
+        check(device_.As(&dxgi_device), "Get DXGI device");
+        ComPtr<IDXGIAdapter> adapter;
+        check(dxgi_device->GetAdapter(adapter.GetAddressOf()), "Get DXGI adapter");
+        ComPtr<IDXGIFactory2> factory;
+        check(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf())), "Get DXGI factory");
+
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        check(factory->CreateSwapChainForHwnd(device_.Get(), window_, &desc, nullptr, nullptr,
+            swap_chain_.GetAddressOf()), "Create D3D11 swap chain");
+        check(factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER), "Configure swap chain window");
+        xui_d3d11_renderer* renderer = nullptr;
+        check(xui_d3d11_create(dxgi_device.Get(), &renderer), "Initialize Direct2D and DirectWrite");
+        renderer_.reset(renderer);
+    }
+
+    int run(int show)
+    {
+        ShowWindow(window_, show);
+        MSG message{};
+        BOOL result;
+        while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        verify(result != -1, "GetMessageW failed");
+        return static_cast<int>(message.wParam);
+    }
+
+    void run_self_test()
+    {
+        constexpr xui::Point button{48, 136};
+        constexpr xui::Point outside{16, 12};
+        const auto clip = ui_.add_panel(xui::Ui::root, {30, 218, 24, 24}, {24, 64, 31});
+        ui_.add_panel(clip, {16, 0, 30, 24}, {178, 52, 48});
+
+        auto before = capture();
+        verify(before.rgb_at(outside) == rgb(background), "Background pixel mismatch");
+        verify(before.rgb_at(button) == rgb(button_style.normal), "Button was not rendered");
+        verify(before.rgb_at({50, 222}) == 0xB23430 && before.rgb_at({58, 222}) == rgb(background),
+            "Child painting escaped its parent clip");
+        unsigned text_pixels = 0;
+        for (int y = 43; y < 68; ++y) {
+            // Sample past the Latin prefix so it cannot satisfy the heading check.
+            for (int x = 94; x < 225; ++x) {
+                const auto color = before.rgb_at({static_cast<float>(x), static_cast<float>(y)});
+                text_pixels += (color & 0x00FF0000) >= 0x00900000;
+            }
+        }
+        verify(text_pixels > 100, "UTF-8 heading did not produce visible glyphs");
+
+        send_pointer(WM_MOUSEMOVE, button);
+        verify(capture().rgb_at(button) == rgb(button_style.hover), "Hover color mismatch");
+        send_pointer(WM_LBUTTONDOWN, button);
+        verify(capture().rgb_at(button) == rgb(button_style.pressed), "Pressed color mismatch");
+        send_pointer(WM_LBUTTONUP, outside);
+        verify(clicks_ == 0, "Releasing outside triggered the button");
+        send_pointer(WM_LBUTTONDOWN, button);
+        send_pointer(WM_LBUTTONUP, button);
+        verify(clicks_ == 1, "Button click was not dispatched");
+
+        const auto updated = capture();
+        bool counter_changed = false;
+        for (int y = 84; y < 111 && !counter_changed; ++y) {
+            for (int x = 44; x < 170 && !counter_changed; ++x) {
+                const xui::Point sample{static_cast<float>(x), static_cast<float>(y)};
+                counter_changed = before.rgb_at(sample) != updated.rgb_at(sample);
+            }
+        }
+        verify(counter_changed, "The updated counter did not reach the render target");
+
+        RECT size{};
+        GetWindowRect(window_, &size);
+        verify(SetWindowPos(window_, nullptr, 0, 0, size.right - size.left + 48, size.bottom - size.top,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE), "Resize test window");
+        const auto resized = capture();
+        verify(resized.width == before.width + 48 && resized.rgb_at(button) == rgb(button_style.hover),
+            "Drawing did not survive swap chain resize");
+        check(swap_chain_->Present(0, 0), "Present resized swap chain");
+        run_tree_self_test();
+        run_input_self_test();
+    }
+
+    int run_history_self_test()
+    {
+        verify(!history_.groups.empty() && draw(), "History test needs a saved conversation");
+        click({120, CODUA_HISTORY_TOP + 36});
+        verify(!history_pending_.empty(), "History window did not request a conversation");
+        return run(SW_HIDE);
+    }
+
+private:
+    static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
+    {
+        if (message == WM_NCCREATE) {
+            const auto* create = reinterpret_cast<CREATESTRUCTW*>(lparam);
+            auto* app = static_cast<Demo*>(create->lpCreateParams);
+            app->window_ = window;
+            SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
+        }
+        auto* app = reinterpret_cast<Demo*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (app) {
+            try {
+                return app->handle_message(message, wparam, lparam);
+            } catch (const std::exception& error) {
+                app->report_error(error.what());
+                app->window_failed_ = true;
+                PostQuitMessage(1);
+                return 0;
+            }
+        }
+        return DefWindowProcW(window, message, wparam, lparam);
+    }
+
+    LRESULT handle_message(UINT message, WPARAM wparam, LPARAM lparam)
+    {
+        LRESULT input_result = 0;
+        const bool handled = xui_win32_input_message(&input_, window_, message, wparam, lparam,
+            [](void* context, const xui_input_event* event) noexcept -> unsigned {
+                auto& app = *static_cast<Demo*>(context);
+                try {
+                    const auto result = app.ui_.dispatch_input(*event);
+                    if (result & XUI_INPUT_REDRAW) InvalidateRect(app.window_, nullptr, FALSE);
+                    if (!(result & XUI_INPUT_HANDLED) && event->type == XUI_INPUT_KEY_DOWN &&
+                        event->data.key.code == XUI_KEY_ESCAPE && !app.history_path_.empty()) {
+                        PostMessageW(app.window_, WM_CLOSE, 0, 0);
+                        return result | XUI_INPUT_HANDLED;
+                    }
+                    return result;
+                } catch (...) {
+                    app.chat_error_ = std::current_exception();
+                    return XUI_INPUT_HANDLED;
+                }
+            }, this, &input_result);
+        if (auto error = std::exchange(chat_error_, {})) std::rethrow_exception(error);
+        if (handled) return input_result;
+
+        switch (message) {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_SIZE:
+            if (controls_[CODUA_EDITOR]) layout_composer();
+            InvalidateRect(window_, nullptr, FALSE);
+            return 0;
+        case WM_COMMAND:
+            if (controls_[CODUA_SEND] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEND] && HIWORD(wparam) == BN_CLICKED) {
+                if (generating_) stop_prompt();
+                else send_prompt();
+                return 0;
+            }
+            if (controls_[CODUA_SEARCH] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEARCH] && HIWORD(wparam) == EN_CHANGE) {
+                refresh_history_tree();
+                return 0;
+            }
+            if (controls_[CODUA_ARCHIVE] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_ARCHIVE] && HIWORD(wparam) == BN_CLICKED) {
+                archive_view_ = !archive_view_;
+                SetWindowTextW(controls_[CODUA_ARCHIVE], archive_view_ ? L"历史" : L"归档");
+                refresh_history_tree();
+                return 0;
+            }
+            if (controls_[CODUA_ACTIONS] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_ACTIONS] && HIWORD(wparam) == BN_CLICKED) {
+                history_actions();
+                return 0;
+            }
+            if (controls_[CODUA_RENAME_SAVE] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_RENAME_SAVE] && HIWORD(wparam) == BN_CLICKED) {
+                save_rename();
+                return 0;
+            }
+            if (controls_[CODUA_RENAME_CANCEL] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_RENAME_CANCEL] && HIWORD(wparam) == BN_CLICKED) {
+                show_rename(false);
+                InvalidateRect(window_, nullptr, FALSE);
+                return 0;
+            }
+            return DefWindowProcW(window_, message, wparam, lparam);
+        case WM_GETMINMAXINFO:
+            if (history_path_.empty()) {
+                return DefWindowProcW(window_, message, wparam, lparam);
+            }
+            if (const UINT dpi = GetDpiForWindow(window_)) {
+                auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
+                limits->ptMinTrackSize.x = MulDiv(800, dpi, 96);
+                limits->ptMinTrackSize.y = MulDiv(300, dpi, 96);
+            }
+            return 0;
+        case WM_DPICHANGED: {
+            const auto* suggested = reinterpret_cast<const RECT*>(lparam);
+            SetWindowPos(window_, nullptr, suggested->left, suggested->top,
+                suggested->right - suggested->left, suggested->bottom - suggested->top,
+                SWP_NOACTIVATE | SWP_NOZORDER);
+            InvalidateRect(window_, nullptr, FALSE);
+            return 0;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT paint{};
+            BeginPaint(window_, &paint);
+            EndPaint(window_, &paint);
+            if (!window_failed_ && swap_chain_ && draw()) {
+                check(swap_chain_->Present(1, 0), "Present D3D11 frame");
+            }
+            return 0;
+        }
+        case WM_TIMER:
+            if (!history_path_.empty()) {
+                if (GetFileAttributesW(history_path_.c_str()) == INVALID_FILE_ATTRIBUTES
+                    || GetFileAttributesW(history_stop_path_.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    PostMessageW(window_, WM_CLOSE, 0, 0);
+                } else if (!history_pending_.empty()) {
+                    if (!receive_history_preview(false) && generating_) receive_history_preview(true);
+                }
+            }
+            return 0;
+        case WM_DESTROY:
+            if (!history_path_.empty()) {
+                KillTimer(window_, 1);
+            }
+            PostQuitMessage(0);
+            return 0;
+        case WM_NCDESTROY: {
+            const auto window = window_;
+            window_ = nullptr;
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            return DefWindowProcW(window, message, wparam, lparam);
+        }
+        default:
+            return DefWindowProcW(window_, message, wparam, lparam);
+        }
+    }
+
+    void report_error(const char* message) const
+    {
+        std::fprintf(stderr, "%s\n", message);
+        if (!self_test_ && history_path_.empty()) {
+            MessageBoxA(window_, message, "xui", MB_OK | MB_ICONERROR);
+        }
+    }
+
+    float window_dpi() const { return static_cast<float>(GetDpiForWindow(window_)); }
+
+    void send_pointer(UINT message, xui::Point position)
+    {
+        const float scale = window_dpi() / 96.0f;
+        SendMessageW(window_, message, 0,
+            MAKELPARAM(std::lround(position.x * scale), std::lround(position.y * scale)));
+        verify(!window_failed_, "Window message failed");
+    }
+
+    void click(xui::Point position)
+    {
+        send_pointer(WM_LBUTTONDOWN, position);
+        send_pointer(WM_LBUTTONUP, position);
+    }
+
+    HWND create_control(HINSTANCE instance, const codua_control_spec& spec)
+    {
+        DWORD styles = WS_CHILD | WS_TABSTOP;
+        if (spec.visible) styles |= WS_VISIBLE;
+        const wchar_t* window_type = L"EDIT";
+        DWORD extended = 0;
+        switch (spec.kind) {
+        case CODUA_FIELD:
+            styles |= ES_AUTOHSCROLL;
+            extended = WS_EX_CLIENTEDGE;
+            break;
+        case CODUA_MULTILINE:
+            styles |= WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL;
+            extended = WS_EX_CLIENTEDGE;
+            break;
+        case CODUA_BUTTON:
+            window_type = L"BUTTON";
+            break;
+        case CODUA_CHOICES:
+            window_type = L"COMBOBOX";
+            styles |= CBS_DROPDOWNLIST;
+            break;
+        }
+        const auto label = wide_text(spec.label);
+        const HWND control = CreateWindowExW(extended, window_type, label.c_str(), styles,
+            0, 0, 0, 0, window_, nullptr, instance, nullptr);
+        verify(control, "Could not create a chat control");
+        SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+        if (spec.text_limit) SendMessageW(control, EM_SETLIMITTEXT, spec.text_limit, 0);
+        if (spec.placeholder) {
+            const auto placeholder = wide_text(spec.placeholder);
+            SendMessageW(control, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(placeholder.c_str()));
+        }
+        EnableWindow(control, spec.enabled);
+        return control;
+    }
+
+    void layout_composer()
+    {
+        RECT client{};
+        GetClientRect(window_, &client);
+        const float scale = window_dpi() / 96.0f;
+        xui_rect bounds[CODUA_CONTROL_COUNT]{};
+        codua_chat_layout(&chat_, ui_.native_handle(), client.right / scale, client.bottom / scale, bounds);
+        const auto pixel = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
+        for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
+            const auto& box = bounds[i];
+            const float height = i == CODUA_MODELS ? 300 : box.height;
+            MoveWindow(controls_[i], pixel(box.x), pixel(box.y), pixel(box.width), pixel(height), TRUE);
+        }
+    }
+
+    static std::wstring control_text(HWND control)
+    {
+        const int length = GetWindowTextLengthW(control);
+        std::wstring value(length + 1, L'\0');
+        value.resize(GetWindowTextW(control, value.data(), length + 1));
+        return value;
+    }
+
+    void refresh_history_tree()
+    {
+        const auto query = controls_[CODUA_SEARCH] ? control_text(controls_[CODUA_SEARCH]) : std::wstring{};
+        const auto matches = [&](std::string_view label) {
+            if (query.empty()) return true;
+            const auto wide = wide_text(label);
+            return FindStringOrdinal(FIND_FROMSTART, wide.c_str(), static_cast<int>(wide.size()),
+                query.c_str(), static_cast<int>(query.size()), TRUE) >= 0;
+        };
+        std::vector<xui::TreeNode> visible;
+        for (const auto& group : history_.groups) {
+            const bool group_matches = matches(group.label);
+            xui::TreeNode filtered{group.id, group.label, {}, true};
+            for (const auto& node : group.children) {
+                const auto& flags = history_.flags.at(node.id.substr(2));
+                if ((flags.find('a') != std::string::npos) != archive_view_) continue;
+                if (!group_matches && !matches(node.label)) continue;
+                filtered.children.push_back(node);
+                if (flags.find('p') != std::string::npos) filtered.children.back().label.insert(0, "[置顶] ");
+            }
+            if (!filtered.children.empty()) visible.push_back(std::move(filtered));
+        }
+        if (query.empty()) ui_.refresh_tree_nodes(chat_.history, std::move(visible), "s:" + history_current_);
+        else ui_.set_tree_nodes(chat_.history, std::move(visible));
+        if (window_) InvalidateRect(window_, nullptr, FALSE);
+    }
+
+    void history_actions()
+    {
+        const auto found = history_.flags.find(history_current_);
+        if (!history_pending_.empty() || found == history_.flags.end()) return;
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return;
+        AppendMenuW(menu, MF_STRING, 1, found->second.find('p') != std::string::npos ? L"取消置顶" : L"置顶");
+        AppendMenuW(menu, MF_STRING, 2, found->second.find('a') != std::string::npos ? L"移回历史" : L"归档");
+        AppendMenuW(menu, MF_STRING, 3, L"重命名");
+        RECT bounds{};
+        GetWindowRect(controls_[CODUA_ACTIONS], &bounds);
+        const auto chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, bounds.left, bounds.bottom,
+            0, window_, nullptr);
+        DestroyMenu(menu);
+        if (chosen == 3) show_rename(true);
+        else if (chosen) request_history(history_current_, {}, chosen == 1 ? "pin" : "archive");
+    }
+
+    void show_rename(bool editing)
+    {
+        ShowWindow(controls_[CODUA_ACTIONS], editing ? SW_HIDE : SW_SHOWNA);
+        for (const auto control : {controls_[CODUA_RENAME], controls_[CODUA_RENAME_SAVE], controls_[CODUA_RENAME_CANCEL]}) {
+            ShowWindow(control, editing ? SW_SHOWNA : SW_HIDE);
+        }
+        if (editing) {
+            SetWindowTextW(controls_[CODUA_RENAME], wide_text(current_title_).c_str());
+            SendMessageW(controls_[CODUA_RENAME], EM_SETSEL, 0, -1);
+            SetFocus(controls_[CODUA_RENAME]);
+        }
+    }
+
+    void save_rename()
+    {
+        if (!history_pending_.empty()) return;
+        const auto title = control_text(controls_[CODUA_RENAME]);
+        if (title.find_first_not_of(L" \t") != std::wstring::npos) {
+            request_history(history_current_, utf8_text(title), "rename");
+        }
+    }
+
+    void stop_prompt()
+    {
+        std::ofstream stop(history_cancel_path_, std::ios::binary);
+        stop.close();
+        verify(static_cast<bool>(stop), "Could not request cancellation");
+        SetWindowTextW(controls_[CODUA_SEND], L"停止中");
+        EnableWindow(controls_[CODUA_SEND], FALSE);
+    }
+
+    void send_prompt()
+    {
+        if (!history_pending_.empty() || history_current_.empty()) return;
+        const auto wide = control_text(controls_[CODUA_EDITOR]);
+        if (wide.find_first_not_of(L" \r\n\t") == std::wstring::npos) return;
+        request_history(history_current_, utf8_text(wide), "send");
+    }
+
+    void request_history(std::string_view token, std::string_view prompt = {}, std::string_view action = "open")
+    {
+        DeleteFileW(history_cancel_path_.c_str());
+        const auto profile = SendMessageW(controls_[CODUA_MODELS], CB_GETCURSEL, 0, 0) + 1;
+        std::ofstream request(history_selection_path_, std::ios::binary);
+        request << "XUI_SESSION " << token << ' ' << action << ' ' << profile << '\n'
+            << prompt << "\nXUI_REQUEST_END\n";
+        request.close();
+        verify(static_cast<bool>(request), "Could not request the conversation");
+        history_pending_ = token;
+        show_rename(false);
+        generating_ = action == "send";
+        EnableWindow(controls_[CODUA_SEND], generating_);
+        EnableWindow(controls_[CODUA_ACTIONS], FALSE);
+        if (generating_) {
+            EnableWindow(controls_[CODUA_EDITOR], FALSE);
+            EnableWindow(controls_[CODUA_MODELS], FALSE);
+            SetWindowTextW(controls_[CODUA_SEND], L"停止");
+            ui_.set_text(chat_.activity, "正在等待模型回复…");
+            InvalidateRect(window_, nullptr, FALSE);
+        }
+    }
+
+    bool receive_history_preview(bool streaming)
+    {
+        const auto& path = streaming ? history_stream_path_ : history_preview_path_;
+        std::ifstream file(path, std::ios::binary);
+        if (!file) return false;
+        std::string packet{std::istreambuf_iterator<char>(file), {}};
+        file.close();
+        constexpr std::string_view end = "xui-packet-end\n";
+        if (packet.size() < end.size() || packet.compare(packet.size() - end.size(), end.size(), end) != 0
+            || (streaming && packet == last_stream_)) return false;
+        std::istringstream input(packet);
+        std::string header, token, kind, resolved, title, status, line;
+        if (!std::getline(input, header) || header != "xui-preview-2"
+            || !std::getline(input, token) || token != history_pending_
+            || !std::getline(input, kind) || (streaming ? kind != "stream" : kind != "sent" && kind != "idle")
+            || !std::getline(input, resolved)
+            || !std::getline(input, title) || title.compare(0, 2, "T\t") != 0
+            || !std::getline(input, status) || status.compare(0, 2, "I\t") != 0) {
+            return false;
+        }
+        std::vector<xui::TreeNode> rows;
+        while (std::getline(input, line) && line.compare(0, 2, "L\t") == 0) {
+            rows.push_back({std::to_string(rows.size()), line.substr(2), {}});
+        }
+        if (!input || input.eof() || line != "xui-preview-end") {
+            return false;
+        }
+        if (streaming) {
+            last_stream_ = std::move(packet);
+            ui_.set_text(chat_.heading, title.substr(2));
+            ui_.set_text(chat_.activity, status.substr(2));
+            ui_.set_tree_nodes(chat_.transcript, std::move(rows), true);
+            InvalidateRect(window_, nullptr, FALSE);
+            if (chat_test_ && !test_stream_seen_ && last_stream_.find("模拟流式片段") != std::string::npos) {
+                stop_prompt();
+                test_stream_seen_ = true;
+            }
+            return true;
+        }
+
+        if (!DeleteFileW(path.c_str())) return false;
+        DeleteFileW(history_stream_path_.c_str());
+        last_stream_.clear();
+        generating_ = false;
+        history_pending_.clear();
+        if (kind == "sent") SetWindowTextW(controls_[CODUA_EDITOR], L"");
+        if (std::getline(input, line) && line != "xui-packet-end") {
+            input.seekg(-static_cast<std::streamoff>(line.size() + 1), std::ios::cur);
+            history_ = history_nodes(input);
+        }
+        if (history_current_ != resolved) {
+            if (!history_current_.empty()) drafts_[history_current_] = control_text(controls_[CODUA_EDITOR]);
+            const auto draft = drafts_.find(resolved);
+            SetWindowTextW(controls_[CODUA_EDITOR], resolved == "new" || draft == drafts_.end() ? L"" : draft->second.c_str());
+        } else if (resolved == "new" && kind == "idle" && status == "I\t") {
+            SetWindowTextW(controls_[CODUA_EDITOR], L"");
+        }
+        history_current_ = resolved;
+        const auto next = std::exchange(history_queued_, {});
+        if (!next.empty() && next != resolved) {
+            request_history(next);
+            return true;
+        }
+        current_title_ = title.substr(2);
+        ui_.set_text(chat_.heading, current_title_);
+        ui_.set_text(chat_.activity, status.substr(2));
+        ui_.set_tree_nodes(chat_.transcript, std::move(rows), kind == "sent");
+        refresh_history_tree();
+        SetWindowTextW(controls_[CODUA_SEND], L"发送");
+        EnableWindow(controls_[CODUA_EDITOR], TRUE);
+        EnableWindow(controls_[CODUA_SEND], TRUE);
+        EnableWindow(controls_[CODUA_MODELS], TRUE);
+        EnableWindow(controls_[CODUA_ACTIONS], history_.flags.find(history_current_) != history_.flags.end());
+        InvalidateRect(window_, nullptr, FALSE);
+        if (self_test_) {
+            verify_history_preview(kind, status);
+        }
+        return true;
+    }
+
+    void verify_history_preview(std::string_view kind, std::string_view status)
+    {
+        if (chat_test_) {
+            if (test_chat_stage_ == 0) {
+                ++test_chat_stage_;
+                verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
+                SetWindowTextW(controls_[CODUA_EDITOR], L"继续聊天测试");
+                SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_SEND]));
+                verify(generating_, "Composer did not submit the message");
+                return;
+            }
+            if (test_chat_stage_ == 6) {
+                ++test_chat_stage_;
+                verify(history_current_ == "new", "Could not create a blank conversation");
+                SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_ARCHIVE]));
+                SetWindowTextW(controls_[CODUA_SEARCH], L"");
+                SetWindowTextW(controls_[CODUA_EDITOR], L"新增会话测试");
+                send_prompt();
+                return;
+            }
+            const auto& flags = history_.flags.at(history_current_);
+            if (test_chat_stage_ == 1) {
+                ++test_chat_stage_;
+                verify(test_stream_seen_ && kind == "sent" && status.find("已停止") != std::string_view::npos,
+                    "The streamed turn did not stop and finish correctly");
+                verify(control_text(controls_[CODUA_EDITOR]).empty(), "The streamed turn did not clear the composer");
+                show_rename(true);
+                SetWindowTextW(controls_[CODUA_RENAME], L"重命名后的离线会话");
+                SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_RENAME_SAVE]));
+                return;
+            }
+            if (test_chat_stage_ == 2) {
+                ++test_chat_stage_;
+                verify(current_title_ == "重命名后的离线会话", "Rename did not update the title");
+                request_history(history_current_, {}, "pin");
+                return;
+            }
+            if (test_chat_stage_ == 3) {
+                ++test_chat_stage_;
+                verify(flags.find('p') != std::string::npos, "Pin did not refresh the history catalog");
+                request_history(history_current_, {}, "archive");
+                return;
+            }
+            if (test_chat_stage_ == 4) {
+                ++test_chat_stage_;
+                verify(flags.find('a') != std::string::npos, "Archive did not refresh the history catalog");
+                click({120, CODUA_HISTORY_TOP + 36});
+                verify(history_pending_.empty(), "Archived conversation remained in the history view");
+                SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_ARCHIVE]));
+                SetWindowTextW(controls_[CODUA_SEARCH], L"missing");
+                click({120, CODUA_HISTORY_TOP + 36});
+                verify(history_pending_.empty(), "An unmatched search still had an interactive row");
+                SetWindowTextW(controls_[CODUA_SEARCH], L"离线");
+                click({120, CODUA_HISTORY_TOP + 36});
+                verify(!history_pending_.empty(), "Archived matching conversation could not be opened");
+                return;
+            }
+            if (test_chat_stage_ == 5) {
+                ++test_chat_stage_;
+                request_history("new");
+                return;
+            }
+            verify(kind == "sent" && history_current_ != "new" && flags.find('a') == std::string::npos
+                && history_.flags.size() == 2, "The new conversation did not enter the live history catalog");
+        } else {
+            const auto pixels = capture();
+            unsigned text_pixels = 0;
+            for (float y = CODUA_TRANSCRIPT_TOP + 24; y < CODUA_TRANSCRIPT_TOP + 48; ++y) {
+                for (float x = CODUA_CONVERSATION_X + 24; x < CODUA_CONVERSATION_X + 260; ++x) {
+                    text_pixels += (pixels.rgb_at({x, y}) & 0x00FF0000) >= 0x00900000;
+                }
+            }
+            verify(text_pixels > 20, "Conversation text was not rendered");
+        }
+        std::puts("XUI_PREVIEW_READY");
+        PostMessageW(window_, WM_CLOSE, 0, 0);
+    }
+
+    void send_wheel(xui::Point position, int delta)
+    {
+        const float scale = window_dpi() / 96.0f;
+        POINT point{std::lround(position.x * scale), std::lround(position.y * scale)};
+        verify(ClientToScreen(window_, &point), "Convert wheel coordinates");
+        SendMessageW(window_, WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<short>(delta)),
+            MAKELPARAM(point.x, point.y));
+        verify(!window_failed_, "Wheel message failed");
+    }
+
+    void run_tree_self_test()
+    {
+        constexpr xui::Point planning_disclosure{364, 108};
+        constexpr xui::Point third_row{440, 132};
+        constexpr xui::Point selected_pixel{612, 126};
+        constexpr xui::Point top_row{440, 84};
+        constexpr xui::Point bottom_row{440, 252};
+
+        click(third_row);
+        verify(selected_node_ == "debug" && selections_ == 1, "A collapsed branch exposed its children");
+
+        send_pointer(WM_LBUTTONDOWN, planning_disclosure);
+        send_pointer(WM_LBUTTONUP, {400, planning_disclosure.y});
+        verify(selected_node_ == "debug" && selections_ == 1, "A drag from disclosure selected a node");
+        click(planning_disclosure);
+        verify(selections_ == 1, "Expanding a node emitted a selection");
+        click(third_row);
+        verify(selected_node_ == "requirements" && selections_ == 2, "Expanded node did not select its child");
+        verify(capture().rgb_at(selected_pixel) == rgb(tree_style.selected), "Selection highlight was not rendered");
+
+        click(planning_disclosure);
+        verify(selections_ == 2 && capture().rgb_at(selected_pixel) == rgb(tree_style.background),
+            "Collapsing a branch left its child's highlight visible");
+
+        send_wheel({312, 108}, -WHEEL_DELTA * 20);
+        click(top_row);
+        verify(selected_node_ == "work", "Wheel outside the tree scrolled it");
+        send_wheel(top_row, -WHEEL_DELTA * 20);
+        click(bottom_row);
+        verify(selected_node_ == "personal", "Wheel did not reach the last visible root");
+
+        click({348, bottom_row.y});
+        send_wheel(bottom_row, -WHEEL_DELTA * 20);
+        click(bottom_row);
+        verify(selected_node_ == "reading", "Wheel did not reach the last expanded child");
+        click({348, 204});
+        click(bottom_row);
+        verify(selected_node_ == "personal", "Collapsing a scrolled branch did not clamp the scroll position");
+        send_wheel(top_row, WHEEL_DELTA * 20);
+        click(top_row);
+        verify(selected_node_ == "work", "Wheel did not return to the first row");
+
+        const auto holder = ui_.add_panel(xui::Ui::root, {102, 264, 148, 24}, background);
+        ui_.add_tree(holder, {0, 0, 148, 72}, {{"first", "可见", {}}, {"clipped", "裁剪", {}}},
+            [this](std::string_view id, std::string_view) { selected_node_ = id; }, tree_style);
+        send_wheel({160, 296}, -WHEEL_DELTA);
+        click({160, 296});
+        verify(selected_node_ == "work" && capture().rgb_at({108, 296}) == rgb(background),
+            "A tree row escaped its parent clip");
+        click({160, 276});
+        verify(selected_node_ == "first", "The visible portion of a clipped tree was not interactive");
+        send_wheel({160, 276}, -WHEEL_DELTA);
+        click({160, 276});
+        verify(selected_node_ == "clipped", "The clipped viewport could not scroll to its last node");
+    }
+
+    void run_input_self_test()
+    {
+        click({440, 84});
+        const int before = selections_;
+        for (const WPARAM key : {VK_HOME, VK_RIGHT, VK_RIGHT, VK_RIGHT, VK_RETURN}) {
+            SendMessageW(window_, WM_KEYDOWN, key, 0);
+            SendMessageW(window_, WM_KEYUP, key, 0);
+        }
+        verify(selections_ == before + 1 && selected_node_ == "requirements",
+            "Win32 keyboard events did not expand and select the tree row");
+        SendMessageW(window_, WM_KEYDOWN, VK_RETURN, 1L << 30);
+        verify(selections_ == before + 1, "Repeated Enter selected a tree row again");
+
+        char committed[8]{};
+        const auto ui = ui_.native_handle();
+        verify(xui_set_input_handler(ui, counter_, [](void* context, const xui_input_event* event) noexcept {
+            if (event->type != XUI_INPUT_TEXT) return false;
+            auto* output = static_cast<char*>(context);
+            const auto length = std::strlen(event->data.text);
+            const auto used = std::strlen(output);
+            if (length + used < 8) std::memcpy(output + used, event->data.text, length + 1);
+            return true;
+        }, committed) && xui_focus(ui, counter_), "Could not focus the UTF-8 input probe");
+        SendMessageW(window_, WM_CHAR, 0x4f60, 0);
+        SendMessageW(window_, WM_CHAR, 0xd83d, 0);
+        SendMessageW(window_, WM_CHAR, 0xde00, 0);
+        verify(std::strcmp(committed, "你😀") == 0, "Committed Win32 Unicode text was not delivered as UTF-8");
+        xui_set_input_handler(ui, counter_, nullptr, nullptr);
+        verify(!window_failed_, "A translated input message failed");
+    }
+
+    void bind_back_buffer(float dpi)
+    {
+        ComPtr<IDXGISurface> buffer;
+        check(swap_chain_->GetBuffer(0, IID_PPV_ARGS(buffer.GetAddressOf())), "Get D3D11 back buffer");
+        check(xui_d3d11_bind_target(renderer_.get(), buffer.Get(), dpi), "Bind Direct2D to the D3D11 back buffer");
+    }
+
+    bool draw()
+    {
+        RECT client{};
+        GetClientRect(window_, &client);
+        if (client.right <= 0 || client.bottom <= 0 || IsIconic(window_)) {
+            return false;
+        }
+        const auto width = static_cast<UINT>(client.right);
+        const auto height = static_cast<UINT>(client.bottom);
+        const float dpi = window_dpi();
+        if (width != width_ || height != height_ || dpi != dpi_) {
+            xui_d3d11_unbind_target(renderer_.get());
+            if (width != width_ || height != height_) {
+                check(swap_chain_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0), "Resize swap chain");
+            }
+            bind_back_buffer(dpi);
+            width_ = width;
+            height_ = height;
+            dpi_ = dpi;
+            const float view_width = width * 96.0f / dpi;
+            const float view_height = height * 96.0f / dpi;
+            if (history_path_.empty()) ui_.resize(view_width, view_height);
+            else layout_composer();
+        }
+
+        HRESULT result = xui_d3d11_draw(renderer_.get(), ui_.native_handle());
+        if (result == D2DERR_RECREATE_TARGET) {
+            xui_d3d11_unbind_target(renderer_.get());
+            bind_back_buffer(dpi);
+            result = xui_d3d11_draw(renderer_.get(), ui_.native_handle());
+        }
+        check(result, "Draw xui frame");
+        return true;
+    }
+
+    Pixels capture()
+    {
+        verify(draw(), "Test window has an empty client area");
+        ComPtr<ID3D11Texture2D> buffer;
+        check(swap_chain_->GetBuffer(0, IID_PPV_ARGS(buffer.GetAddressOf())), "Get rendered texture");
+        D3D11_TEXTURE2D_DESC desc{};
+        buffer->GetDesc(&desc);
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        desc.MiscFlags = 0;
+        ComPtr<ID3D11Texture2D> staging;
+        check(device_->CreateTexture2D(&desc, nullptr, staging.GetAddressOf()), "Create readback texture");
+        Pixels pixels{desc.Width, desc.Height, dpi_ / 96.0f,
+            std::vector<std::uint32_t>(static_cast<std::size_t>(desc.Width) * desc.Height)};
+        d3d_context_->CopyResource(staging.Get(), buffer.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(d3d_context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), "Read rendered pixels");
+        const auto* data = static_cast<const unsigned char*>(mapped.pData);
+        for (UINT row = 0; row < desc.Height; ++row) {
+            std::memcpy(pixels.bgra.data() + static_cast<std::size_t>(row) * desc.Width,
+                data + static_cast<std::size_t>(row) * mapped.RowPitch, desc.Width * sizeof(std::uint32_t));
+        }
+        d3d_context_->Unmap(staging.Get(), 0);
+        return pixels;
+    }
+
+    bool self_test_;
+    bool chat_test_;
+    int test_chat_stage_ = 0;
+    bool test_stream_seen_ = false;
+    std::filesystem::path history_path_;
+    std::filesystem::path history_stop_path_;
+    std::filesystem::path history_selection_path_;
+    std::filesystem::path history_preview_path_;
+    std::filesystem::path history_stream_path_;
+    std::filesystem::path history_cancel_path_;
+    History history_;
+    codua_chat_view chat_{};
+    HWND controls_[CODUA_CONTROL_COUNT]{};
+    std::exception_ptr chat_error_;
+    bool archive_view_ = false;
+    bool generating_ = false;
+    std::string history_pending_;
+    std::string history_queued_;
+    std::string history_current_;
+    std::string last_stream_;
+    std::string current_title_;
+    std::unordered_map<std::string, std::wstring> drafts_;
+    xui_win32_input input_{};
+    bool window_failed_ = false;
+    HWND window_ = nullptr;
+    UINT width_ = 0;
+    UINT height_ = 0;
+    float dpi_ = 0;
+    int clicks_ = 0;
+    int selections_ = 0;
+    std::string selected_node_;
+    xui::WidgetId counter_{};
+    xui::WidgetId selection_{};
+    xui::Ui ui_{background};
+    ComPtr<ID3D11Device> device_;
+    ComPtr<ID3D11DeviceContext> d3d_context_;
+    ComPtr<IDXGISwapChain1> swap_chain_;
+    std::unique_ptr<xui_d3d11_renderer, decltype(&xui_d3d11_destroy)> renderer_{nullptr, xui_d3d11_destroy};
+};
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
+{
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    int count = 0;
+    const std::unique_ptr<wchar_t*, decltype(&LocalFree)> args(CommandLineToArgvW(GetCommandLineW(), &count), &LocalFree);
+    const auto option = args && count >= 2 ? std::wstring_view(args.get()[1]) : std::wstring_view{};
+    const bool self_test = option == L"--self-test";
+    const bool chat_test = option == L"--history-chat-self-test";
+    const bool history_test = option == L"--history-self-test" || chat_test;
+    const bool history = option == L"--history" || history_test;
+    try {
+        verify(args && (history ? count == 3 && *args.get()[2] : count == (self_test ? 2 : 1)),
+            "Invalid xui command line");
+        Demo app(self_test || history_test, history ? std::filesystem::path(args.get()[2]) : std::filesystem::path{},
+            chat_test);
+        app.initialize(instance);
+        if (self_test) {
+            app.run_self_test();
+            std::puts("xui Win32 rendering and input checks passed");
+            return 0;
+        }
+        if (history_test) {
+            return app.run_history_self_test();
+        }
+        return app.run(history ? SW_SHOWNORMAL : show);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        if (!self_test && !history) {
+            MessageBoxA(nullptr, error.what(), "xui", MB_OK | MB_ICONERROR);
+        }
+        return 1;
+    }
+}

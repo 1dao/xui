@@ -1,0 +1,168 @@
+#ifndef XUI_UI_H
+#define XUI_UI_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct xui_ui xui_ui;
+typedef size_t xui_widget_id;
+
+#define XUI_ROOT ((xui_widget_id)0)
+#define XUI_INVALID_WIDGET ((xui_widget_id)-1)
+
+typedef struct { float x, y; } xui_point;
+typedef struct { float x, y, width, height; } xui_rect;
+typedef struct { uint8_t r, g, b, a; } xui_color;
+/* A renderer-owned texture. Widgets borrow the handle. */
+typedef void *xui_texture;
+
+typedef enum { XUI_TEXT_LEADING, XUI_TEXT_CENTER } xui_text_alignment;
+
+/* Callbacks receive UTF-8 strings valid for the duration of the call. */
+typedef struct {
+    void *context;
+    void (*set_clip)(void *context, xui_rect bounds);
+    void (*fill_rectangle)(void *context, xui_rect bounds, xui_color color);
+    void (*draw_text)(void *context, xui_rect bounds, const char *text, float size,
+                      xui_color color, xui_text_alignment alignment);
+    /* Optional capabilities. Text extents are in logical coordinates. Source
+     * coordinates address texture pixels. */
+    bool (*measure_text)(void *context, const char *text, float size, xui_point *extent);
+    void (*draw_texture)(void *context, xui_texture texture, xui_rect source, xui_rect bounds);
+} xui_renderer;
+
+typedef struct {
+    xui_color normal, hover, pressed, text;
+    float text_size;
+} xui_button_style;
+
+typedef struct {
+    xui_color background, hover, selected, text, indicator;
+    float row_height, indent, text_size;
+} xui_tree_style;
+
+typedef struct {
+    xui_button_style button;
+    xui_tree_style tree;
+} xui_theme;
+
+/* Supply nodes in preorder, starting at depth zero. IDs are unique within a tree. */
+typedef struct {
+    const char *id;
+    const char *label;
+    size_t depth;
+    bool expanded;
+} xui_tree_node;
+
+typedef void (*xui_click_fn)(void *context);
+typedef void (*xui_select_fn)(void *context, const char *id, const char *label);
+
+xui_button_style xui_default_button_style(void);
+xui_tree_style xui_default_tree_style(void);
+xui_theme xui_default_theme(void);
+
+/* One UI thread owns a context. Pointer handlers may update widgets. Destroy the
+ * context outside callbacks. Renderer callbacks must leave the widget tree alone. */
+xui_ui *xui_create(xui_color background);
+void xui_destroy(xui_ui *ui);
+
+/* Applies to current and future widgets created with a NULL style. The theme
+ * is copied. Pass NULL to restore the library defaults. */
+bool xui_set_theme(xui_ui *ui, const xui_theme *theme);
+xui_theme xui_get_theme(const xui_ui *ui);
+
+/* Bounds are relative to the parent. The UI copies text and node data. A NULL
+ * style selects defaults. Creation returns XUI_INVALID_WIDGET on failure. */
+xui_widget_id xui_add_panel(xui_ui *ui, xui_widget_id parent, xui_rect bounds, xui_color color);
+xui_widget_id xui_add_label(xui_ui *ui, xui_widget_id parent, xui_rect bounds, const char *text,
+                            float size, xui_color color);
+xui_widget_id xui_add_button(xui_ui *ui, xui_widget_id parent, xui_rect bounds, const char *text,
+                             xui_click_fn click, void *context, const xui_button_style *style);
+xui_widget_id xui_add_tree(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
+                           const xui_tree_node *nodes, size_t count, xui_select_fn select, void *context,
+                           const xui_tree_style *style);
+/* The texture must remain valid while attached to the widget. A NULL handle
+ * clears the image. The image is drawn only by renderers with draw_texture. */
+xui_widget_id xui_add_image(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
+                            xui_texture texture, xui_rect source);
+bool xui_set_image(xui_ui *ui, xui_widget_id id, xui_texture texture, xui_rect source);
+bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text);
+bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
+bool xui_set_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
+                        bool scroll_to_end);
+/* Refresh preserves expansion and scroll. A NULL selection clears the selection. */
+bool xui_refresh_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
+                            const char *selection);
+void xui_resize(xui_ui *ui, float width, float height);
+void xui_draw(const xui_ui *ui, const xui_renderer *renderer);
+bool xui_measure_text(const xui_renderer *renderer, const char *text, float size, xui_point *extent);
+
+typedef enum {
+    XUI_INPUT_POINTER_MOVE, XUI_INPUT_POINTER_LEAVE, XUI_INPUT_POINTER_DOWN, XUI_INPUT_POINTER_UP,
+    XUI_INPUT_POINTER_CANCEL, XUI_INPUT_SCROLL, XUI_INPUT_KEY_DOWN, XUI_INPUT_KEY_UP,
+    XUI_INPUT_TEXT, XUI_INPUT_FOCUS_LOST
+} xui_input_type;
+
+typedef enum {
+    XUI_POINTER_PRIMARY, XUI_POINTER_SECONDARY, XUI_POINTER_MIDDLE, XUI_POINTER_BACK, XUI_POINTER_FORWARD
+} xui_pointer_button;
+
+typedef enum {
+    XUI_KEY_UNKNOWN = 0,
+    XUI_KEY_0 = 48, XUI_KEY_1, XUI_KEY_2, XUI_KEY_3, XUI_KEY_4,
+    XUI_KEY_5, XUI_KEY_6, XUI_KEY_7, XUI_KEY_8, XUI_KEY_9,
+    XUI_KEY_A = 65, XUI_KEY_B, XUI_KEY_C, XUI_KEY_D, XUI_KEY_E, XUI_KEY_F, XUI_KEY_G,
+    XUI_KEY_H, XUI_KEY_I, XUI_KEY_J, XUI_KEY_K, XUI_KEY_L, XUI_KEY_M, XUI_KEY_N, XUI_KEY_O,
+    XUI_KEY_P, XUI_KEY_Q, XUI_KEY_R, XUI_KEY_S, XUI_KEY_T, XUI_KEY_U, XUI_KEY_V, XUI_KEY_W,
+    XUI_KEY_X, XUI_KEY_Y, XUI_KEY_Z,
+    XUI_KEY_TAB = 128, XUI_KEY_ENTER, XUI_KEY_ESCAPE, XUI_KEY_SPACE, XUI_KEY_BACKSPACE, XUI_KEY_DELETE,
+    XUI_KEY_LEFT, XUI_KEY_RIGHT, XUI_KEY_UP, XUI_KEY_DOWN, XUI_KEY_HOME, XUI_KEY_END,
+    XUI_KEY_PAGE_UP, XUI_KEY_PAGE_DOWN, XUI_KEY_INSERT, XUI_KEY_SHIFT, XUI_KEY_CONTROL, XUI_KEY_ALT, XUI_KEY_SUPER,
+    XUI_KEY_F1, XUI_KEY_F2, XUI_KEY_F3, XUI_KEY_F4, XUI_KEY_F5, XUI_KEY_F6,
+    XUI_KEY_F7, XUI_KEY_F8, XUI_KEY_F9, XUI_KEY_F10, XUI_KEY_F11, XUI_KEY_F12
+} xui_key;
+
+enum { XUI_MOD_SHIFT = 1, XUI_MOD_CONTROL = 2, XUI_MOD_ALT = 4, XUI_MOD_SUPER = 8 };
+enum { XUI_INPUT_HANDLED = 1, XUI_INPUT_REDRAW = 2, XUI_INPUT_CAPTURE = 4 };
+
+/* Pointer positions are logical window coordinates. Positive scroll rows move
+ * toward the bottom or right. Text is committed UTF-8, borrowed during dispatch. */
+typedef struct {
+    xui_input_type type;
+    unsigned modifiers;
+    union {
+        struct { xui_point position; xui_pointer_button button; } pointer;
+        struct { xui_point position; float x, y; } scroll;
+        struct { xui_key code; bool repeat; } key;
+        const char *text;
+    } data;
+} xui_input_event;
+
+typedef bool (*xui_input_fn)(void *context, const xui_input_event *event);
+
+/* Handlers get key and text events for the focused widget, and button/scroll
+ * events at the pointer target. Returning true skips the default action. */
+bool xui_set_input_handler(xui_ui *ui, xui_widget_id id, xui_input_fn handler, void *context);
+/* Pass XUI_INVALID_WIDGET to clear focus. Tab follows widget creation order. */
+bool xui_focus(xui_ui *ui, xui_widget_id id);
+xui_widget_id xui_focused_widget(const xui_ui *ui);
+/* Returns a bitmask of XUI_INPUT_* flags. On CAPTURE, the host should keep
+ * forwarding pointer events until primary release, cancellation, or focus loss. */
+unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event);
+
+bool xui_pointer_move(xui_ui *ui, xui_point position);
+bool xui_pointer_leave(xui_ui *ui);
+bool xui_pointer_down(xui_ui *ui, xui_point position);
+bool xui_pointer_up(xui_ui *ui, xui_point position);
+bool xui_pointer_scroll(xui_ui *ui, xui_point position, float rows);
+bool xui_cancel_pointer(xui_ui *ui);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

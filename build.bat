@@ -1,0 +1,117 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+pushd "%~dp0" || exit /b 1
+
+set "BUILD_MODE=release"
+set "RUN_TEST=0"
+set "CLEAN=0"
+set "OBJDIR="
+
+:parse_args
+if "%~1"=="" goto build
+if /I "%~1"=="help" goto help
+if /I "%~1"=="debug" (
+    set "BUILD_MODE=debug"
+) else if /I "%~1"=="release" (
+    set "BUILD_MODE=release"
+) else if /I "%~1"=="test" (
+    set "RUN_TEST=1"
+) else if /I "%~1"=="clean" (
+    set "CLEAN=1"
+) else (
+    echo [ERROR] Unknown option: "%~1"
+    popd
+    exit /b 1
+)
+shift
+goto parse_args
+
+:help
+echo Usage: build.bat [debug^|release] [test]
+echo        build.bat clean
+popd
+exit /b 0
+
+:build
+if "%CLEAN%"=="1" goto clean
+if /I "%VSCMD_ARG_TGT_ARCH%"=="x64" goto have_msvc
+
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" set "VSWHERE=%ProgramFiles%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" (
+    echo [ERROR] Install Visual Studio or Build Tools with Desktop development with C++.
+    goto failed
+)
+
+set "VCVARS="
+for /f "usebackq delims=" %%V in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find VC\Auxiliary\Build\vcvarsall.bat`) do set "VCVARS=%%V"
+if not defined VCVARS (
+    echo [ERROR] MSVC x64 tools were not found.
+    goto failed
+)
+call "%VCVARS%" x64
+if errorlevel 1 goto failed
+
+:have_msvc
+set "OBJDIR=.obj-msvc\%BUILD_MODE%"
+set "SUFFIX="
+set "FLAGS=/O2 /MD /DNDEBUG"
+set "DEBUG_LINK="
+if /I "%BUILD_MODE%"=="debug" (
+    set "SUFFIX=_debug"
+    set "FLAGS=/Od /Z7 /MDd /DDEBUG"
+    set "DEBUG_LINK=/DEBUG /PDB:bin\xui_demo_debug.pdb"
+)
+set "COMMON=/nologo /std:c++17 /EHsc /utf-8 /W3 /Isrc /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00"
+
+if not exist "%OBJDIR%\" mkdir "%OBJDIR%" || goto failed
+if not exist "bin\" mkdir "bin" || goto failed
+
+echo [INFO] Building xui with MSVC x64 (%BUILD_MODE%)...
+cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c src\ui.c /Fo"%OBJDIR%\ui.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c examples\chat_view.c /Fo"%OBJDIR%\chat_view.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /Isrc /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c src\win32_input.c /Fo"%OBJDIR%\win32_input.obj" || goto failed
+cl %COMMON% %FLAGS% /c src\d3d11_renderer.cpp /Fo"%OBJDIR%\d3d11_renderer.obj" || goto failed
+cl %COMMON% %FLAGS% /c examples\win32.cpp /Fo"%OBJDIR%\win32.obj" || goto failed
+lib /nologo /OUT:"bin\xui%SUFFIX%.lib" "%OBJDIR%\ui.obj" || goto failed
+lib /nologo /OUT:"bin\xui_d3d11%SUFFIX%.lib" "%OBJDIR%\d3d11_renderer.obj" || goto failed
+link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32.obj" "%OBJDIR%\win32_input.obj" "%OBJDIR%\chat_view.obj" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib gdi32.lib || goto failed
+
+echo [INFO] Output: %CD%\bin\xui_demo%SUFFIX%.exe
+if "%RUN_TEST%"=="1" (
+    cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c tests\ui_c_test.c /Fo"%OBJDIR%\ui_c_test.obj" || goto failed
+    link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_c_test.exe" "%OBJDIR%\ui_c_test.obj" "bin\xui%SUFFIX%.lib" || goto failed
+    "%OBJDIR%\xui_c_test.exe" || goto failed
+    cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c tests\d3d11_c_test.c /Fo"%OBJDIR%\d3d11_c_test.obj" || goto failed
+    link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_d3d11_c_test.exe" "%OBJDIR%\d3d11_c_test.obj" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib || goto failed
+    "%OBJDIR%\xui_d3d11_c_test.exe" || goto failed
+    "bin\xui_demo%SUFFIX%.exe" --self-test
+    if errorlevel 1 goto failed
+)
+call :clean_objects "%OBJDIR%"
+popd
+exit /b 0
+
+:clean
+call :clean_objects .obj-msvc\release
+call :clean_objects .obj-msvc\debug
+for %%F in (xui.lib xui_d3d11.lib xui_demo.exe xui_debug.lib xui_d3d11_debug.lib xui_demo_debug.exe xui_demo_debug.pdb) do (
+    if exist "bin\%%F" del /q "bin\%%F" || goto failed
+)
+if exist "bin\" rd "bin" 2>nul
+popd
+exit /b 0
+
+:clean_objects
+if exist "%~1\" (
+    for %%F in (ui.obj chat_view.obj d3d11_renderer.obj win32.obj win32_input.obj ui_c_test.obj xui_c_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
+    rd "%~1" 2>nul
+)
+if exist ".obj-msvc\" rd ".obj-msvc" 2>nul
+exit /b 0
+
+:failed
+if defined OBJDIR call :clean_objects "%OBJDIR%"
+echo [ERROR] xui build or test failed.
+popd
+exit /b 1

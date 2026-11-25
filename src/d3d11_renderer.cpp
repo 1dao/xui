@@ -1,0 +1,285 @@
+#include "d3d11_renderer.h"
+
+#include <d2d1_1.h>
+#include <d2d1_1helper.h>
+#include <dwrite.h>
+#include <wrl/client.h>
+
+#include <cfloat>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <memory>
+#include <new>
+#include <string>
+#include <utility>
+
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+D2D1_RECT_F device_rect(xui_rect bounds)
+{
+    return D2D1::RectF(bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height);
+}
+
+D2D1_COLOR_F device_color(xui_color color)
+{
+    constexpr float channel = 1.0f / 255.0f;
+    return D2D1::ColorF(color.r * channel, color.g * channel, color.b * channel, color.a * channel);
+}
+
+HRESULT decode(const char* utf8, std::wstring& text)
+{
+    const std::size_t bytes = std::strlen(utf8);
+    if (bytes == 0) return S_OK;
+    if (bytes > static_cast<std::size_t>((std::numeric_limits<int>::max)())) return E_INVALIDARG;
+    const int count = static_cast<int>(bytes);
+    const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, count, nullptr, 0);
+    if (!length) return HRESULT_FROM_WIN32(GetLastError());
+    text.resize(length);
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, count, text.data(), length)) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+    return S_OK;
+}
+
+} // namespace
+
+struct xui_d3d11_renderer {
+    ComPtr<ID2D1DeviceContext> context;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    ComPtr<IDWriteFactory> text_factory;
+    std::map<std::pair<float, xui_text_alignment>, ComPtr<IDWriteTextFormat>> formats;
+    bool has_target = false;
+    bool clip_active = false;
+    HRESULT result = S_OK;
+
+    HRESULT initialize(IDXGIDevice* device);
+    HRESULT format(float size, xui_text_alignment alignment, IDWriteTextFormat** out);
+    HRESULT measure(const char* text, float size, xui_point* extent);
+    void set_clip(xui_rect bounds);
+    void fill_rectangle(xui_rect bounds, xui_color color);
+    void draw_text(xui_rect bounds, const char* text, float size, xui_color color, xui_text_alignment alignment);
+};
+
+HRESULT xui_d3d11_renderer::initialize(IDXGIDevice* dxgi_device)
+{
+    ComPtr<ID2D1Factory1> factory;
+    HRESULT result = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf());
+    if (FAILED(result)) {
+        return result;
+    }
+    ComPtr<ID2D1Device> device;
+    result = factory->CreateDevice(dxgi_device, device.GetAddressOf());
+    if (FAILED(result)) {
+        return result;
+    }
+    result = device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, context.GetAddressOf());
+    if (FAILED(result)) {
+        return result;
+    }
+    result = context->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), brush.GetAddressOf());
+    if (FAILED(result)) {
+        return result;
+    }
+    result = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                 reinterpret_cast<IUnknown**>(text_factory.GetAddressOf()));
+    if (FAILED(result)) {
+        return result;
+    }
+
+    context->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    return S_OK;
+}
+
+HRESULT xui_d3d11_create(IDXGIDevice* device, xui_d3d11_renderer** out)
+{
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+    if (!device) return E_INVALIDARG;
+    try {
+        auto renderer = std::make_unique<xui_d3d11_renderer>();
+        const HRESULT result = renderer->initialize(device);
+        if (SUCCEEDED(result)) *out = renderer.release();
+        return result;
+    } catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    } catch (...) {
+        return E_FAIL;
+    }
+}
+
+void xui_d3d11_destroy(xui_d3d11_renderer* renderer)
+{
+    xui_d3d11_unbind_target(renderer);
+    delete renderer;
+}
+
+HRESULT xui_d3d11_bind_target(xui_d3d11_renderer* renderer, IDXGISurface* surface, float dpi)
+{
+    if (!renderer || !surface || !std::isfinite(dpi) || dpi <= 0.0f) {
+        return E_INVALIDARG;
+    }
+    const auto properties = D2D1::BitmapProperties1(
+        D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        D2D1::PixelFormat(DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_IGNORE), dpi, dpi);
+    ComPtr<ID2D1Bitmap1> target;
+    const HRESULT result = renderer->context->CreateBitmapFromDxgiSurface(surface, &properties, target.GetAddressOf());
+    if (SUCCEEDED(result)) {
+        renderer->context->SetTarget(target.Get());
+        renderer->context->SetDpi(dpi, dpi);
+        renderer->has_target = true;
+    }
+    return result;
+}
+
+void xui_d3d11_unbind_target(xui_d3d11_renderer* renderer)
+{
+    if (renderer && renderer->has_target) {
+        renderer->context->SetTarget(nullptr);
+        renderer->has_target = false;
+    }
+}
+
+HRESULT xui_d3d11_draw(xui_d3d11_renderer* renderer, const xui_ui* ui)
+{
+    if (!renderer || !ui) return E_INVALIDARG;
+    if (!renderer->has_target) return E_UNEXPECTED;
+
+    const xui_renderer callbacks{renderer,
+        [](void* ctx, xui_rect bounds) { static_cast<xui_d3d11_renderer*>(ctx)->set_clip(bounds); },
+        [](void* ctx, xui_rect bounds, xui_color color) {
+            static_cast<xui_d3d11_renderer*>(ctx)->fill_rectangle(bounds, color);
+        },
+        [](void* ctx, xui_rect bounds, const char* text, float size, xui_color color, xui_text_alignment alignment) {
+            auto& backend = *static_cast<xui_d3d11_renderer*>(ctx);
+            try {
+                backend.draw_text(bounds, text, size, color, alignment);
+            } catch (const std::bad_alloc&) {
+                backend.result = E_OUTOFMEMORY;
+            } catch (...) {
+                backend.result = E_FAIL;
+            }
+        },
+        [](void* ctx, const char* text, float size, xui_point* extent) {
+            return SUCCEEDED(xui_d3d11_measure_text(static_cast<xui_d3d11_renderer*>(ctx), text, size, extent));
+        },
+        [](void* ctx, xui_texture texture, xui_rect source, xui_rect bounds) {
+            const auto src = device_rect(source);
+            const auto dst = device_rect(bounds);
+            static_cast<xui_d3d11_renderer*>(ctx)->context->DrawBitmap(static_cast<ID2D1Bitmap*>(texture),
+                &dst, 1.0f, D2D1_INTERPOLATION_MODE_LINEAR, &src, nullptr);
+        }};
+    renderer->result = S_OK;
+    renderer->context->BeginDraw();
+    xui_draw(ui, &callbacks);
+    if (std::exchange(renderer->clip_active, false)) {
+        renderer->context->PopAxisAlignedClip();
+    }
+    const HRESULT result = renderer->context->EndDraw();
+    return FAILED(result) ? result : renderer->result;
+}
+
+void xui_d3d11_renderer::set_clip(xui_rect bounds)
+{
+    if (clip_active) {
+        context->PopAxisAlignedClip();
+    }
+    context->PushAxisAlignedClip(device_rect(bounds), D2D1_ANTIALIAS_MODE_ALIASED);
+    clip_active = true;
+}
+
+void xui_d3d11_renderer::fill_rectangle(xui_rect bounds, xui_color color)
+{
+    brush->SetColor(device_color(color));
+    context->FillRectangle(device_rect(bounds), brush.Get());
+}
+
+HRESULT xui_d3d11_renderer::format(float size, xui_text_alignment alignment, IDWriteTextFormat** out)
+{
+    if (!std::isfinite(size) || size <= 0) return E_INVALIDARG;
+    const auto key = std::make_pair(size, alignment);
+    auto entry = formats.find(key);
+    if (entry == formats.end()) {
+        ComPtr<IDWriteTextFormat> created;
+        const auto status = text_factory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"zh-CN", created.GetAddressOf());
+        if (FAILED(status)) return status;
+        created->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        created->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        created->SetTextAlignment(alignment == XUI_TEXT_CENTER
+            ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_LEADING);
+        entry = formats.emplace(key, std::move(created)).first;
+    }
+    *out = entry->second.Get();
+    return S_OK;
+}
+
+void xui_d3d11_renderer::draw_text(xui_rect bounds, const char* utf8, float size, xui_color color,
+                                  xui_text_alignment alignment)
+{
+    if (!*utf8 || FAILED(result)) return;
+    std::wstring text;
+    result = decode(utf8, text);
+    if (FAILED(result)) return;
+    IDWriteTextFormat* layout_format = nullptr;
+    result = format(size, alignment, &layout_format);
+    if (FAILED(result)) return;
+    brush->SetColor(device_color(color));
+    context->DrawText(text.data(), static_cast<UINT32>(text.size()), layout_format,
+        device_rect(bounds), brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+HRESULT xui_d3d11_renderer::measure(const char* utf8, float size, xui_point* extent)
+{
+    std::wstring text;
+    HRESULT status = decode(utf8, text);
+    if (FAILED(status)) return status;
+    IDWriteTextFormat* layout_format = nullptr;
+    status = format(size, XUI_TEXT_LEADING, &layout_format);
+    if (FAILED(status)) return status;
+    ComPtr<IDWriteTextLayout> layout;
+    status = text_factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), layout_format,
+        FLT_MAX, FLT_MAX, layout.GetAddressOf());
+    if (FAILED(status)) return status;
+    DWRITE_TEXT_METRICS metrics{};
+    status = layout->GetMetrics(&metrics);
+    if (SUCCEEDED(status)) *extent = {metrics.widthIncludingTrailingWhitespace, metrics.height};
+    return status;
+}
+
+HRESULT xui_d3d11_measure_text(xui_d3d11_renderer* renderer, const char* text, float size, xui_point* extent)
+{
+    if (!renderer || !text || !extent) return E_INVALIDARG;
+    try {
+        return renderer->measure(text, size, extent);
+    } catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    } catch (...) {
+        return E_FAIL;
+    }
+}
+
+HRESULT xui_d3d11_create_texture(xui_d3d11_renderer* renderer, const void* pixels, size_t byte_count,
+                                 uint32_t width, uint32_t height, uint32_t pitch, xui_texture* out)
+{
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+    if (!renderer || !pixels || width == 0 || height == 0 || pitch / 4 < width ||
+        byte_count / pitch < height) return E_INVALIDARG;
+
+    const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+        D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+    ComPtr<ID2D1Bitmap1> texture;
+    const HRESULT result = renderer->context->CreateBitmap(D2D1::SizeU(width, height), pixels,
+        pitch, &props, texture.GetAddressOf());
+    if (SUCCEEDED(result)) *out = static_cast<ID2D1Bitmap*>(texture.Detach());
+    return result;
+}
+
+void xui_d3d11_destroy_texture(xui_texture texture)
+{
+    if (texture) static_cast<ID2D1Bitmap*>(texture)->Release();
+}

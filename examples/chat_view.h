@@ -1,0 +1,42 @@
+#ifndef CODUA_CHAT_VIEW_H
+#define CODUA_CHAT_VIEW_H
+
+#include "ui.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { CODUA_HISTORY_TOP = 82, CODUA_TRANSCRIPT_TOP = 72, CODUA_CONVERSATION_X = 304 };
+
+typedef enum {
+    CODUA_EDITOR, CODUA_SEND, CODUA_MODELS, CODUA_SEARCH, CODUA_ARCHIVE, CODUA_ACTIONS,
+    CODUA_RENAME, CODUA_RENAME_SAVE, CODUA_RENAME_CANCEL, CODUA_CONTROL_COUNT
+} codua_chat_control;
+
+typedef enum { CODUA_FIELD, CODUA_MULTILINE, CODUA_BUTTON, CODUA_CHOICES } codua_control_kind;
+
+typedef struct {
+    codua_control_kind kind;
+    const char *label;
+    const char *placeholder;
+    int text_limit;
+    bool visible, enabled;
+} codua_control_spec;
+
+typedef struct {
+    xui_widget_id heading, activity, history, transcript;
+} codua_chat_view;
+
+/* App composition, separate from the reusable xui library. The host owns the
+ * platform text controls and places them using the same logical coordinates. */
+bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
+                      xui_select_fn select_chat, void *context);
+const codua_control_spec *codua_chat_controls(void);
+void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
+                       xui_rect controls[CODUA_CONTROL_COUNT]);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
