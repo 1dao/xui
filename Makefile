@@ -43,13 +43,17 @@ CORE_LIB := $(BIN_DIR)/libxui$(SUFFIX).a
 TARGETS := $(CORE_LIB)
 OBJECTS := $(OBJ_DIR)/ui_c.o
 C_TEST := $(BIN_DIR)/xui_c_test$(SUFFIX)
+CHAT_TEST := $(BIN_DIR)/xui_chat_test$(SUFFIX)
+CHAT_OBJECTS := $(OBJ_DIR)/chat_view.o $(OBJ_DIR)/chat_session.o
+OBJECTS += $(CHAT_OBJECTS)
 
 ifeq ($(OS),Windows_NT)
     RENDER_LIB := $(BIN_DIR)/libxui_d3d11$(SUFFIX).a
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX).exe
     TARGETS += $(RENDER_LIB) $(DEMO)
-    OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/win32.o $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/chat_view.o
+    OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/win32.o $(OBJ_DIR)/win32_input.o
     C_TEST := $(C_TEST).exe
+    CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
     OBJECTS += $(OBJ_DIR)/d3d11_c_test.o
 endif
@@ -74,6 +78,12 @@ $(CORE_LIB): $(OBJ_DIR)/ui_c.o | $(BIN_DIR)
 $(C_TEST): tests/ui_c_test.c $(CORE_LIB) src/ui.h Makefile
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $< $(CORE_LIB) -lm $(LDLIBS)
 
+$(CHAT_OBJECTS): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
+
+$(CHAT_TEST): tests/chat_session_test.c $(CHAT_OBJECTS) $(CORE_LIB) examples/chat_session.h Makefile
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -Iexamples -std=c11 $(LDFLAGS) -o $@ $< $(CHAT_OBJECTS) $(CORE_LIB) -lm $(LDLIBS)
+
 ifeq ($(OS),Windows_NT)
 $(OBJ_DIR)/win32.o: examples/win32.cpp Makefile | $(OBJ_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c++17 -MMD -MP -c $< -o $@
@@ -81,13 +91,10 @@ $(OBJ_DIR)/win32.o: examples/win32.cpp Makefile | $(OBJ_DIR)
 $(OBJ_DIR)/win32_input.o: src/win32_input.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/chat_view.o: examples/chat_view.c Makefile | $(OBJ_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
-
 $(RENDER_LIB): $(OBJ_DIR)/d3d11_renderer.o | $(BIN_DIR)
 	$(AR) rcs $@ $<
 
-$(DEMO): $(OBJ_DIR)/win32.o $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/chat_view.o $(RENDER_LIB) $(CORE_LIB)
+$(DEMO): $(OBJ_DIR)/win32.o $(OBJ_DIR)/win32_input.o $(CHAT_OBJECTS) $(RENDER_LIB) $(CORE_LIB)
 	$(CXX) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) $(LDLIBS)
 
 $(OBJ_DIR)/d3d11_c_test.o: tests/d3d11_c_test.c Makefile | $(OBJ_DIR)
@@ -96,17 +103,19 @@ $(OBJ_DIR)/d3d11_c_test.o: tests/d3d11_c_test.c Makefile | $(OBJ_DIR)
 $(D3D_TEST): $(OBJ_DIR)/d3d11_c_test.o $(RENDER_LIB) $(CORE_LIB)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(WINDOWS_LIBS) $(LDLIBS)
 
-test: $(DEMO) $(C_TEST) $(D3D_TEST)
+test: $(DEMO) $(C_TEST) $(CHAT_TEST) $(D3D_TEST)
 	$(subst /,\,$(C_TEST))
+	$(subst /,\,$(CHAT_TEST))
 	$(subst /,\,$(D3D_TEST))
 	$(subst /,\,$(DEMO)) --self-test
 else
-test: $(C_TEST)
+test: $(C_TEST) $(CHAT_TEST)
 	./$(C_TEST)
+	./$(CHAT_TEST)
 endif
 
 clean:
-	$(call remove_files,$(TARGETS) $(C_TEST) $(D3D_TEST) $(OBJECTS) $(OBJECTS:.o=.d))
+	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(OBJECTS) $(OBJECTS:.o=.d))
 	@$(call remove_empty_dir,$(OBJ_DIR))
 	@$(call remove_empty_dir,$(BIN_DIR))
 	@$(call remove_empty_dir,obj)

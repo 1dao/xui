@@ -70,18 +70,22 @@ if not exist "bin\" mkdir "bin" || goto failed
 echo [INFO] Building xui with MSVC x64 (%BUILD_MODE%)...
 cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c src\ui.c /Fo"%OBJDIR%\ui.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c examples\chat_view.c /Fo"%OBJDIR%\chat_view.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c examples\chat_session.c /Fo"%OBJDIR%\chat_session.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /Isrc /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c src\win32_input.c /Fo"%OBJDIR%\win32_input.obj" || goto failed
 cl %COMMON% %FLAGS% /c src\d3d11_renderer.cpp /Fo"%OBJDIR%\d3d11_renderer.obj" || goto failed
 cl %COMMON% %FLAGS% /c examples\win32.cpp /Fo"%OBJDIR%\win32.obj" || goto failed
 lib /nologo /OUT:"bin\xui%SUFFIX%.lib" "%OBJDIR%\ui.obj" || goto failed
 lib /nologo /OUT:"bin\xui_d3d11%SUFFIX%.lib" "%OBJDIR%\d3d11_renderer.obj" || goto failed
-link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32.obj" "%OBJDIR%\win32_input.obj" "%OBJDIR%\chat_view.obj" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib gdi32.lib || goto failed
+link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32.obj" "%OBJDIR%\win32_input.obj" "%OBJDIR%\chat_view.obj" "%OBJDIR%\chat_session.obj" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib gdi32.lib || goto failed
 
 echo [INFO] Output: %CD%\bin\xui_demo%SUFFIX%.exe
 if "%RUN_TEST%"=="1" (
     cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c tests\ui_c_test.c /Fo"%OBJDIR%\ui_c_test.obj" || goto failed
     link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_c_test.exe" "%OBJDIR%\ui_c_test.obj" "bin\xui%SUFFIX%.lib" || goto failed
     "%OBJDIR%\xui_c_test.exe" || goto failed
+    cl /nologo /std:c11 /utf-8 /W3 /Isrc /Iexamples %FLAGS% /c tests\chat_session_test.c /Fo"%OBJDIR%\chat_session_test.obj" || goto failed
+    link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_chat_test.exe" "%OBJDIR%\chat_session_test.obj" "%OBJDIR%\chat_view.obj" "%OBJDIR%\chat_session.obj" "bin\xui%SUFFIX%.lib" || goto failed
+    "%OBJDIR%\xui_chat_test.exe" || goto failed
     cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c tests\d3d11_c_test.c /Fo"%OBJDIR%\d3d11_c_test.obj" || goto failed
     link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_d3d11_c_test.exe" "%OBJDIR%\d3d11_c_test.obj" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib || goto failed
     "%OBJDIR%\xui_d3d11_c_test.exe" || goto failed
@@ -104,7 +108,7 @@ exit /b 0
 
 :clean_objects
 if exist "%~1\" (
-    for %%F in (ui.obj chat_view.obj d3d11_renderer.obj win32.obj win32_input.obj ui_c_test.obj xui_c_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
+    for %%F in (ui.obj chat_view.obj chat_session.obj d3d11_renderer.obj win32.obj win32_input.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
     rd "%~1" 2>nul
 )
 if exist ".obj-msvc\" rd ".obj-msvc" 2>nul

@@ -1,5 +1,5 @@
 #include "d3d11_renderer.h"
-#include "chat_view.h"
+#include "chat_session.h"
 #include "ui.hpp"
 #include "win32_input.h"
 
@@ -154,17 +154,33 @@ public:
             verify(codua_chat_build(&chat_, ui_.native_handle(), [](void* context) noexcept {
                 auto& app = *static_cast<Demo*>(context);
                 try {
-                    if (app.history_pending_.empty()) app.request_history("new");
+                    app.chat_request(CODUA_CHAT_OPEN, "new");
                 } catch (...) { app.chat_error_ = std::current_exception(); }
             }, [](void* context, const char* id, const char*) noexcept {
                 auto& app = *static_cast<Demo*>(context);
                 const std::string_view row(id);
                 if (row.substr(0, 2) != "s:") return;
                 try {
-                    if (app.history_pending_.empty()) app.request_history(row.substr(2));
-                    else app.history_queued_ = row.substr(2);
+                    app.chat_request(CODUA_CHAT_OPEN, id + 2);
                 } catch (...) { app.chat_error_ = std::current_exception(); }
             }, this), "Could not build shared chat controls");
+            const codua_chat_transport transport{
+                this,
+                [](void* context, const char* id, const char* action, unsigned profile, const char* text) noexcept {
+                    try {
+                        return static_cast<Demo*>(context)->write_history_request(id, action, profile, text);
+                    } catch (...) { return false; }
+                },
+                [](void* context) noexcept {
+                    try {
+                        std::ofstream stop(static_cast<Demo*>(context)->history_cancel_path_, std::ios::binary);
+                        stop.close();
+                        return static_cast<bool>(stop);
+                    } catch (...) { return false; }
+                },
+            };
+            session_.reset(codua_chat_session_create(ui_.native_handle(), &chat_, transport));
+            verify(session_ != nullptr, "Could not create shared chat session");
             refresh_history_tree();
             return;
         }
@@ -338,7 +354,7 @@ public:
     {
         verify(!history_.groups.empty() && draw(), "History test needs a saved conversation");
         click({120, CODUA_HISTORY_TOP + 36});
-        verify(!history_pending_.empty(), "History window did not request a conversation");
+        verify(*codua_chat_get_state(session_.get()).pending_id, "History window did not request a conversation");
         return run(SW_HIDE);
     }
 
@@ -397,8 +413,9 @@ private:
             return 0;
         case WM_COMMAND:
             if (controls_[CODUA_SEND] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEND] && HIWORD(wparam) == BN_CLICKED) {
-                if (generating_) stop_prompt();
-                else send_prompt();
+                const auto state = codua_chat_get_state(session_.get());
+                if (state.send == CODUA_CHAT_SEND_STOP) stop_prompt();
+                else if (state.send == CODUA_CHAT_SEND_READY) send_prompt();
                 return 0;
             }
             if (controls_[CODUA_SEARCH] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEARCH] && HIWORD(wparam) == EN_CHANGE) {
@@ -457,8 +474,12 @@ private:
                 if (GetFileAttributesW(history_path_.c_str()) == INVALID_FILE_ATTRIBUTES
                     || GetFileAttributesW(history_stop_path_.c_str()) != INVALID_FILE_ATTRIBUTES) {
                     PostMessageW(window_, WM_CLOSE, 0, 0);
-                } else if (!history_pending_.empty()) {
-                    if (!receive_history_preview(false) && generating_) receive_history_preview(true);
+                } else {
+                    const auto state = codua_chat_get_state(session_.get());
+                    if (*state.pending_id && !receive_history_preview(false) &&
+                        (state.send == CODUA_CHAT_SEND_STOP || state.send == CODUA_CHAT_SEND_STOPPING)) {
+                        receive_history_preview(true);
+                    }
                 }
             }
             return 0;
@@ -585,15 +606,17 @@ private:
             }
             if (!filtered.children.empty()) visible.push_back(std::move(filtered));
         }
-        if (query.empty()) ui_.refresh_tree_nodes(chat_.history, std::move(visible), "s:" + history_current_);
+        if (query.empty()) ui_.refresh_tree_nodes(chat_.history, visible,
+            std::string("s:") + codua_chat_get_state(session_.get()).current_id);
         else ui_.set_tree_nodes(chat_.history, std::move(visible));
         if (window_) InvalidateRect(window_, nullptr, FALSE);
     }
 
     void history_actions()
     {
-        const auto found = history_.flags.find(history_current_);
-        if (!history_pending_.empty() || found == history_.flags.end()) return;
+        const auto state = codua_chat_get_state(session_.get());
+        const auto found = history_.flags.find(state.current_id);
+        if (*state.pending_id || found == history_.flags.end()) return;
         HMENU menu = CreatePopupMenu();
         if (!menu) return;
         AppendMenuW(menu, MF_STRING, 1, found->second.find('p') != std::string::npos ? L"取消置顶" : L"置顶");
@@ -605,7 +628,7 @@ private:
             0, window_, nullptr);
         DestroyMenu(menu);
         if (chosen == 3) show_rename(true);
-        else if (chosen) request_history(history_current_, {}, chosen == 1 ? "pin" : "archive");
+        else if (chosen) chat_request(chosen == 1 ? CODUA_CHAT_PIN : CODUA_CHAT_ARCHIVE);
     }
 
     void show_rename(bool editing)
@@ -615,7 +638,7 @@ private:
             ShowWindow(control, editing ? SW_SHOWNA : SW_HIDE);
         }
         if (editing) {
-            SetWindowTextW(controls_[CODUA_RENAME], wide_text(current_title_).c_str());
+            SetWindowTextW(controls_[CODUA_RENAME], wide_text(codua_chat_get_state(session_.get()).title).c_str());
             SendMessageW(controls_[CODUA_RENAME], EM_SETSEL, 0, -1);
             SetFocus(controls_[CODUA_RENAME]);
         }
@@ -623,51 +646,55 @@ private:
 
     void save_rename()
     {
-        if (!history_pending_.empty()) return;
-        const auto title = control_text(controls_[CODUA_RENAME]);
-        if (title.find_first_not_of(L" \t") != std::wstring::npos) {
-            request_history(history_current_, utf8_text(title), "rename");
-        }
+        chat_request(CODUA_CHAT_RENAME, utf8_text(control_text(controls_[CODUA_RENAME])).c_str());
     }
 
     void stop_prompt()
     {
-        std::ofstream stop(history_cancel_path_, std::ios::binary);
-        stop.close();
-        verify(static_cast<bool>(stop), "Could not request cancellation");
-        SetWindowTextW(controls_[CODUA_SEND], L"停止中");
-        EnableWindow(controls_[CODUA_SEND], FALSE);
+        const auto result = codua_chat_stop(session_.get());
+        verify(result != CODUA_CHAT_FAILED, "Could not request cancellation");
+        if (result == CODUA_CHAT_CHANGED) sync_chat_controls();
     }
 
     void send_prompt()
     {
-        if (!history_pending_.empty() || history_current_.empty()) return;
-        const auto wide = control_text(controls_[CODUA_EDITOR]);
-        if (wide.find_first_not_of(L" \r\n\t") == std::wstring::npos) return;
-        request_history(history_current_, utf8_text(wide), "send");
+        chat_request(CODUA_CHAT_SEND, utf8_text(control_text(controls_[CODUA_EDITOR])).c_str());
     }
 
-    void request_history(std::string_view token, std::string_view prompt = {}, std::string_view action = "open")
+    unsigned selected_profile() const
+    {
+        return static_cast<unsigned>(SendMessageW(controls_[CODUA_MODELS], CB_GETCURSEL, 0, 0) + 1);
+    }
+
+    void sync_chat_controls()
+    {
+        const auto state = codua_chat_get_state(session_.get());
+        SetWindowTextW(controls_[CODUA_SEND], wide_text(state.send_label).c_str());
+        EnableWindow(controls_[CODUA_SEND], state.send == CODUA_CHAT_SEND_READY || state.send == CODUA_CHAT_SEND_STOP);
+        EnableWindow(controls_[CODUA_EDITOR], state.editor_enabled);
+        EnableWindow(controls_[CODUA_MODELS], state.models_enabled);
+        EnableWindow(controls_[CODUA_ACTIONS], !*state.pending_id && history_.flags.count(state.current_id) != 0);
+        InvalidateRect(window_, nullptr, FALSE);
+    }
+
+    void chat_request(codua_chat_action action, const char* value = nullptr)
+    {
+        const auto result = codua_chat_request(session_.get(), action, value, selected_profile());
+        verify(result != CODUA_CHAT_FAILED, "Could not request the conversation");
+        if (result == CODUA_CHAT_CHANGED) {
+            show_rename(false);
+            sync_chat_controls();
+        }
+    }
+
+    bool write_history_request(const char* id, const char* action, unsigned profile, const char* text)
     {
         DeleteFileW(history_cancel_path_.c_str());
-        const auto profile = SendMessageW(controls_[CODUA_MODELS], CB_GETCURSEL, 0, 0) + 1;
         std::ofstream request(history_selection_path_, std::ios::binary);
-        request << "XUI_SESSION " << token << ' ' << action << ' ' << profile << '\n'
-            << prompt << "\nXUI_REQUEST_END\n";
+        request << "XUI_SESSION " << id << ' ' << action << ' ' << profile << '\n'
+            << text << "\nXUI_REQUEST_END\n";
         request.close();
-        verify(static_cast<bool>(request), "Could not request the conversation");
-        history_pending_ = token;
-        show_rename(false);
-        generating_ = action == "send";
-        EnableWindow(controls_[CODUA_SEND], generating_);
-        EnableWindow(controls_[CODUA_ACTIONS], FALSE);
-        if (generating_) {
-            EnableWindow(controls_[CODUA_EDITOR], FALSE);
-            EnableWindow(controls_[CODUA_MODELS], FALSE);
-            SetWindowTextW(controls_[CODUA_SEND], L"停止");
-            ui_.set_text(chat_.activity, "正在等待模型回复…");
-            InvalidateRect(window_, nullptr, FALSE);
-        }
+        return static_cast<bool>(request);
     }
 
     bool receive_history_preview(bool streaming)
@@ -683,13 +710,15 @@ private:
         std::istringstream input(packet);
         std::string header, token, kind, resolved, title, status, line;
         if (!std::getline(input, header) || header != "xui-preview-2"
-            || !std::getline(input, token) || token != history_pending_
+            || !std::getline(input, token)
             || !std::getline(input, kind) || (streaming ? kind != "stream" : kind != "sent" && kind != "idle")
             || !std::getline(input, resolved)
             || !std::getline(input, title) || title.compare(0, 2, "T\t") != 0
             || !std::getline(input, status) || status.compare(0, 2, "I\t") != 0) {
             return false;
         }
+        const auto reply_kind = streaming ? CODUA_CHAT_STREAM : kind == "sent" ? CODUA_CHAT_SENT : CODUA_CHAT_IDLE;
+        if (!codua_chat_accepts(session_.get(), token.c_str(), reply_kind)) return false;
         std::vector<xui::TreeNode> rows;
         while (std::getline(input, line) && line.compare(0, 2, "L\t") == 0) {
             rows.push_back({std::to_string(rows.size()), line.substr(2), {}});
@@ -697,11 +726,32 @@ private:
         if (!input || input.eof() || line != "xui-preview-end") {
             return false;
         }
+        if (!streaming) {
+            if (!DeleteFileW(path.c_str())) return false;
+            DeleteFileW(history_stream_path_.c_str());
+            last_stream_.clear();
+            if (std::getline(input, line) && line != "xui-packet-end") {
+                input.seekg(-static_cast<std::streamoff>(line.size() + 1), std::ios::cur);
+                history_ = history_nodes(input);
+            }
+        }
+        std::vector<xui_tree_node> nodes;
+        nodes.reserve(rows.size());
+        for (const auto& row : rows) nodes.push_back({row.id.c_str(), row.label.c_str(), 0, false});
+        const codua_chat_reply reply{reply_kind, token.c_str(), resolved.c_str(), title.c_str() + 2,
+            status.c_str() + 2, nodes.data(), nodes.size()};
+        const std::string_view current = codua_chat_get_state(session_.get()).current_id;
+        const bool save_editor = reply_kind == CODUA_CHAT_IDLE && !current.empty() &&
+            current != "new" && current != resolved;
+        const auto editor = save_editor ? utf8_text(control_text(controls_[CODUA_EDITOR])) : std::string{};
+        const char* editor_update = nullptr;
+        verify(codua_chat_receive(session_.get(), &reply, editor.c_str(),
+            streaming ? 0 : selected_profile(), &editor_update) == CODUA_CHAT_CHANGED,
+            "Could not apply the conversation update");
+        if (editor_update) SetWindowTextW(controls_[CODUA_EDITOR], wide_text(editor_update).c_str());
+
         if (streaming) {
             last_stream_ = std::move(packet);
-            ui_.set_text(chat_.heading, title.substr(2));
-            ui_.set_text(chat_.activity, status.substr(2));
-            ui_.set_tree_nodes(chat_.transcript, std::move(rows), true);
             InvalidateRect(window_, nullptr, FALSE);
             if (chat_test_ && !test_stream_seen_ && last_stream_.find("模拟流式片段") != std::string::npos) {
                 stop_prompt();
@@ -709,41 +759,12 @@ private:
             }
             return true;
         }
-
-        if (!DeleteFileW(path.c_str())) return false;
-        DeleteFileW(history_stream_path_.c_str());
-        last_stream_.clear();
-        generating_ = false;
-        history_pending_.clear();
-        if (kind == "sent") SetWindowTextW(controls_[CODUA_EDITOR], L"");
-        if (std::getline(input, line) && line != "xui-packet-end") {
-            input.seekg(-static_cast<std::streamoff>(line.size() + 1), std::ios::cur);
-            history_ = history_nodes(input);
-        }
-        if (history_current_ != resolved) {
-            if (!history_current_.empty()) drafts_[history_current_] = control_text(controls_[CODUA_EDITOR]);
-            const auto draft = drafts_.find(resolved);
-            SetWindowTextW(controls_[CODUA_EDITOR], resolved == "new" || draft == drafts_.end() ? L"" : draft->second.c_str());
-        } else if (resolved == "new" && kind == "idle" && status == "I\t") {
-            SetWindowTextW(controls_[CODUA_EDITOR], L"");
-        }
-        history_current_ = resolved;
-        const auto next = std::exchange(history_queued_, {});
-        if (!next.empty() && next != resolved) {
-            request_history(next);
+        sync_chat_controls();
+        if (*codua_chat_get_state(session_.get()).pending_id) {
+            show_rename(false);
             return true;
         }
-        current_title_ = title.substr(2);
-        ui_.set_text(chat_.heading, current_title_);
-        ui_.set_text(chat_.activity, status.substr(2));
-        ui_.set_tree_nodes(chat_.transcript, std::move(rows), kind == "sent");
         refresh_history_tree();
-        SetWindowTextW(controls_[CODUA_SEND], L"发送");
-        EnableWindow(controls_[CODUA_EDITOR], TRUE);
-        EnableWindow(controls_[CODUA_SEND], TRUE);
-        EnableWindow(controls_[CODUA_MODELS], TRUE);
-        EnableWindow(controls_[CODUA_ACTIONS], history_.flags.find(history_current_) != history_.flags.end());
-        InvalidateRect(window_, nullptr, FALSE);
         if (self_test_) {
             verify_history_preview(kind, status);
         }
@@ -753,24 +774,25 @@ private:
     void verify_history_preview(std::string_view kind, std::string_view status)
     {
         if (chat_test_) {
+            const auto state = codua_chat_get_state(session_.get());
             if (test_chat_stage_ == 0) {
                 ++test_chat_stage_;
                 verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
                 SetWindowTextW(controls_[CODUA_EDITOR], L"继续聊天测试");
                 SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_SEND]));
-                verify(generating_, "Composer did not submit the message");
+                verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP, "Composer did not submit the message");
                 return;
             }
             if (test_chat_stage_ == 6) {
                 ++test_chat_stage_;
-                verify(history_current_ == "new", "Could not create a blank conversation");
+                verify(std::string_view(state.current_id) == "new", "Could not create a blank conversation");
                 SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_ARCHIVE]));
                 SetWindowTextW(controls_[CODUA_SEARCH], L"");
                 SetWindowTextW(controls_[CODUA_EDITOR], L"新增会话测试");
                 send_prompt();
                 return;
             }
-            const auto& flags = history_.flags.at(history_current_);
+            const auto& flags = history_.flags.at(state.current_id);
             if (test_chat_stage_ == 1) {
                 ++test_chat_stage_;
                 verify(test_stream_seen_ && kind == "sent" && status.find("已停止") != std::string_view::npos,
@@ -783,36 +805,36 @@ private:
             }
             if (test_chat_stage_ == 2) {
                 ++test_chat_stage_;
-                verify(current_title_ == "重命名后的离线会话", "Rename did not update the title");
-                request_history(history_current_, {}, "pin");
+                verify(std::string_view(state.title) == "重命名后的离线会话", "Rename did not update the title");
+                chat_request(CODUA_CHAT_PIN);
                 return;
             }
             if (test_chat_stage_ == 3) {
                 ++test_chat_stage_;
                 verify(flags.find('p') != std::string::npos, "Pin did not refresh the history catalog");
-                request_history(history_current_, {}, "archive");
+                chat_request(CODUA_CHAT_ARCHIVE);
                 return;
             }
             if (test_chat_stage_ == 4) {
                 ++test_chat_stage_;
                 verify(flags.find('a') != std::string::npos, "Archive did not refresh the history catalog");
                 click({120, CODUA_HISTORY_TOP + 36});
-                verify(history_pending_.empty(), "Archived conversation remained in the history view");
+                verify(!*codua_chat_get_state(session_.get()).pending_id, "Archived conversation remained in the history view");
                 SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_ARCHIVE]));
                 SetWindowTextW(controls_[CODUA_SEARCH], L"missing");
                 click({120, CODUA_HISTORY_TOP + 36});
-                verify(history_pending_.empty(), "An unmatched search still had an interactive row");
+                verify(!*codua_chat_get_state(session_.get()).pending_id, "An unmatched search still had an interactive row");
                 SetWindowTextW(controls_[CODUA_SEARCH], L"离线");
                 click({120, CODUA_HISTORY_TOP + 36});
-                verify(!history_pending_.empty(), "Archived matching conversation could not be opened");
+                verify(*codua_chat_get_state(session_.get()).pending_id, "Archived matching conversation could not be opened");
                 return;
             }
             if (test_chat_stage_ == 5) {
                 ++test_chat_stage_;
-                request_history("new");
+                chat_request(CODUA_CHAT_OPEN, "new");
                 return;
             }
-            verify(kind == "sent" && history_current_ != "new" && flags.find('a') == std::string::npos
+            verify(kind == "sent" && std::string_view(state.current_id) != "new" && flags.find('a') == std::string::npos
                 && history_.flags.size() == 2, "The new conversation did not enter the live history catalog");
         } else {
             const auto pixels = capture();
@@ -1009,13 +1031,7 @@ private:
     HWND controls_[CODUA_CONTROL_COUNT]{};
     std::exception_ptr chat_error_;
     bool archive_view_ = false;
-    bool generating_ = false;
-    std::string history_pending_;
-    std::string history_queued_;
-    std::string history_current_;
     std::string last_stream_;
-    std::string current_title_;
-    std::unordered_map<std::string, std::wstring> drafts_;
     xui_win32_input input_{};
     bool window_failed_ = false;
     HWND window_ = nullptr;
@@ -1028,6 +1044,8 @@ private:
     xui::WidgetId counter_{};
     xui::WidgetId selection_{};
     xui::Ui ui_{background};
+    std::unique_ptr<codua_chat_session, decltype(&codua_chat_session_destroy)> session_{
+        nullptr, codua_chat_session_destroy};
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> d3d_context_;
     ComPtr<IDXGISwapChain1> swap_chain_;
