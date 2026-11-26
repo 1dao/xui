@@ -60,7 +60,7 @@ struct xui_ui {
     widget *widgets;
     size_t count, capacity;
     hit hovered, pressed;
-    xui_widget_id focused;
+    xui_widget_id focused, captured;
     xui_theme theme;
 };
 
@@ -233,7 +233,7 @@ xui_ui *xui_create(xui_color background)
     xui_ui *ui = calloc(1, sizeof(*ui));
     if (!ui) return NULL;
     ui->hovered = ui->pressed = no_hit;
-    ui->focused = NONE;
+    ui->focused = ui->captured = NONE;
     ui->theme = xui_default_theme();
     if (append_widget(ui, NONE, (widget){.kind = PANEL, .color = background}) == NONE) {
         free(ui);
@@ -596,7 +596,8 @@ bool xui_pointer_down(xui_ui *ui, xui_point position)
     }
     xui_focus(ui, ui->hovered.widget);
     if (ui->pressed.node != NONE) ui->widgets[ui->pressed.widget].tree->keyboard = ui->pressed.node;
-    return ui->pressed.widget != NONE;
+    ui->captured = ui->pressed.widget;
+    return ui->captured != NONE;
 }
 
 static void select_row(widget *value, size_t index)
@@ -637,10 +638,9 @@ bool xui_pointer_up(xui_ui *ui, xui_point position)
     if (!ui) return false;
     const bool changed = xui_pointer_move(ui, position);
     const hit pressed = ui->pressed;
-    ui->pressed = no_hit;
-    if (pressed.widget == NONE) return changed;
-    if (same_hit(pressed, ui->hovered)) activate(ui, ui->hovered, position);
-    return true;
+    const bool captured = xui_cancel_pointer(ui);
+    if (pressed.widget != NONE && same_hit(pressed, ui->hovered)) activate(ui, ui->hovered, position);
+    return changed || captured;
 }
 
 bool xui_pointer_scroll(xui_ui *ui, xui_point position, float rows)
@@ -660,8 +660,9 @@ bool xui_pointer_scroll(xui_ui *ui, xui_point position, float rows)
 bool xui_cancel_pointer(xui_ui *ui)
 {
     if (!ui) return false;
-    const bool changed = ui->pressed.widget != NONE;
+    const bool changed = ui->captured != NONE;
     ui->pressed = no_hit;
+    ui->captured = NONE;
     return changed;
 }
 
@@ -822,6 +823,50 @@ static bool dispatch_handler(xui_ui *ui, xui_widget_id id, const xui_input_event
     return value->input && value->input(value->input_context, event);
 }
 
+static unsigned pointer_cancel(xui_ui *ui, const xui_input_event *event)
+{
+    const xui_widget_id owner = ui->captured;
+    if (!xui_cancel_pointer(ui)) return 0;
+    const bool handled = dispatch_handler(ui, owner, event);
+    return XUI_INPUT_REDRAW | (handled ? XUI_INPUT_HANDLED : 0);
+}
+
+static unsigned pointer_button_input(xui_ui *ui, const xui_input_event *event)
+{
+    const xui_point position = event->data.pointer.position;
+    if (event->data.pointer.button != XUI_POINTER_PRIMARY) {
+        const hit target = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
+        return dispatch_handler(ui, target.widget, event) ? XUI_INPUT_HANDLED | XUI_INPUT_REDRAW : 0;
+    }
+
+    if (event->type == XUI_INPUT_POINTER_UP) {
+        const xui_widget_id captured = ui->captured;
+        const xui_widget_id receiver = captured != NONE ? captured :
+            hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds).widget;
+        const bool handled = dispatch_handler(ui, receiver, event);
+        if (handled) {
+            xui_cancel_pointer(ui);
+            xui_pointer_move(ui, position);
+            return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
+        }
+        const bool changed = xui_pointer_up(ui, position);
+        if (captured != NONE) return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
+        return changed ? XUI_INPUT_REDRAW : 0;
+    }
+
+    const bool moved = xui_pointer_move(ui, position);
+    const xui_widget_id target = ui->hovered.widget;
+    if (dispatch_handler(ui, target, event)) {
+        ui->pressed = no_hit;
+        ui->captured = target;
+        xui_focus(ui, target);
+        return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW | XUI_INPUT_CAPTURE;
+    }
+    const xui_widget_id previous = ui->focused;
+    if (xui_pointer_down(ui, position)) return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW | XUI_INPUT_CAPTURE;
+    return moved || previous != ui->focused ? XUI_INPUT_REDRAW : 0;
+}
+
 static unsigned keyboard_input(xui_ui *ui, const xui_input_event *event)
 {
     xui_widget_id id = ui->focused;
@@ -846,34 +891,19 @@ unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event)
 {
     if (!ui || !event) return 0;
     switch (event->type) {
-    case XUI_INPUT_POINTER_MOVE:
-        return xui_pointer_move(ui, event->data.pointer.position) ? XUI_INPUT_REDRAW : 0;
+    case XUI_INPUT_POINTER_MOVE: {
+        const bool moved = xui_pointer_move(ui, event->data.pointer.position);
+        const bool captured = ui->captured != NONE;
+        const bool handled = dispatch_handler(ui, captured ? ui->captured : ui->hovered.widget, event);
+        return (handled || captured ? XUI_INPUT_HANDLED : 0) | (handled || moved ? XUI_INPUT_REDRAW : 0);
+    }
     case XUI_INPUT_POINTER_LEAVE:
         return xui_pointer_leave(ui) ? XUI_INPUT_REDRAW : 0;
     case XUI_INPUT_POINTER_CANCEL:
-        return xui_cancel_pointer(ui) ? XUI_INPUT_REDRAW : 0;
+        return pointer_cancel(ui, event);
     case XUI_INPUT_POINTER_DOWN:
-    case XUI_INPUT_POINTER_UP: {
-        const xui_point position = event->data.pointer.position;
-        const hit target = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
-        const bool down = event->type == XUI_INPUT_POINTER_DOWN;
-        const bool primary = event->data.pointer.button == XUI_POINTER_PRIMARY;
-        if (dispatch_handler(ui, target.widget, event)) {
-            if (primary && down) xui_focus(ui, target.widget);
-            else if (primary) xui_cancel_pointer(ui);
-            return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
-        }
-        if (!primary) return 0;
-        if (!down) {
-            const bool had_capture = ui->pressed.widget != NONE;
-            const bool changed = xui_pointer_up(ui, position);
-            return (had_capture ? XUI_INPUT_HANDLED : 0) | (changed ? XUI_INPUT_REDRAW : 0);
-        }
-        const xui_widget_id previous = ui->focused;
-        const hit hovered = ui->hovered;
-        if (xui_pointer_down(ui, position)) return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW | XUI_INPUT_CAPTURE;
-        return previous != ui->focused || !same_hit(hovered, ui->hovered) ? XUI_INPUT_REDRAW : 0;
-    }
+    case XUI_INPUT_POINTER_UP:
+        return pointer_button_input(ui, event);
     case XUI_INPUT_SCROLL: {
         const xui_point position = event->data.scroll.position;
         const hit target = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
@@ -884,9 +914,9 @@ unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event)
     case XUI_INPUT_FOCUS_LOST: {
         const bool focused = ui->focused != NONE;
         const bool hovered = xui_pointer_leave(ui);
-        const bool captured = xui_cancel_pointer(ui);
         ui->focused = NONE;
-        return focused || hovered || captured ? XUI_INPUT_REDRAW : 0;
+        const xui_input_event cancel = {.type = XUI_INPUT_POINTER_CANCEL, .modifiers = event->modifiers};
+        return pointer_cancel(ui, &cancel) | (focused || hovered ? XUI_INPUT_REDRAW : 0);
     }
     case XUI_INPUT_TEXT:
         if (!event->data.text || !*event->data.text) return 0;

@@ -137,6 +137,80 @@ static void test_input(void)
     xui_destroy(test.ui);
 }
 
+typedef struct {
+    unsigned moves, releases, cancels;
+    xui_point release;
+    bool custom_press;
+} pointer_probe;
+
+static bool record_pointer(void *context, const xui_input_event *event)
+{
+    pointer_probe *probe = context;
+    switch (event->type) {
+    case XUI_INPUT_POINTER_DOWN:
+        return probe->custom_press;
+    case XUI_INPUT_POINTER_MOVE:
+        ++probe->moves;
+        return probe->custom_press;
+    case XUI_INPUT_POINTER_UP:
+        ++probe->releases;
+        probe->release = event->data.pointer.position;
+        return probe->custom_press;
+    case XUI_INPUT_POINTER_CANCEL:
+        ++probe->cancels;
+        return true;
+    default:
+        return false;
+    }
+}
+
+static unsigned primary_pointer(xui_ui *ui, xui_input_type type, xui_point position)
+{
+    const xui_input_event event = {.type = type, .data.pointer = {position, XUI_POINTER_PRIMARY}};
+    return xui_dispatch_input(ui, &event);
+}
+
+static void test_pointer_capture(void)
+{
+    fixture first = {.ui = xui_create((xui_color){0, 0, 0, 255})};
+    CHECK(first.ui);
+    xui_resize(first.ui, 200, 100);
+    fixture second = {0};
+    const xui_widget_id a = xui_add_button(first.ui, XUI_ROOT, (xui_rect){10, 10, 60, 30}, "A", click, &first, NULL);
+    const xui_widget_id b = xui_add_button(first.ui, XUI_ROOT, (xui_rect){85, 10, 60, 30}, "B", click, &second, NULL);
+    pointer_probe origin = {0}, destination = {0};
+    CHECK(xui_set_input_handler(first.ui, a, record_pointer, &origin));
+    CHECK(xui_set_input_handler(first.ui, b, record_pointer, &destination));
+    const xui_point inside = {30, 24}, over_other = {100, 24}, outside = {-10, -10};
+
+    CHECK(primary_pointer(first.ui, XUI_INPUT_POINTER_DOWN, inside) & XUI_INPUT_CAPTURE);
+    CHECK(primary_pointer(first.ui, XUI_INPUT_POINTER_MOVE, over_other) & XUI_INPUT_HANDLED);
+    CHECK(primary_pointer(first.ui, XUI_INPUT_POINTER_UP, over_other) & XUI_INPUT_HANDLED);
+    CHECK(origin.moves == 1 && origin.releases == 1 && origin.release.x == over_other.x);
+    CHECK(destination.moves == 0 && destination.releases == 0);
+    CHECK(first.clicks == 0 && second.clicks == 0);
+
+    CHECK(primary_pointer(first.ui, XUI_INPUT_POINTER_DOWN, inside) & XUI_INPUT_CAPTURE);
+    primary_pointer(first.ui, XUI_INPUT_POINTER_MOVE, outside);
+    primary_pointer(first.ui, XUI_INPUT_POINTER_MOVE, inside);
+    primary_pointer(first.ui, XUI_INPUT_POINTER_UP, inside);
+    CHECK(first.clicks == 1);
+
+    origin.custom_press = true;
+    CHECK(primary_pointer(first.ui, XUI_INPUT_POINTER_DOWN, inside) & XUI_INPUT_CAPTURE);
+    CHECK(primary_pointer(first.ui, XUI_INPUT_POINTER_MOVE, outside) & XUI_INPUT_HANDLED);
+    CHECK(primary_pointer(first.ui, XUI_INPUT_POINTER_UP, outside) & XUI_INPUT_HANDLED);
+    CHECK(origin.release.x == outside.x && origin.release.y == outside.y);
+
+    CHECK(primary_pointer(first.ui, XUI_INPUT_POINTER_DOWN, inside) & XUI_INPUT_CAPTURE);
+    const xui_input_event lost = {.type = XUI_INPUT_FOCUS_LOST};
+    CHECK(xui_dispatch_input(first.ui, &lost) & XUI_INPUT_HANDLED);
+    CHECK(origin.cancels == 1 && xui_focused_widget(first.ui) == XUI_INVALID_WIDGET);
+    CHECK(!(primary_pointer(first.ui, XUI_INPUT_POINTER_UP, outside) & XUI_INPUT_HANDLED));
+    CHECK(first.clicks == 1 && second.clicks == 0);
+    xui_destroy(first.ui);
+}
+
 int main(void)
 {
     const xui_color black = {0, 0, 0, 255};
@@ -201,6 +275,7 @@ int main(void)
     CHECK(test.clicks == 1);
     xui_destroy(test.ui);
     test_input();
+    test_pointer_capture();
     puts("PASS pure C xui API");
     return 0;
 }

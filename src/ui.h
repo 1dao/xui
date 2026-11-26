@@ -145,14 +145,18 @@ typedef struct {
 
 typedef bool (*xui_input_fn)(void *context, const xui_input_event *event);
 
-/* Handlers get key and text events for the focused widget, and button/scroll
- * events at the pointer target. Returning true skips the default action. */
+/* Handlers get key and text events for the focused widget, plus move, button
+ * and scroll events at the hit target. While the primary button is captured,
+ * move, primary up and cancel go to the press owner. Up reports the actual release position.
+ * Returning true skips the default action. Handling primary down captures
+ * the pointer and suppresses the default click. */
 bool xui_set_input_handler(xui_ui *ui, xui_widget_id id, xui_input_fn handler, void *context);
 /* Pass XUI_INVALID_WIDGET to clear focus. Tab follows widget creation order. */
 bool xui_focus(xui_ui *ui, xui_widget_id id);
 xui_widget_id xui_focused_widget(const xui_ui *ui);
 /* Returns a bitmask of XUI_INPUT_* flags. On CAPTURE, the host should keep
- * forwarding pointer events until primary release, cancellation, or focus loss. */
+ * forwarding pointer events until primary release, cancellation, or focus
+ * loss. Dispatch POINTER_CANCEL if the host cannot acquire capture. */
 unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event);
 
 bool xui_pointer_move(xui_ui *ui, xui_point position);

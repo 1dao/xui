@@ -145,7 +145,13 @@ bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, 
 
     event.modifiers = modifiers();
     const unsigned dispatched = sink(context, &event);
-    if (dispatched & XUI_INPUT_CAPTURE) SetCapture(window);
+    if (dispatched & XUI_INPUT_CAPTURE) {
+        SetCapture(window);
+        if (GetCapture() != window) {
+            event.type = XUI_INPUT_POINTER_CANCEL;
+            sink(context, &event);
+        }
+    }
     if ((message == WM_LBUTTONUP || message == WM_CANCELMODE || message == WM_KILLFOCUS) &&
         GetCapture() == window) ReleaseCapture();
     if (message == WM_XBUTTONDOWN || message == WM_XBUTTONUP) *result = TRUE;

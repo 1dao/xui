@@ -298,6 +298,8 @@ public:
         verify(capture().rgb_at(button) == rgb(button_style.hover), "Hover color mismatch");
         send_pointer(WM_LBUTTONDOWN, button);
         verify(capture().rgb_at(button) == rgb(button_style.pressed), "Pressed color mismatch");
+        send_pointer(WM_MOUSEMOVE, outside);
+        verify(capture().rgb_at(button) == rgb(button_style.normal), "Dragging outside left the button pressed");
         send_pointer(WM_LBUTTONUP, outside);
         verify(clicks_ == 0, "Releasing outside triggered the button");
         send_pointer(WM_LBUTTONDOWN, button);
@@ -324,6 +326,7 @@ public:
         check(swap_chain_->Present(0, 0), "Present resized swap chain");
         run_tree_self_test();
         run_input_self_test();
+        run_capture_self_test();
     }
 
     int run_history_self_test()
@@ -879,6 +882,25 @@ private:
         send_wheel({160, 276}, -WHEEL_DELTA);
         click({160, 276});
         verify(selected_node_ == "clipped", "The clipped viewport could not scroll to its last node");
+    }
+
+    void run_capture_self_test()
+    {
+        ui_.add_button(xui::Ui::root, {218, 230, 86, 35}, "另一个", [this] { ++selections_; }, button_style);
+        constexpr xui::Point first{48, 136}, second{240, 244};
+        const int first_clicks = clicks_, second_clicks = selections_;
+        send_pointer(WM_LBUTTONDOWN, first);
+        verify(GetCapture() == window_, "Win32 did not capture the press");
+        send_pointer(WM_MOUSEMOVE, second);
+        send_pointer(WM_LBUTTONUP, second);
+        verify(clicks_ == first_clicks && selections_ == second_clicks && GetCapture() != window_,
+            "Releasing over another button activated a button or kept capture");
+        send_pointer(WM_LBUTTONDOWN, first);
+        SendMessageW(window_, WM_CANCELMODE, 0, 0);
+        send_pointer(WM_LBUTTONUP, first);
+        verify(clicks_ == first_clicks && GetCapture() != window_, "Cancelled press activated a button");
+        click(second);
+        verify(selections_ == second_clicks + 1, "The other button did not accept a new click");
     }
 
     void run_input_self_test()
