@@ -1,5 +1,5 @@
 #include "d3d11_renderer.h"
-#include "chat_protocol.h"
+#include "chat_history.h"
 #include "ui.hpp"
 #include "win32_input.h"
 
@@ -20,7 +20,6 @@
 #include <fstream>
 #include <memory>
 #include <stdexcept>
-#include <unordered_map>
 
 namespace {
 
@@ -95,12 +94,6 @@ std::string utf8_text(std::wstring_view wide)
     return text;
 }
 
-struct History {
-    std::vector<xui::TreeNode> groups;
-    std::vector<std::wstring> profiles;
-    std::unordered_map<std::string, std::string> flags;
-};
-
 struct ChatPacket {
     codua_chat_packet value{};
     ChatPacket() = default;
@@ -108,25 +101,6 @@ struct ChatPacket {
     ChatPacket& operator=(const ChatPacket&) = delete;
     ~ChatPacket() { codua_chat_packet_dispose(&value); }
 };
-
-History history_nodes(const codua_chat_catalog& catalog)
-{
-    History result;
-    result.profiles.reserve(catalog.profile_count);
-    for (size_t i = 0; i < catalog.profile_count; ++i) {
-        result.profiles.push_back(wide_text(catalog.profiles[i]));
-    }
-    for (size_t i = 0; i < catalog.row_count; ++i) {
-        const auto& row = catalog.rows[i];
-        if (row.flags) {
-            result.flags.emplace(row.id, row.flags);
-            result.groups.back().children.push_back({std::string("s:") + row.id, row.label, {}});
-        } else {
-            result.groups.push_back({std::string("g:") + row.id, row.label, {}, true});
-        }
-    }
-    return result;
-}
 
 class Demo {
 public:
@@ -150,7 +124,7 @@ public:
             ChatPacket decoded;
             verify(codua_chat_decode_catalog(bytes.data(), bytes.size(), &decoded.value) == CODUA_CHAT_PACKET_OK,
                 "Invalid Codua history");
-            history_ = history_nodes(decoded.value.catalog);
+            replace_history(decoded.value.catalog);
             verify(codua_chat_build(&chat_, ui_.native_handle(), [](void* context) noexcept {
                 auto& app = *static_cast<Demo*>(context);
                 try {
@@ -244,7 +218,9 @@ public:
             for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
                 controls_[i] = create_control(instance, specs[i]);
             }
-            for (const auto& name : history_.profiles) {
+            const size_t profiles = codua_chat_history_profile_count(history_.get());
+            for (size_t i = 0; i < profiles; ++i) {
+                const auto name = wide_text(codua_chat_history_profile(history_.get(), i));
                 SendMessageW(controls_[CODUA_MODELS], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
             }
             SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 0, 0);
@@ -352,7 +328,7 @@ public:
 
     int run_history_self_test()
     {
-        verify(!history_.groups.empty() && draw(), "History test needs a saved conversation");
+        verify(codua_chat_history_session_count(history_.get()) && draw(), "History test needs a saved conversation");
         click({120, CODUA_HISTORY_TOP + 36});
         verify(*codua_chat_get_state(session_.get()).pending_id, "History window did not request a conversation");
         return run(SW_HIDE);
@@ -584,43 +560,48 @@ private:
         return value;
     }
 
+    void replace_history(const codua_chat_catalog& catalog)
+    {
+        auto* updated = codua_chat_history_create(&catalog);
+        verify(updated != nullptr, "Could not allocate Codua history");
+        history_.reset(updated);
+    }
+
     void refresh_history_tree()
     {
-        const auto query = controls_[CODUA_SEARCH] ? control_text(controls_[CODUA_SEARCH]) : std::wstring{};
-        const auto matches = [&](std::string_view label) {
-            if (query.empty()) return true;
-            const auto wide = wide_text(label);
-            return FindStringOrdinal(FIND_FROMSTART, wide.c_str(), static_cast<int>(wide.size()),
-                query.c_str(), static_cast<int>(query.size()), TRUE) >= 0;
-        };
-        std::vector<xui::TreeNode> visible;
-        for (const auto& group : history_.groups) {
-            const bool group_matches = matches(group.label);
-            xui::TreeNode filtered{group.id, group.label, {}, true};
-            for (const auto& node : group.children) {
-                const auto& flags = history_.flags.at(node.id.substr(2));
-                if ((flags.find('a') != std::string::npos) != archive_view_) continue;
-                if (!group_matches && !matches(node.label)) continue;
-                filtered.children.push_back(node);
-                if (flags.find('p') != std::string::npos) filtered.children.back().label.insert(0, "[置顶] ");
+        struct Search {
+            std::wstring query;
+            std::exception_ptr error;
+        } search{controls_[CODUA_SEARCH] ? control_text(controls_[CODUA_SEARCH]) : std::wstring{}, {}};
+        const codua_chat_history_match_fn match = [](void* context, const char* label) noexcept {
+            auto& state = *static_cast<Search*>(context);
+            if (state.error) return false;
+            try {
+                const auto wide = wide_text(label);
+                return FindStringOrdinal(FIND_FROMSTART, wide.c_str(), static_cast<int>(wide.size()),
+                    state.query.c_str(), static_cast<int>(state.query.size()), TRUE) >= 0;
+            } catch (...) {
+                state.error = std::current_exception();
+                return false;
             }
-            if (!filtered.children.empty()) visible.push_back(std::move(filtered));
-        }
-        if (query.empty()) ui_.refresh_tree_nodes(chat_.history, visible,
-            std::string("s:") + codua_chat_get_state(session_.get()).current_id);
-        else ui_.set_tree_nodes(chat_.history, std::move(visible));
+        };
+        const auto state = codua_chat_get_state(session_.get());
+        const bool updated = codua_chat_history_show(history_.get(), ui_.native_handle(), chat_.history, archive_view_,
+            state.current_id, search.query.empty() ? nullptr : match, &search);
+        if (search.error) std::rethrow_exception(search.error);
+        verify(updated, "Could not refresh Codua history");
         if (window_) InvalidateRect(window_, nullptr, FALSE);
     }
 
     void history_actions()
     {
         const auto state = codua_chat_get_state(session_.get());
-        const auto found = history_.flags.find(state.current_id);
-        if (*state.pending_id || found == history_.flags.end()) return;
+        const unsigned flags = codua_chat_history_flags(history_.get(), state.current_id);
+        if (*state.pending_id || !flags) return;
         HMENU menu = CreatePopupMenu();
         if (!menu) return;
-        AppendMenuW(menu, MF_STRING, 1, found->second.find('p') != std::string::npos ? L"取消置顶" : L"置顶");
-        AppendMenuW(menu, MF_STRING, 2, found->second.find('a') != std::string::npos ? L"移回历史" : L"归档");
+        AppendMenuW(menu, MF_STRING, 1, flags & CODUA_HISTORY_PINNED ? L"取消置顶" : L"置顶");
+        AppendMenuW(menu, MF_STRING, 2, flags & CODUA_HISTORY_ARCHIVED ? L"移回历史" : L"归档");
         AppendMenuW(menu, MF_STRING, 3, L"重命名");
         RECT bounds{};
         GetWindowRect(controls_[CODUA_ACTIONS], &bounds);
@@ -673,7 +654,8 @@ private:
         EnableWindow(controls_[CODUA_SEND], state.send == CODUA_CHAT_SEND_READY || state.send == CODUA_CHAT_SEND_STOP);
         EnableWindow(controls_[CODUA_EDITOR], state.editor_enabled);
         EnableWindow(controls_[CODUA_MODELS], state.models_enabled);
-        EnableWindow(controls_[CODUA_ACTIONS], !*state.pending_id && history_.flags.count(state.current_id) != 0);
+        EnableWindow(controls_[CODUA_ACTIONS], !*state.pending_id &&
+            codua_chat_history_flags(history_.get(), state.current_id) != 0);
         InvalidateRect(window_, nullptr, FALSE);
     }
 
@@ -719,7 +701,7 @@ private:
             if (!DeleteFileW(path.c_str())) return false;
             DeleteFileW(history_stream_path_.c_str());
             last_stream_.clear();
-            if (decoded.value.has_catalog) history_ = history_nodes(decoded.value.catalog);
+            if (decoded.value.has_catalog) replace_history(decoded.value.catalog);
         }
         const std::string_view current = state.current_id;
         const bool save_editor = reply.kind == CODUA_CHAT_IDLE && !current.empty() &&
@@ -773,7 +755,7 @@ private:
                 send_prompt();
                 return;
             }
-            const auto& flags = history_.flags.at(state.current_id);
+            const unsigned flags = codua_chat_history_flags(history_.get(), state.current_id);
             if (test_chat_stage_ == 1) {
                 ++test_chat_stage_;
                 verify(test_stream_seen_ && kind == CODUA_CHAT_SENT && status.find("已停止") != std::string_view::npos,
@@ -792,13 +774,13 @@ private:
             }
             if (test_chat_stage_ == 3) {
                 ++test_chat_stage_;
-                verify(flags.find('p') != std::string::npos, "Pin did not refresh the history catalog");
+                verify(flags & CODUA_HISTORY_PINNED, "Pin did not refresh the history catalog");
                 chat_request(CODUA_CHAT_ARCHIVE);
                 return;
             }
             if (test_chat_stage_ == 4) {
                 ++test_chat_stage_;
-                verify(flags.find('a') != std::string::npos, "Archive did not refresh the history catalog");
+                verify(flags & CODUA_HISTORY_ARCHIVED, "Archive did not refresh the history catalog");
                 click({120, CODUA_HISTORY_TOP + 36});
                 verify(!*codua_chat_get_state(session_.get()).pending_id, "Archived conversation remained in the history view");
                 SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_ARCHIVE]));
@@ -815,8 +797,10 @@ private:
                 chat_request(CODUA_CHAT_OPEN, "new");
                 return;
             }
-            verify(kind == CODUA_CHAT_SENT && std::string_view(state.current_id) != "new" && flags.find('a') == std::string::npos
-                && history_.flags.size() == 2, "The new conversation did not enter the live history catalog");
+            verify(kind == CODUA_CHAT_SENT && std::string_view(state.current_id) != "new" &&
+                (flags & CODUA_HISTORY_SESSION) && !(flags & CODUA_HISTORY_ARCHIVED) &&
+                codua_chat_history_session_count(history_.get()) == 2,
+                "The new conversation did not enter the live history catalog");
         } else {
             const auto pixels = capture();
             unsigned text_pixels = 0;
@@ -1007,7 +991,8 @@ private:
     std::filesystem::path history_preview_path_;
     std::filesystem::path history_stream_path_;
     std::filesystem::path history_cancel_path_;
-    History history_;
+    std::unique_ptr<codua_chat_history, decltype(&codua_chat_history_destroy)> history_{
+        nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
     HWND controls_[CODUA_CONTROL_COUNT]{};
     std::exception_ptr chat_error_;

@@ -1,4 +1,4 @@
-#include "chat_protocol.h"
+#include "chat_history.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,6 +95,65 @@ static bool cancel(void *context)
 static void clip(void *context, xui_rect rect) { (void)context; (void)rect; }
 static void fill(void *context, xui_rect rect, xui_color color) { (void)context; (void)rect; (void)color; }
 
+static bool match_history(void *context, const char *label)
+{
+    return strstr(label, context) != NULL;
+}
+
+static void draw_history_text(void *context, xui_rect rect, const char *text, float size,
+    xui_color color, xui_text_alignment alignment)
+{
+    (void)rect;
+    (void)size;
+    (void)color;
+    (void)alignment;
+    unsigned *rows = context;
+    if (strcmp(text, "工作区") == 0) *rows |= 1;
+    if (strcmp(text, "[置顶] 会话") == 0) *rows |= 2;
+    if (strcmp(text, "归档会话") == 0) *rows |= 4;
+}
+
+static void test_history(void)
+{
+    const char bytes[] = "xui-history-2\nM\t离线模型\nG\t6461\t工作区\n"
+        "S\t7361\tp\t会话\nS\t7362\ta\t归档会话\n";
+    codua_chat_packet decoded = {0};
+    CHECK(codua_chat_decode_catalog(bytes, sizeof(bytes) - 1, &decoded) == CODUA_CHAT_PACKET_OK);
+    codua_chat_history *history = codua_chat_history_create(&decoded.catalog);
+    codua_chat_packet_dispose(&decoded);
+    CHECK(history && codua_chat_history_session_count(history) == 2);
+    CHECK(codua_chat_history_profile_count(history) == 1);
+    CHECK(strcmp(codua_chat_history_profile(history, 0), "离线模型") == 0);
+    CHECK(codua_chat_history_flags(history, "7361") == (CODUA_HISTORY_SESSION | CODUA_HISTORY_PINNED));
+    CHECK(codua_chat_history_flags(history, "7362") == (CODUA_HISTORY_SESSION | CODUA_HISTORY_ARCHIVED));
+    CHECK(!codua_chat_history_flags(history, "new"));
+
+    xui_ui *ui = xui_create((xui_color){20, 27, 39, 255});
+    codua_chat_view view;
+    CHECK(ui && codua_chat_build(&view, ui, NULL, NULL, NULL));
+    xui_rect controls[CODUA_CONTROL_COUNT];
+    codua_chat_layout(&view, ui, 960, 630, controls);
+    unsigned visible = 0;
+    const xui_renderer renderer = {&visible, clip, fill, draw_history_text, NULL, NULL};
+    CHECK(codua_chat_history_show(history, ui, view.history, false, "7361", NULL, NULL));
+    xui_draw(ui, &renderer);
+    CHECK(visible == 3);
+    visible = 0;
+    CHECK(codua_chat_history_show(history, ui, view.history, true, "7361", match_history, "工作区"));
+    xui_draw(ui, &renderer);
+    CHECK(visible == 5);
+    visible = 0;
+    CHECK(codua_chat_history_show(history, ui, view.history, false, "", match_history, "置顶"));
+    xui_draw(ui, &renderer);
+    CHECK(visible == 0);
+    CHECK(codua_chat_history_show(history, ui, view.history, false, "", match_history, "会话"));
+    xui_draw(ui, &renderer);
+    CHECK(visible == 3);
+    xui_destroy(ui);
+    codua_chat_history_destroy(history);
+    puts("PASS portable chat history");
+}
+
 static void draw_text(void *context, xui_rect rect, const char *text, float size, xui_color color,
                       xui_text_alignment alignment)
 {
@@ -118,6 +177,7 @@ static const char *finish(codua_chat_session *session, codua_chat_reply_kind kin
 int main(void)
 {
     test_protocol();
+    test_history();
     fixture test = {0};
     xui_ui *ui = xui_create((xui_color){20, 27, 39, 255});
     codua_chat_view view;
