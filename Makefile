@@ -33,6 +33,9 @@ ifeq ($(OS),Windows_NT)
     remove_files = $(if $(wildcard $(1)),del /q $(foreach file,$(wildcard $(1)),"$(subst /,\,$(file))"))
     remove_empty_dir = if exist "$(subst /,\,$(1))\" rd "$(subst /,\,$(1))" 2>nul || exit /b 0
 else
+    ifeq ($(shell uname -s),Darwin)
+        PLATFORM := macos
+    endif
     mkdir_if_needed = mkdir -p "$(1)"
     remove_files = rm -f $(1)
     remove_empty_dir = rmdir "$(1)" 2>/dev/null || true
@@ -56,6 +59,14 @@ ifeq ($(OS),Windows_NT)
     CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
     OBJECTS += $(OBJ_DIR)/d3d11_c_test.o
+endif
+
+ifeq ($(PLATFORM),macos)
+    METAL_LIB := $(BIN_DIR)/libxui_metal$(SUFFIX).a
+    METAL_TEST := $(BIN_DIR)/xui_metal_test$(SUFFIX)
+    METAL_LIBS := -framework Foundation -framework CoreGraphics -framework CoreText -framework Metal
+    TARGETS += $(METAL_LIB)
+    OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o
 endif
 
 .PHONY: all test clean
@@ -109,13 +120,30 @@ test: $(DEMO) $(C_TEST) $(CHAT_TEST) $(D3D_TEST)
 	$(subst /,\,$(D3D_TEST))
 	$(subst /,\,$(DEMO)) --self-test
 else
-test: $(C_TEST) $(CHAT_TEST)
+test: $(C_TEST) $(CHAT_TEST) $(METAL_TEST)
 	./$(C_TEST)
 	./$(CHAT_TEST)
+ifeq ($(PLATFORM),macos)
+	./$(METAL_TEST)
+endif
+endif
+
+ifeq ($(PLATFORM),macos)
+$(OBJ_DIR)/metal_renderer.o: src/metal_renderer.m Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/metal_renderer_test.o: tests/metal_renderer_test.m Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
+
+$(METAL_LIB): $(OBJ_DIR)/metal_renderer.o | $(BIN_DIR)
+	$(AR) rcs $@ $<
+
+$(METAL_TEST): $(OBJ_DIR)/metal_renderer_test.o $(METAL_LIB) $(CORE_LIB)
+	$(CC) $(LDFLAGS) -o $@ $^ $(METAL_LIBS) $(LDLIBS)
 endif
 
 clean:
-	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(OBJECTS) $(OBJECTS:.o=.d))
+	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(OBJECTS) $(OBJECTS:.o=.d))
 	@$(call remove_empty_dir,$(OBJ_DIR))
 	@$(call remove_empty_dir,$(BIN_DIR))
 	@$(call remove_empty_dir,obj)
