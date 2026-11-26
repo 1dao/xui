@@ -36,7 +36,7 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
         "历史会话", 19, foreground);
     xui_widget_id new_button = xui_add_button(ui, XUI_ROOT, (xui_rect){190, 9, 98, 30},
         "新对话", new_chat, context, NULL);
-    view->heading = xui_add_label(ui, XUI_ROOT, unset, "选择一条会话或新建对话", 19, foreground);
+    view->heading = xui_add_label(ui, XUI_ROOT, unset, "新对话", 19, foreground);
     view->activity = xui_add_label(ui, XUI_ROOT, unset, "", 14, secondary);
     view->history = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, select_chat, context, NULL);
     view->transcript = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, NULL, NULL, NULL);

@@ -48,7 +48,14 @@ codua_chat_session *codua_chat_session_create(xui_ui *ui, const codua_chat_view 
     session->ui = ui;
     session->view = *view;
     session->transport = transport;
-    session->models_enabled = true;
+    session->current = copy_text("new");
+    session->title = copy_text("新对话");
+    if (!session->current || !session->title) {
+        codua_chat_session_destroy(session);
+        return NULL;
+    }
+    session->editor_enabled = session->models_enabled = true;
+    session->send = CODUA_CHAT_SEND_READY;
     return session;
 }
 

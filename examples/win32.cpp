@@ -255,6 +255,7 @@ public:
             }
             SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 0, 0);
             layout_composer();
+            sync_chat_controls();
             verify(SetTimer(window_, 1, 80, nullptr) != 0, "Could not monitor the Codua history window");
         }
 
@@ -375,6 +376,8 @@ public:
         check(swap_chain_->GetDesc1(&desc), "Get chat swap chain description");
         verify(desc.SwapEffect == DXGI_SWAP_EFFECT_DISCARD && (GetWindowLongW(window_, GWL_STYLE) & WS_CLIPCHILDREN),
             "Chat rendering must preserve native child controls");
+        verify(IsWindowEnabled(controls_[CODUA_EDITOR]) && IsWindowEnabled(controls_[CODUA_SEND]),
+            "New chats must allow typing and sending before opening history");
         verify(codua_chat_history_session_count(history_.get()) && draw(), "History test needs a saved conversation");
         click({120, CODUA_HISTORY_TOP + 36});
         verify(*codua_chat_get_state(session_.get()).pending_id, "History window did not request a conversation");
@@ -830,6 +833,10 @@ private:
             return true;
         }
         refresh_history_tree();
+        if (state.send == CODUA_CHAT_SEND_DISABLED && std::string_view(reply.token) == "new" &&
+            GetFocus() == window_) {
+            SetFocus(controls_[CODUA_EDITOR]);
+        }
         if (self_test_) {
             verify_history_preview(reply);
         }

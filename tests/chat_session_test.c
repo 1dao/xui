@@ -279,8 +279,14 @@ int main(void)
     codua_chat_session *session = codua_chat_session_create(ui, &view,
         (codua_chat_transport){&test, request, cancel});
     CHECK(session);
-    CHECK(!codua_chat_get_state(session).editor_enabled && codua_chat_get_state(session).models_enabled);
-    CHECK(codua_chat_request(session, CODUA_CHAT_SEND, "消息", 2) == CODUA_CHAT_IGNORED);
+    const codua_chat_state initial = codua_chat_get_state(session);
+    CHECK(strcmp(initial.current_id, "new") == 0 && !*initial.pending_id);
+    CHECK(initial.editor_enabled && initial.models_enabled && initial.send == CODUA_CHAT_SEND_READY);
+    CHECK(codua_chat_request(session, CODUA_CHAT_SEND, "启动后直接发送", 2) == CODUA_CHAT_CHANGED);
+    CHECK(strcmp(test.id, "new") == 0 && strcmp(test.action, "send") == 0 && test.profile == 2);
+    CHECK(strcmp(test.text, "启动后直接发送") == 0);
+    CHECK(strcmp(finish(session, CODUA_CHAT_SENT, "new", "ee", "回复完成", "启动后直接发送"), "") == 0);
+    CHECK(strcmp(codua_chat_get_state(session).current_id, "ee") == 0);
 
     test.fail_request = true;
     CHECK(codua_chat_request(session, CODUA_CHAT_OPEN, "aa", 2) == CODUA_CHAT_FAILED);
@@ -297,9 +303,9 @@ int main(void)
     CHECK(codua_chat_request(session, CODUA_CHAT_OPEN, "cc", 2) == CODUA_CHAT_IGNORED);
     CHECK(codua_chat_request(session, CODUA_CHAT_OPEN, "aa", 2) == CODUA_CHAT_IGNORED);
     CHECK(codua_chat_request(session, CODUA_CHAT_OPEN, "new", 2) == CODUA_CHAT_IGNORED);
-    CHECK(test.requests == 2);
+    CHECK(test.requests == 3);
     CHECK(strcmp(finish(session, CODUA_CHAT_IDLE, "bb", "bb", "", "我的草稿"), "") == 0);
-    CHECK(test.requests == 3 && strcmp(test.id, "aa") == 0);
+    CHECK(test.requests == 4 && strcmp(test.id, "aa") == 0);
     CHECK(strcmp(finish(session, CODUA_CHAT_IDLE, "aa", "aa", "", ""), "我的草稿") == 0);
 
     CHECK(codua_chat_request(session, CODUA_CHAT_SEND, " \n\t", 2) == CODUA_CHAT_IGNORED);
