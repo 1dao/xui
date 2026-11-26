@@ -43,6 +43,7 @@ typedef struct {
     const char *status;
     const xui_tree_node *rows;
     size_t row_count;
+    const bool *continued_rows;
 } codua_chat_reply;
 
 /* The UI must outlive the session. Transport callbacks complete

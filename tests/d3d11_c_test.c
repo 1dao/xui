@@ -16,6 +16,11 @@
     if (FAILED(status)) { fprintf(stderr, "%s failed (0x%08lX)\n", #expr, (unsigned long)status); exit(1); } \
 } while (0)
 
+static void record_rect(void *context, xui_rect rect)
+{
+    *(xui_rect *)context = rect;
+}
+
 int main(void)
 {
     ID3D11Device *device = NULL;
@@ -31,6 +36,17 @@ int main(void)
     xui_point extent;
     OK(xui_d3d11_measure_text(renderer, "界面 C", 16, &extent));
     CHECK(extent.x > 0 && extent.y > 0);
+    const xui_text_geometry geometry = xui_d3d11_text_geometry(renderer);
+    const char mixed[] = "A中😀Z";
+    const xui_rect line = {12, 8, 180, 32};
+    xui_rect emoji = {0};
+    CHECK(geometry.range(geometry.context, mixed, 16, line, 4, 8, record_rect, &emoji));
+    CHECK(emoji.width > 0 && emoji.height > 0);
+    size_t offset = 0;
+    CHECK(geometry.hit(geometry.context, mixed, 16, line,
+        (xui_point){emoji.x + emoji.width / 4, emoji.y + emoji.height / 2}, &offset) && offset == 4);
+    CHECK(geometry.hit(geometry.context, mixed, 16, line,
+        (xui_point){emoji.x + emoji.width * 0.75f, emoji.y + emoji.height / 2}, &offset) && offset == 8);
     const uint8_t pixels[] = {255, 0, 0, 255, 0, 255, 0, 255};
     xui_texture texture = NULL;
     CHECK(FAILED(xui_d3d11_create_texture(renderer, pixels, 4, 2, 1, 8, &texture)) && !texture);

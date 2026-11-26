@@ -19,6 +19,13 @@ static const codua_control_spec controls[CODUA_CONTROL_COUNT] = {
 
 const codua_control_spec *codua_chat_controls(void) { return controls; }
 
+xui_rect codua_chat_transcript_bounds(float width, float height)
+{
+    return (xui_rect){CODUA_CONVERSATION_X, CODUA_TRANSCRIPT_TOP,
+        fmaxf(0, width - margin - CODUA_CONVERSATION_X),
+        fmaxf(0, height - margin - 64 - CODUA_TRANSCRIPT_TOP - margin)};
+}
+
 bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
                       xui_select_fn select_chat, void *context)
 {
@@ -51,8 +58,7 @@ void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, flo
         fmaxf(0, height - CODUA_HISTORY_TOP - margin)});
     xui_set_bounds(ui, view->heading, (xui_rect){x, 8, fmaxf(0, chat_width - 212), 32});
     xui_set_bounds(ui, view->activity, (xui_rect){x, 42, fmaxf(0, chat_width - 96), 24});
-    xui_set_bounds(ui, view->transcript, (xui_rect){x, CODUA_TRANSCRIPT_TOP, chat_width,
-        fmaxf(0, composer - CODUA_TRANSCRIPT_TOP - margin)});
+    xui_set_bounds(ui, view->transcript, codua_chat_transcript_bounds(width, height));
 
     boxes[CODUA_EDITOR] = (xui_rect){x, composer, fmaxf(0, chat_width - 72 - margin), 64};
     boxes[CODUA_SEND] = (xui_rect){right - 72, composer, 72, 64};

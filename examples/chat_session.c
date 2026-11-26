@@ -173,10 +173,12 @@ static bool show_reply(codua_chat_session *session, const codua_chat_reply *repl
         !xui_set_text(session->ui, session->view.activity, reply->status)) return false;
     const xui_widget_id transcript = session->view.transcript;
     const bool updating = reply->kind != CODUA_CHAT_IDLE;
-    if (updating && !xui_tree_at_end(session->ui, transcript)) {
-        return xui_refresh_tree_nodes(session->ui, transcript, reply->rows, reply->row_count, NULL);
-    }
-    return xui_set_tree_nodes(session->ui, transcript, reply->rows, reply->row_count, updating);
+    const bool installed = updating && !xui_tree_at_end(session->ui, transcript)
+        ? xui_refresh_tree_nodes(session->ui, transcript, reply->rows, reply->row_count, NULL)
+        : xui_set_tree_nodes(session->ui, transcript, reply->rows, reply->row_count, updating);
+    if (!installed) return false;
+    if (!updating) xui_tree_clear_text_selection(session->ui, transcript);
+    return xui_tree_set_continued_rows(session->ui, transcript, reply->continued_rows, reply->row_count);
 }
 
 codua_chat_result codua_chat_receive(codua_chat_session *session, const codua_chat_reply *reply,

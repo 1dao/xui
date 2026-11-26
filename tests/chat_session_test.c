@@ -28,7 +28,7 @@ static void test_protocol(void)
         CODUA_CHAT_PACKET_INVALID);
 
     const char stream[] = "xui-preview-2\n7361\nstream\n7361\nT\t标题\nI\t生成中\n"
-        "L\txui-packet-end\nL\t回覆 😀\nL\t\nxui-preview-end\nxui-packet-end\n";
+        "L\txui-packet-end\nC\t回覆 😀\nL\t\nxui-preview-end\nxui-packet-end\n";
     for (size_t size = 0; size < sizeof(stream) - 1; ++size) {
         CHECK(codua_chat_decode_preview(stream, size, "7361", &packet) == CODUA_CHAT_PACKET_INCOMPLETE);
         CHECK(packet.storage == NULL && packet.reply.row_count == 0);
@@ -39,6 +39,7 @@ static void test_protocol(void)
     CHECK(strcmp(packet.reply.title, "标题") == 0 && strcmp(packet.reply.status, "生成中") == 0);
     CHECK(strcmp(packet.reply.rows[1].id, "1") == 0 && strcmp(packet.reply.rows[1].label, "回覆 😀") == 0);
     CHECK(strcmp(packet.reply.rows[2].label, "") == 0);
+    CHECK(!packet.reply.continued_rows[0] && packet.reply.continued_rows[1] && !packet.reply.continued_rows[2]);
     codua_chat_packet_dispose(&packet);
 
     const char final[] = "xui-preview-2\nnew\nsent\n7361\nT\t标题\nI\t\nxui-preview-end\n"
@@ -168,7 +169,7 @@ static void draw_text(void *context, xui_rect rect, const char *text, float size
 static const char *finish(codua_chat_session *session, codua_chat_reply_kind kind, const char *token,
                           const char *resolved_id, const char *status, const char *editor)
 {
-    const codua_chat_reply reply = {kind, token, resolved_id, "会话标题", status, NULL, 0};
+    const codua_chat_reply reply = {kind, token, resolved_id, "会话标题", status, NULL, 0, NULL};
     const char *update;
     CHECK(codua_chat_receive(session, &reply, editor, 2, &update) == CODUA_CHAT_CHANGED);
     return update;
@@ -225,7 +226,7 @@ static void test_stream_scroll(void)
     CHECK(codua_chat_request(session, CODUA_CHAT_SEND, "测试", 2) == CODUA_CHAT_CHANGED);
 
     const char *update;
-    codua_chat_reply reply = {CODUA_CHAT_STREAM, "aa", "aa", "会话", "生成中", rows, 6};
+    codua_chat_reply reply = {CODUA_CHAT_STREAM, "aa", "aa", "会话", "生成中", rows, 6, NULL};
     CHECK(codua_chat_receive(session, &reply, NULL, 2, &update) == CODUA_CHAT_CHANGED);
     CHECK(xui_tree_at_end(ui, view.transcript) && read_transcript(ui).last == 6);
     reply.row_count = 8;
@@ -311,7 +312,7 @@ int main(void)
     const codua_chat_state sending = codua_chat_get_state(session);
     CHECK(sending.send == CODUA_CHAT_SEND_STOP && !sending.editor_enabled && !sending.models_enabled);
     const xui_tree_node row = {"0", "流式回复", 0, false};
-    const codua_chat_reply stream = {CODUA_CHAT_STREAM, "aa", "aa", "会话标题", "生成中", &row, 1};
+    const codua_chat_reply stream = {CODUA_CHAT_STREAM, "aa", "aa", "会话标题", "生成中", &row, 1, NULL};
     const char *update;
     CHECK(codua_chat_receive(session, &stream, NULL, 0, &update) == CODUA_CHAT_CHANGED && !update);
     const xui_renderer renderer = {&test, clip, fill, draw_text, NULL, NULL};

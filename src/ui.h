@@ -61,6 +61,15 @@ typedef struct {
 
 typedef void (*xui_click_fn)(void *context);
 typedef void (*xui_select_fn)(void *context, const char *id, const char *label);
+typedef void (*xui_text_rect_fn)(void *context, xui_rect rect);
+
+/* Text geometry uses logical window coordinates and UTF-8 byte boundaries. */
+typedef struct {
+    void *context;
+    bool (*hit)(void *context, const char *text, float size, xui_rect bounds, xui_point point, size_t *offset);
+    bool (*range)(void *context, const char *text, float size, xui_rect bounds, size_t start, size_t end,
+                  xui_text_rect_fn emit, void *emit_context);
+} xui_text_geometry;
 
 xui_button_style xui_default_button_style(void);
 xui_tree_style xui_default_tree_style(void);
@@ -93,7 +102,7 @@ xui_widget_id xui_add_image(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
 bool xui_set_image(xui_ui *ui, xui_widget_id id, xui_texture texture, xui_rect source);
 bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text);
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
-/* Preserve scroll during an active scrollbar drag, including when following new rows. */
+/* Preserve scroll during a scrollbar or text selection drag. */
 bool xui_set_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
                         bool scroll_to_end);
 /* Refresh preserves expansion and scroll. A NULL selection clears the selection. */
@@ -101,6 +110,14 @@ bool xui_refresh_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *n
                             const char *selection);
 /* True when the tree has reached its scroll limit or has no overflow. */
 bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id);
+/* Enables text selection for flat tree rows. Pass NULL to disable it. */
+bool xui_tree_set_text_geometry(xui_ui *ui, xui_widget_id id, const xui_text_geometry *geometry);
+/* A continued row joins the preceding row without a newline. */
+bool xui_tree_set_continued_rows(xui_ui *ui, xui_widget_id id, const bool *continued, size_t count);
+void xui_tree_clear_text_selection(xui_ui *ui, xui_widget_id id);
+/* Returns the required buffer size including NUL, or zero without a selection.
+ * A NULL or undersized buffer is left untouched. */
+size_t xui_tree_copy_text(const xui_ui *ui, xui_widget_id id, char *buffer, size_t capacity);
 void xui_resize(xui_ui *ui, float width, float height);
 void xui_draw(const xui_ui *ui, const xui_renderer *renderer);
 bool xui_measure_text(const xui_renderer *renderer, const char *text, float size, xui_point *extent);

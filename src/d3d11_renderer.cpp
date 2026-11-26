@@ -14,6 +14,7 @@
 #include <new>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -58,6 +59,7 @@ struct xui_d3d11_renderer {
 
     HRESULT initialize(IDXGIDevice* device);
     HRESULT format(float size, xui_text_alignment alignment, IDWriteTextFormat** out);
+    HRESULT layout(const std::wstring& text, float size, float width, float height, IDWriteTextLayout** out);
     HRESULT measure(const char* text, float size, xui_point* extent);
     void set_clip(xui_rect bounds);
     void fill_rectangle(xui_rect bounds, xui_color color);
@@ -237,15 +239,11 @@ HRESULT xui_d3d11_renderer::measure(const char* utf8, float size, xui_point* ext
     std::wstring text;
     HRESULT status = decode(utf8, text);
     if (FAILED(status)) return status;
-    IDWriteTextFormat* layout_format = nullptr;
-    status = format(size, XUI_TEXT_LEADING, &layout_format);
-    if (FAILED(status)) return status;
-    ComPtr<IDWriteTextLayout> layout;
-    status = text_factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), layout_format,
-        FLT_MAX, FLT_MAX, layout.GetAddressOf());
+    ComPtr<IDWriteTextLayout> text_layout;
+    status = layout(text, size, FLT_MAX, FLT_MAX, text_layout.GetAddressOf());
     if (FAILED(status)) return status;
     DWRITE_TEXT_METRICS metrics{};
-    status = layout->GetMetrics(&metrics);
+    status = text_layout->GetMetrics(&metrics);
     if (SUCCEEDED(status)) *extent = {metrics.widthIncludingTrailingWhitespace, metrics.height};
     return status;
 }
@@ -260,6 +258,80 @@ HRESULT xui_d3d11_measure_text(xui_d3d11_renderer* renderer, const char* text, f
     } catch (...) {
         return E_FAIL;
     }
+}
+
+HRESULT xui_d3d11_renderer::layout(const std::wstring& text, float size, float width, float height, IDWriteTextLayout** out)
+{
+    IDWriteTextFormat* layout_format = nullptr;
+    const auto status = format(size, XUI_TEXT_LEADING, &layout_format);
+    if (FAILED(status)) return status;
+    return text_factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), layout_format, width, height, out);
+}
+
+static bool hit_text(void* context, const char* utf8, float size, xui_rect bounds, xui_point point, size_t* offset)
+{
+    auto& renderer = *static_cast<xui_d3d11_renderer*>(context);
+    try {
+        *offset = 0;
+        if (!*utf8) return true;
+        std::wstring text;
+        if (FAILED(decode(utf8, text))) return false;
+        ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(renderer.layout(text, size, bounds.width, bounds.height, layout.GetAddressOf()))) return false;
+        BOOL trailing = FALSE, inside = FALSE;
+        DWRITE_HIT_TEST_METRICS hit{};
+        if (FAILED(layout->HitTestPoint(point.x - bounds.x, point.y - bounds.y, &trailing, &inside, &hit))) {
+            return false;
+        }
+        const size_t position = static_cast<size_t>(hit.textPosition) + (trailing ? hit.length : 0);
+        if (!position) return true;
+        if (position > text.size()) return false;
+        const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(position),
+            nullptr, 0, nullptr, nullptr);
+        if (!bytes) return false;
+        *offset = static_cast<size_t>(bytes);
+        return true;
+    } catch (...) { return false; }
+}
+
+static bool text_range(void* context, const char* utf8, float size, xui_rect bounds, size_t start, size_t end,
+                       xui_text_rect_fn emit, void* emit_context)
+{
+    auto& renderer = *static_cast<xui_d3d11_renderer*>(context);
+    try {
+        if (!emit || start >= end || end > std::strlen(utf8) ||
+            end > static_cast<size_t>((std::numeric_limits<int>::max)())) return false;
+        const int first = start ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8,
+            static_cast<int>(start), nullptr, 0) : 0;
+        const int last = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, static_cast<int>(end), nullptr, 0);
+        if ((start && !first) || last <= first) return false;
+        std::wstring text;
+        if (FAILED(decode(utf8, text))) return false;
+        ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(renderer.layout(text, size, bounds.width, bounds.height, layout.GetAddressOf()))) return false;
+
+        DWRITE_HIT_TEST_METRICS local[8];
+        auto* rectangles = local;
+        UINT32 count = 0;
+        auto status = layout->HitTestTextRange(first, last - first, bounds.x, bounds.y, local, 8, &count);
+        std::vector<DWRITE_HIT_TEST_METRICS> extra;
+        if (status == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) && count > 8) {
+            extra.resize(count);
+            rectangles = extra.data();
+            status = layout->HitTestTextRange(first, last - first, bounds.x, bounds.y, rectangles, count, &count);
+        }
+        if (FAILED(status)) return false;
+        for (UINT32 i = 0; i < count; ++i) {
+            const auto& rect = rectangles[i];
+            emit(emit_context, {rect.left, rect.top, rect.width, rect.height});
+        }
+        return true;
+    } catch (...) { return false; }
+}
+
+xui_text_geometry xui_d3d11_text_geometry(xui_d3d11_renderer* renderer)
+{
+    return renderer ? xui_text_geometry{renderer, hit_text, text_range} : xui_text_geometry{};
 }
 
 HRESULT xui_d3d11_create_texture(xui_d3d11_renderer* renderer, const void* pixels, size_t byte_count,

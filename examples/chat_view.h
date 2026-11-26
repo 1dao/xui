@@ -33,6 +33,7 @@ typedef struct {
 bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
                       xui_select_fn select_chat, void *context);
 const codua_control_spec *codua_chat_controls(void);
+xui_rect codua_chat_transcript_bounds(float width, float height);
 void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
                        xui_rect controls[CODUA_CONTROL_COUNT]);
 

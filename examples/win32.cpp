@@ -94,6 +94,33 @@ std::string utf8_text(std::wstring_view wide)
     return text;
 }
 
+bool write_clipboard(HWND window, std::wstring_view text)
+{
+    std::wstring lines;
+    for (wchar_t character : text) {
+        if (character == L'\n' && (lines.empty() || lines.back() != L'\r')) lines.push_back(L'\r');
+        lines.push_back(character);
+    }
+    const size_t size = (lines.size() + 1) * sizeof(wchar_t);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (!memory) return false;
+    auto* destination = GlobalLock(memory);
+    if (!destination) {
+        GlobalFree(memory);
+        return false;
+    }
+    std::memcpy(destination, lines.c_str(), size);
+    GlobalUnlock(memory);
+    if (!OpenClipboard(window)) {
+        GlobalFree(memory);
+        return false;
+    }
+    const bool copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory);
+    CloseClipboard();
+    if (!copied) GlobalFree(memory);
+    return copied;
+}
+
 struct ChatPacket {
     codua_chat_packet value{};
     ChatPacket() = default;
@@ -118,6 +145,8 @@ public:
             history_stream_path_ += L".stream";
             history_cancel_path_ = history_path_;
             history_cancel_path_ += L".cancel";
+            history_wrap_path_ = history_path_;
+            history_wrap_path_ += L".wrap";
             std::ifstream input(history_path_, std::ios::binary);
             verify(static_cast<bool>(input), "Could not open the Codua history");
             const std::string bytes{std::istreambuf_iterator<char>(input), {}};
@@ -194,6 +223,7 @@ public:
         if (window_) {
             DestroyWindow(window_);
         }
+        if (!history_wrap_path_.empty()) DeleteFileW(history_wrap_path_.c_str());
     }
 
     void initialize(HINSTANCE instance)
@@ -257,6 +287,14 @@ public:
         xui_d3d11_renderer* renderer = nullptr;
         check(xui_d3d11_create(dxgi_device.Get(), &renderer), "Initialize Direct2D and DirectWrite");
         renderer_.reset(renderer);
+        if (session_) {
+            const auto geometry = xui_d3d11_text_geometry(renderer_.get());
+            verify(xui_tree_set_text_geometry(ui_.native_handle(), chat_.transcript, &geometry),
+                "Could not enable transcript selection");
+            std::ofstream wrap(history_wrap_path_, std::ios::binary);
+            wrap.close();
+            verify(static_cast<bool>(wrap), "Could not advertise transcript wrapping support");
+        }
     }
 
     int run(int show)
@@ -367,14 +405,7 @@ private:
             [](void* context, const xui_input_event* event) noexcept -> unsigned {
                 auto& app = *static_cast<Demo*>(context);
                 try {
-                    const auto result = app.ui_.dispatch_input(*event);
-                    if (result & XUI_INPUT_REDRAW) InvalidateRect(app.window_, nullptr, FALSE);
-                    if (!(result & XUI_INPUT_HANDLED) && event->type == XUI_INPUT_KEY_DOWN &&
-                        event->data.key.code == XUI_KEY_ESCAPE && !app.history_path_.empty()) {
-                        PostMessageW(app.window_, WM_CLOSE, 0, 0);
-                        return result | XUI_INPUT_HANDLED;
-                    }
-                    return result;
+                    return app.dispatch_window_input(*event);
                 } catch (...) {
                     app.chat_error_ = std::current_exception();
                     return XUI_INPUT_HANDLED;
@@ -386,6 +417,10 @@ private:
         switch (message) {
         case WM_ERASEBKGND:
             return 1;
+        case WM_CONTEXTMENU:
+            if (reinterpret_cast<HWND>(wparam) == window_ && session_ &&
+                transcript_context_menu({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)})) return 0;
+            return DefWindowProcW(window_, message, wparam, lparam);
         case WM_SIZE:
             if (controls_[CODUA_EDITOR]) layout_composer();
             InvalidateRect(window_, nullptr, FALSE);
@@ -477,6 +512,64 @@ private:
         default:
             return DefWindowProcW(window_, message, wparam, lparam);
         }
+    }
+
+    unsigned dispatch_window_input(const xui_input_event& event)
+    {
+        if (session_ && event.type == XUI_INPUT_KEY_DOWN && event.data.key.code == XUI_KEY_C &&
+            event.modifiers == XUI_MOD_CONTROL && xui_focused_widget(ui_.native_handle()) == chat_.transcript) {
+            if (event.data.key.repeat || copy_transcript()) return XUI_INPUT_HANDLED;
+        }
+        const auto result = ui_.dispatch_input(event);
+        if (result & XUI_INPUT_REDRAW) InvalidateRect(window_, nullptr, FALSE);
+        if (!(result & XUI_INPUT_HANDLED) && session_ && event.type == XUI_INPUT_KEY_DOWN &&
+            event.data.key.code == XUI_KEY_ESCAPE) {
+            PostMessageW(window_, WM_CLOSE, 0, 0);
+            return result | XUI_INPUT_HANDLED;
+        }
+        return result;
+    }
+
+    bool copy_transcript()
+    {
+        const auto ui = ui_.native_handle();
+        const size_t length = xui_tree_copy_text(ui, chat_.transcript, nullptr, 0);
+        if (!length) return false;
+        std::string selected(length, '\0');
+        if (xui_tree_copy_text(ui, chat_.transcript, selected.data(), selected.size()) != length) return false;
+        selected.pop_back();
+        if (chat_test_) test_copied_text_ = std::move(selected);
+        else if (!write_clipboard(window_, wide_text(selected))) MessageBeep(MB_ICONWARNING);
+        return true;
+    }
+
+    bool transcript_context_menu(POINT screen)
+    {
+        RECT client{};
+        if (!GetClientRect(window_, &client)) return false;
+        const float scale = window_dpi() / 96.0f;
+        const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale);
+        if (screen.x == -1 && screen.y == -1) {
+            if (xui_focused_widget(ui_.native_handle()) != chat_.transcript) return false;
+            screen = {std::lround(bounds.x * scale), std::lround(bounds.y * scale)};
+            if (!ClientToScreen(window_, &screen)) return false;
+        } else {
+            POINT local = screen;
+            if (!ScreenToClient(window_, &local)) return false;
+            const float x = local.x / scale, y = local.y / scale;
+            if (!(x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height)) {
+                return false;
+            }
+        }
+        if (!xui_tree_copy_text(ui_.native_handle(), chat_.transcript, nullptr, 0)) return true;
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return true;
+        AppendMenuW(menu, MF_STRING, 1, L"复制");
+        const auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, screen.x, screen.y,
+            0, window_, nullptr);
+        DestroyMenu(menu);
+        if (command == 1) copy_transcript();
+        return true;
     }
 
     void report_error(const char* message) const
@@ -732,17 +825,65 @@ private:
         }
         refresh_history_tree();
         if (self_test_) {
-            verify_history_preview(reply.kind, reply.status);
+            verify_history_preview(reply);
         }
         return true;
     }
 
-    void verify_history_preview(codua_chat_reply_kind kind, std::string_view status)
+    void verify_transcript_copy(const codua_chat_reply& reply)
+    {
+        constexpr std::string_view fixture_text = "之前的会话内容";
+        size_t row = 0;
+        while (row < reply.row_count && std::string_view(reply.rows[row].label).substr(0, fixture_text.size()) != fixture_text) {
+            ++row;
+        }
+        verify(row < reply.row_count, "The copy test needs the fixture transcript");
+        RECT client{};
+        verify(GetClientRect(window_, &client), "Read transcript test viewport");
+        const float scale = window_dpi() / 96.0f;
+        const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale);
+        const auto style = xui_get_theme(ui_.native_handle()).tree;
+        const xui_rect text_bounds{bounds.x + 24, bounds.y + static_cast<float>(row) * style.row_height,
+            bounds.width - 36, style.row_height};
+        const auto geometry = xui_d3d11_text_geometry(renderer_.get());
+        const auto mark = [](void* context, xui_rect rect) { *static_cast<xui_rect*>(context) = rect; };
+        xui_rect first{}, last{};
+        const char* text = reply.rows[row].label;
+        verify(geometry.range(geometry.context, text, style.text_size, text_bounds, 9, 12, mark, &first) &&
+            geometry.range(geometry.context, text, style.text_size, text_bounds, 12, 15, mark, &last),
+            "Could not locate the Chinese copy test characters");
+        std::string expected = "会话";
+        if (std::strlen(text) > fixture_text.size()) {
+            verify(row + 2 < reply.row_count && reply.continued_rows && reply.continued_rows[row + 1] &&
+                !reply.continued_rows[row + 2] && std::string_view(reply.rows[row + 1].label) == "续行😀" &&
+                std::string_view(reply.rows[row + 2].label) == "第二行", "Wrapped fixture lost its line boundaries");
+            auto final_bounds = text_bounds;
+            final_bounds.y += 2 * style.row_height;
+            verify(geometry.range(geometry.context, reply.rows[row + 2].label, style.text_size,
+                final_bounds, 3, 6, mark, &last), "Could not locate the final copy test characters");
+            expected = std::string(text + 9) + "续行😀\n第二";
+        }
+        send_pointer(WM_LBUTTONDOWN, {first.x + first.width / 4, first.y + first.height / 2});
+        const xui::Point end{last.x + last.width * 0.75f, last.y + last.height / 2};
+        send_pointer(WM_MOUSEMOVE, end);
+        send_pointer(WM_LBUTTONUP, end);
+        xui_input_event copy{};
+        copy.type = XUI_INPUT_KEY_DOWN;
+        copy.modifiers = XUI_MOD_CONTROL;
+        copy.data.key.code = XUI_KEY_C;
+        verify((dispatch_window_input(copy) & XUI_INPUT_HANDLED) && test_copied_text_ == expected,
+            "The copy shortcut did not return the selected transcript text");
+    }
+
+    void verify_history_preview(const codua_chat_reply& reply)
     {
         if (chat_test_) {
+            const auto kind = reply.kind;
+            const std::string_view status(reply.status);
             const auto state = codua_chat_get_state(session_.get());
             if (test_chat_stage_ == 0) {
                 ++test_chat_stage_;
+                verify_transcript_copy(reply);
                 verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
                 SetWindowTextW(controls_[CODUA_EDITOR], L"继续聊天测试");
                 SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_SEND]));
@@ -1027,6 +1168,7 @@ private:
     std::filesystem::path history_preview_path_;
     std::filesystem::path history_stream_path_;
     std::filesystem::path history_cancel_path_;
+    std::filesystem::path history_wrap_path_;
     std::unique_ptr<codua_chat_history, decltype(&codua_chat_history_destroy)> history_{
         nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
@@ -1034,6 +1176,7 @@ private:
     std::exception_ptr chat_error_;
     bool archive_view_ = false;
     std::string last_stream_;
+    std::string test_copied_text_;
     xui_win32_input input_{};
     bool window_failed_ = false;
     HWND window_ = nullptr;

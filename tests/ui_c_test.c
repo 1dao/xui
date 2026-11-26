@@ -260,6 +260,81 @@ static void test_scrollbar(void)
     xui_destroy(ui);
 }
 
+typedef struct { unsigned ranges; } text_probe;
+
+static bool hit_utf8(void *context, const char *text, float size, xui_rect bounds, xui_point point, size_t *offset)
+{
+    (void)context;
+    (void)size;
+    size_t column = point.x > bounds.x ? (size_t)((point.x - bounds.x) / 10) : 0;
+    *offset = 0;
+    while (text[*offset] && column) {
+        ++*offset;
+        while (((unsigned char)text[*offset] & 0xc0) == 0x80) ++*offset;
+        --column;
+    }
+    return true;
+}
+
+static bool range_utf8(void *context, const char *text, float size, xui_rect bounds, size_t start, size_t end,
+    xui_text_rect_fn emit, void *output)
+{
+    (void)size;
+    CHECK(start < end && end <= strlen(text));
+    CHECK(((unsigned char)text[start] & 0xc0) != 0x80 && ((unsigned char)text[end] & 0xc0) != 0x80);
+    text_probe *probe = context;
+    ++probe->ranges;
+    emit(output, (xui_rect){bounds.x, bounds.y, 10, bounds.height});
+    return true;
+}
+
+static void selection_clip(void *context, xui_rect rect) { (void)context; (void)rect; }
+static void selection_fill(void *context, xui_rect rect, xui_color color) { (void)context; (void)rect; (void)color; }
+static void selection_text(void *context, xui_rect rect, const char *text, float size, xui_color color,
+    xui_text_alignment alignment)
+{
+    (void)context; (void)rect; (void)text; (void)size; (void)color; (void)alignment;
+}
+
+static void test_text_selection(void)
+{
+    xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
+    CHECK(ui);
+    xui_resize(ui, 200, 120);
+    xui_tree_node rows[] = {
+        {"0", "中文AB", 0, false}, {"1", "😀尾", 0, false},
+        {"2", "next", 0, false}, {"3", "appended", 0, false},
+    };
+    const bool continued[] = {false, true, false, false};
+    const xui_widget_id tree = xui_add_tree(ui, XUI_ROOT, (xui_rect){4, 4, 150, 96}, rows, 3, NULL, NULL, NULL);
+    text_probe probe = {0};
+    const xui_text_geometry geometry = {&probe, hit_utf8, range_utf8};
+    CHECK(tree != XUI_INVALID_WIDGET && xui_tree_set_text_geometry(ui, tree, &geometry));
+    CHECK(xui_tree_set_continued_rows(ui, tree, continued, 3));
+    const xui_point first = {38, 12}, last = {48, 60};
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_DOWN, last) & XUI_INPUT_CAPTURE);
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_MOVE, first) & XUI_INPUT_HANDLED);
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_UP, first) & XUI_INPUT_HANDLED);
+    char copied[48] = {0};
+    const char expected[] = "文AB😀尾\nne";
+    CHECK(xui_tree_copy_text(ui, tree, NULL, 0) == sizeof(expected));
+    CHECK(xui_tree_copy_text(ui, tree, copied, sizeof(expected) - 1) == sizeof(expected) && !*copied);
+    CHECK(xui_tree_copy_text(ui, tree, copied, sizeof(copied)) == sizeof(expected));
+    CHECK(strcmp(copied, expected) == 0);
+    const xui_renderer renderer = {NULL, selection_clip, selection_fill, selection_text, NULL, NULL};
+    xui_draw(ui, &renderer);
+    CHECK(probe.ranges == 3);
+
+    rows[2].label = "next update";
+    CHECK(xui_set_tree_nodes(ui, tree, rows, 4, true));
+    CHECK(xui_tree_set_continued_rows(ui, tree, continued, 4));
+    CHECK(xui_tree_copy_text(ui, tree, copied, sizeof(copied)) == sizeof(expected) && strcmp(copied, expected) == 0);
+    rows[1].label = "替换";
+    CHECK(xui_refresh_tree_nodes(ui, tree, rows, 4, NULL));
+    CHECK(!xui_tree_copy_text(ui, tree, NULL, 0));
+    xui_destroy(ui);
+}
+
 int main(void)
 {
     const xui_color black = {0, 0, 0, 255};
@@ -326,6 +401,7 @@ int main(void)
     test_input();
     test_pointer_capture();
     test_scrollbar();
+    test_text_selection();
     puts("PASS pure C xui API");
     return 0;
 }
