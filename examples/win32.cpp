@@ -1,5 +1,5 @@
 #include "d3d11_renderer.h"
-#include "chat_session.h"
+#include "chat_protocol.h"
 #include "ui.hpp"
 #include "win32_input.h"
 
@@ -14,11 +14,11 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -101,35 +101,30 @@ struct History {
     std::unordered_map<std::string, std::string> flags;
 };
 
-History history_nodes(std::istream& input)
+struct ChatPacket {
+    codua_chat_packet value{};
+    ChatPacket() = default;
+    ChatPacket(const ChatPacket&) = delete;
+    ChatPacket& operator=(const ChatPacket&) = delete;
+    ~ChatPacket() { codua_chat_packet_dispose(&value); }
+};
+
+History history_nodes(const codua_chat_catalog& catalog)
 {
-    std::string line;
-    verify(std::getline(input, line) && line == "xui-history-2", "Invalid Codua history header");
     History result;
-    while (std::getline(input, line)) {
-        if (line == "xui-history-end") break;
-        if (line.compare(0, 2, "M\t") == 0) {
-            result.profiles.push_back(wide_text(line.substr(2)));
-            continue;
-        }
-        const auto end = line.find('\t', 2);
-        verify(line.size() >= 4 && line[1] == '\t' && end != std::string::npos, "Invalid Codua history row");
-        const auto field = line.substr(2, end - 2);
-        std::string label = line.substr(end + 1);
-        if (line[0] == 'G') {
-            result.groups.push_back({"g:" + field, std::move(label), {}, true});
+    result.profiles.reserve(catalog.profile_count);
+    for (size_t i = 0; i < catalog.profile_count; ++i) {
+        result.profiles.push_back(wide_text(catalog.profiles[i]));
+    }
+    for (size_t i = 0; i < catalog.row_count; ++i) {
+        const auto& row = catalog.rows[i];
+        if (row.flags) {
+            result.flags.emplace(row.id, row.flags);
+            result.groups.back().children.push_back({std::string("s:") + row.id, row.label, {}});
         } else {
-            verify(line[0] == 'S' && !result.groups.empty() && !field.empty() && field.size() % 2 == 0
-                    && field.find_first_not_of("0123456789abcdef") == std::string::npos,
-                "Invalid Codua history session ID");
-            const auto separator = label.find('\t');
-            verify(separator != std::string::npos, "Missing Codua session flags");
-            result.flags.emplace(field, label.substr(0, separator));
-            result.groups.back().children.push_back({"s:" + field,
-                label.substr(separator + 1), {}});
+            result.groups.push_back({std::string("g:") + row.id, row.label, {}, true});
         }
     }
-    verify(!input.bad() && (input.eof() || line == "xui-history-end"), "Could not read Codua history");
     return result;
 }
 
@@ -150,7 +145,12 @@ public:
             history_cancel_path_ = history_path_;
             history_cancel_path_ += L".cancel";
             std::ifstream input(history_path_, std::ios::binary);
-            history_ = history_nodes(input);
+            verify(static_cast<bool>(input), "Could not open the Codua history");
+            const std::string bytes{std::istreambuf_iterator<char>(input), {}};
+            ChatPacket decoded;
+            verify(codua_chat_decode_catalog(bytes.data(), bytes.size(), &decoded.value) == CODUA_CHAT_PACKET_OK,
+                "Invalid Codua history");
+            history_ = history_nodes(decoded.value.catalog);
             verify(codua_chat_build(&chat_, ui_.native_handle(), [](void* context) noexcept {
                 auto& app = *static_cast<Demo*>(context);
                 try {
@@ -689,10 +689,12 @@ private:
 
     bool write_history_request(const char* id, const char* action, unsigned profile, const char* text)
     {
+        const std::unique_ptr<char, decltype(&std::free)> bytes(
+            codua_chat_encode_request(id, action, profile, text), std::free);
+        if (!bytes) return false;
         DeleteFileW(history_cancel_path_.c_str());
         std::ofstream request(history_selection_path_, std::ios::binary);
-        request << "XUI_SESSION " << id << ' ' << action << ' ' << profile << '\n'
-            << text << "\nXUI_REQUEST_END\n";
+        request << bytes.get();
         request.close();
         return static_cast<bool>(request);
     }
@@ -702,47 +704,26 @@ private:
         const auto& path = streaming ? history_stream_path_ : history_preview_path_;
         std::ifstream file(path, std::ios::binary);
         if (!file) return false;
-        std::string packet{std::istreambuf_iterator<char>(file), {}};
+        std::string bytes{std::istreambuf_iterator<char>(file), {}};
         file.close();
-        constexpr std::string_view end = "xui-packet-end\n";
-        if (packet.size() < end.size() || packet.compare(packet.size() - end.size(), end.size(), end) != 0
-            || (streaming && packet == last_stream_)) return false;
-        std::istringstream input(packet);
-        std::string header, token, kind, resolved, title, status, line;
-        if (!std::getline(input, header) || header != "xui-preview-2"
-            || !std::getline(input, token)
-            || !std::getline(input, kind) || (streaming ? kind != "stream" : kind != "sent" && kind != "idle")
-            || !std::getline(input, resolved)
-            || !std::getline(input, title) || title.compare(0, 2, "T\t") != 0
-            || !std::getline(input, status) || status.compare(0, 2, "I\t") != 0) {
-            return false;
-        }
-        const auto reply_kind = streaming ? CODUA_CHAT_STREAM : kind == "sent" ? CODUA_CHAT_SENT : CODUA_CHAT_IDLE;
-        if (!codua_chat_accepts(session_.get(), token.c_str(), reply_kind)) return false;
-        std::vector<xui::TreeNode> rows;
-        while (std::getline(input, line) && line.compare(0, 2, "L\t") == 0) {
-            rows.push_back({std::to_string(rows.size()), line.substr(2), {}});
-        }
-        if (!input || input.eof() || line != "xui-preview-end") {
-            return false;
-        }
+        if (streaming && bytes == last_stream_) return false;
+        ChatPacket decoded;
+        const auto state = codua_chat_get_state(session_.get());
+        const auto result = codua_chat_decode_preview(bytes.data(), bytes.size(), state.pending_id, &decoded.value);
+        verify(result != CODUA_CHAT_PACKET_NO_MEMORY, "Could not allocate the Codua preview");
+        if (result != CODUA_CHAT_PACKET_OK) return false;
+        const auto& reply = decoded.value.reply;
+        if (streaming != (reply.kind == CODUA_CHAT_STREAM) ||
+            !codua_chat_accepts(session_.get(), reply.token, reply.kind)) return false;
         if (!streaming) {
             if (!DeleteFileW(path.c_str())) return false;
             DeleteFileW(history_stream_path_.c_str());
             last_stream_.clear();
-            if (std::getline(input, line) && line != "xui-packet-end") {
-                input.seekg(-static_cast<std::streamoff>(line.size() + 1), std::ios::cur);
-                history_ = history_nodes(input);
-            }
+            if (decoded.value.has_catalog) history_ = history_nodes(decoded.value.catalog);
         }
-        std::vector<xui_tree_node> nodes;
-        nodes.reserve(rows.size());
-        for (const auto& row : rows) nodes.push_back({row.id.c_str(), row.label.c_str(), 0, false});
-        const codua_chat_reply reply{reply_kind, token.c_str(), resolved.c_str(), title.c_str() + 2,
-            status.c_str() + 2, nodes.data(), nodes.size()};
-        const std::string_view current = codua_chat_get_state(session_.get()).current_id;
-        const bool save_editor = reply_kind == CODUA_CHAT_IDLE && !current.empty() &&
-            current != "new" && current != resolved;
+        const std::string_view current = state.current_id;
+        const bool save_editor = reply.kind == CODUA_CHAT_IDLE && !current.empty() &&
+            current != "new" && current != reply.resolved_id;
         const auto editor = save_editor ? utf8_text(control_text(controls_[CODUA_EDITOR])) : std::string{};
         const char* editor_update = nullptr;
         verify(codua_chat_receive(session_.get(), &reply, editor.c_str(),
@@ -751,7 +732,7 @@ private:
         if (editor_update) SetWindowTextW(controls_[CODUA_EDITOR], wide_text(editor_update).c_str());
 
         if (streaming) {
-            last_stream_ = std::move(packet);
+            last_stream_ = std::move(bytes);
             InvalidateRect(window_, nullptr, FALSE);
             if (chat_test_ && !test_stream_seen_ && last_stream_.find("模拟流式片段") != std::string::npos) {
                 stop_prompt();
@@ -766,12 +747,12 @@ private:
         }
         refresh_history_tree();
         if (self_test_) {
-            verify_history_preview(kind, status);
+            verify_history_preview(reply.kind, reply.status);
         }
         return true;
     }
 
-    void verify_history_preview(std::string_view kind, std::string_view status)
+    void verify_history_preview(codua_chat_reply_kind kind, std::string_view status)
     {
         if (chat_test_) {
             const auto state = codua_chat_get_state(session_.get());
@@ -795,7 +776,7 @@ private:
             const auto& flags = history_.flags.at(state.current_id);
             if (test_chat_stage_ == 1) {
                 ++test_chat_stage_;
-                verify(test_stream_seen_ && kind == "sent" && status.find("已停止") != std::string_view::npos,
+                verify(test_stream_seen_ && kind == CODUA_CHAT_SENT && status.find("已停止") != std::string_view::npos,
                     "The streamed turn did not stop and finish correctly");
                 verify(control_text(controls_[CODUA_EDITOR]).empty(), "The streamed turn did not clear the composer");
                 show_rename(true);
@@ -834,7 +815,7 @@ private:
                 chat_request(CODUA_CHAT_OPEN, "new");
                 return;
             }
-            verify(kind == "sent" && std::string_view(state.current_id) != "new" && flags.find('a') == std::string::npos
+            verify(kind == CODUA_CHAT_SENT && std::string_view(state.current_id) != "new" && flags.find('a') == std::string::npos
                 && history_.flags.size() == 2, "The new conversation did not enter the live history catalog");
         } else {
             const auto pixels = capture();

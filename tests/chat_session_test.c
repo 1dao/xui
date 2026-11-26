@@ -1,4 +1,4 @@
-#include "chat_session.h"
+#include "chat_protocol.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,6 +7,61 @@
 #define CHECK(condition) do { \
     if (!(condition)) { fprintf(stderr, "line %d: %s\n", __LINE__, #condition); exit(1); } \
 } while (0)
+
+static void test_protocol(void)
+{
+    const char catalog[] = "xui-history-2\nM\t离线模型\nG\t6461\t工作区\n"
+        "S\t7361\tap\t中文会话\nS\t7362\t\t另一条会话\n";
+    codua_chat_packet packet = {0};
+    CHECK(codua_chat_decode_catalog(catalog, sizeof(catalog) - 1, &packet) == CODUA_CHAT_PACKET_OK);
+    CHECK(packet.has_catalog && packet.catalog.profile_count == 1 && packet.catalog.row_count == 3);
+    CHECK(strcmp(packet.catalog.profiles[0], "离线模型") == 0);
+    CHECK(packet.catalog.rows[0].flags == NULL && strcmp(packet.catalog.rows[0].label, "工作区") == 0);
+    CHECK(strcmp(packet.catalog.rows[1].id, "7361") == 0 && strcmp(packet.catalog.rows[1].flags, "ap") == 0);
+    CHECK(strcmp(packet.catalog.rows[2].flags, "") == 0 && strcmp(packet.catalog.rows[2].label, "另一条会话") == 0);
+    codua_chat_packet_dispose(&packet);
+    CHECK(codua_chat_decode_catalog(catalog, sizeof(catalog) - 2, &packet) == CODUA_CHAT_PACKET_OK);
+    CHECK(strcmp(packet.catalog.rows[2].label, "另一条会话") == 0);
+    codua_chat_packet_dispose(&packet);
+    const char unmatched_session[] = "xui-history-2\nS\t7361\t\t会话\n";
+    CHECK(codua_chat_decode_catalog(unmatched_session, sizeof(unmatched_session) - 1, &packet) ==
+        CODUA_CHAT_PACKET_INVALID);
+
+    const char stream[] = "xui-preview-2\n7361\nstream\n7361\nT\t标题\nI\t生成中\n"
+        "L\txui-packet-end\nL\t回覆 😀\nL\t\nxui-preview-end\nxui-packet-end\n";
+    for (size_t size = 0; size < sizeof(stream) - 1; ++size) {
+        CHECK(codua_chat_decode_preview(stream, size, "7361", &packet) == CODUA_CHAT_PACKET_INCOMPLETE);
+        CHECK(packet.storage == NULL && packet.reply.row_count == 0);
+    }
+    CHECK(codua_chat_decode_preview(stream, sizeof(stream) - 1, "7362", &packet) == CODUA_CHAT_PACKET_STALE);
+    CHECK(codua_chat_decode_preview(stream, sizeof(stream) - 1, "7361", &packet) == CODUA_CHAT_PACKET_OK);
+    CHECK(!packet.has_catalog && packet.reply.kind == CODUA_CHAT_STREAM && packet.reply.row_count == 3);
+    CHECK(strcmp(packet.reply.title, "标题") == 0 && strcmp(packet.reply.status, "生成中") == 0);
+    CHECK(strcmp(packet.reply.rows[1].id, "1") == 0 && strcmp(packet.reply.rows[1].label, "回覆 😀") == 0);
+    CHECK(strcmp(packet.reply.rows[2].label, "") == 0);
+    codua_chat_packet_dispose(&packet);
+
+    const char final[] = "xui-preview-2\nnew\nsent\n7361\nT\t标题\nI\t\nxui-preview-end\n"
+        "xui-history-2\nG\t6461\t工作区\nS\t7361\t\t新会话\nxui-history-end\nxui-packet-end\n";
+    CHECK(codua_chat_decode_preview(final, sizeof(final) - 1, "new", &packet) == CODUA_CHAT_PACKET_OK);
+    CHECK(packet.reply.kind == CODUA_CHAT_SENT && strcmp(packet.reply.resolved_id, "7361") == 0);
+    CHECK(strcmp(packet.reply.status, "") == 0 && packet.reply.row_count == 0);
+    CHECK(packet.has_catalog && packet.catalog.row_count == 2 && strcmp(packet.catalog.rows[1].label, "新会话") == 0);
+    codua_chat_packet_dispose(&packet);
+    const char invalid[] = "xui-preview-2\nnew\nsent\n7361\nT\t标题\nI\t\nxui-preview-end\n"
+        "xui-history-2\nG\t6461\t工作区\nxui-packet-end\n";
+    CHECK(codua_chat_decode_preview(invalid, sizeof(invalid) - 1, "new", &packet) == CODUA_CHAT_PACKET_INVALID);
+    CHECK(!packet.storage && !packet.has_catalog);
+
+    char *request = codua_chat_encode_request("7361", "send", 12, "中文\n第二行");
+    CHECK(request && strcmp(request, "XUI_SESSION 7361 send 12\n中文\n第二行\nXUI_REQUEST_END\n") == 0);
+    free(request);
+    request = codua_chat_encode_request("new", "open", 0, "");
+    CHECK(request && strcmp(request, "XUI_SESSION new open 0\n\nXUI_REQUEST_END\n") == 0);
+    free(request);
+    CHECK(!codua_chat_encode_request("bad id", "send", 1, ""));
+    puts("PASS portable chat protocol");
+}
 
 typedef struct {
     char id[32];
@@ -62,6 +117,7 @@ static const char *finish(codua_chat_session *session, codua_chat_reply_kind kin
 
 int main(void)
 {
+    test_protocol();
     fixture test = {0};
     xui_ui *ui = xui_create((xui_color){20, 27, 39, 255});
     codua_chat_view view;

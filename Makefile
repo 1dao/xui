@@ -44,7 +44,7 @@ TARGETS := $(CORE_LIB)
 OBJECTS := $(OBJ_DIR)/ui_c.o
 C_TEST := $(BIN_DIR)/xui_c_test$(SUFFIX)
 CHAT_TEST := $(BIN_DIR)/xui_chat_test$(SUFFIX)
-CHAT_OBJECTS := $(OBJ_DIR)/chat_view.o $(OBJ_DIR)/chat_session.o
+CHAT_OBJECTS := $(OBJ_DIR)/chat_view.o $(OBJ_DIR)/chat_session.o $(OBJ_DIR)/chat_protocol.o
 OBJECTS += $(CHAT_OBJECTS)
 
 ifeq ($(OS),Windows_NT)
@@ -81,7 +81,7 @@ $(C_TEST): tests/ui_c_test.c $(CORE_LIB) src/ui.h Makefile
 $(CHAT_OBJECTS): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
-$(CHAT_TEST): tests/chat_session_test.c $(CHAT_OBJECTS) $(CORE_LIB) examples/chat_session.h Makefile
+$(CHAT_TEST): tests/chat_session_test.c $(CHAT_OBJECTS) $(CORE_LIB) examples/chat_protocol.h Makefile
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -Iexamples -std=c11 $(LDFLAGS) -o $@ $< $(CHAT_OBJECTS) $(CORE_LIB) -lm $(LDLIBS)
 
 ifeq ($(OS),Windows_NT)
