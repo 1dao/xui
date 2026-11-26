@@ -235,9 +235,9 @@ public:
         window_info.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
         verify(RegisterClassW(&window_info) != 0, "RegisterClassW failed");
 
-        constexpr DWORD style = WS_OVERLAPPEDWINDOW;
-        const UINT dpi = GetDpiForSystem();
         const bool history = !history_path_.empty();
+        const DWORD style = WS_OVERLAPPEDWINDOW | (history ? WS_CLIPCHILDREN : 0);
+        const UINT dpi = GetDpiForSystem();
         RECT size{0, 0, MulDiv(history ? 956 : 672, dpi, 96), MulDiv(history ? 630 : 304, dpi, 96)};
         verify(AdjustWindowRectExForDpi(&size, style, FALSE, 0, dpi), "AdjustWindowRectExForDpi failed");
         verify(CreateWindowExW(0, window_class, history ? L"Codua 历史会话" : L"xui", style, CW_USEDEFAULT, CW_USEDEFAULT,
@@ -279,8 +279,10 @@ public:
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         desc.SampleDesc.Count = 1;
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        desc.BufferCount = 2;
-        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        // The chat window mixes D3D rendering with native GDI child controls.
+        // Use a blt swap chain so presenting the parent preserves those controls.
+        desc.BufferCount = history ? 1 : 2;
+        desc.SwapEffect = history ? DXGI_SWAP_EFFECT_DISCARD : DXGI_SWAP_EFFECT_FLIP_DISCARD;
         check(factory->CreateSwapChainForHwnd(device_.Get(), window_, &desc, nullptr, nullptr,
             swap_chain_.GetAddressOf()), "Create D3D11 swap chain");
         check(factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER), "Configure swap chain window");
@@ -369,6 +371,10 @@ public:
 
     int run_history_self_test()
     {
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        check(swap_chain_->GetDesc1(&desc), "Get chat swap chain description");
+        verify(desc.SwapEffect == DXGI_SWAP_EFFECT_DISCARD && (GetWindowLongW(window_, GWL_STYLE) & WS_CLIPCHILDREN),
+            "Chat rendering must preserve native child controls");
         verify(codua_chat_history_session_count(history_.get()) && draw(), "History test needs a saved conversation");
         click({120, CODUA_HISTORY_TOP + 36});
         verify(*codua_chat_get_state(session_.get()).pending_id, "History window did not request a conversation");
