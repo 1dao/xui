@@ -6,6 +6,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
+#include <string.h>
 
 #define CHECK(expr) do { \
     if (!(expr)) { fprintf(stderr, "D3D11 C API check failed at line %d: %s\n", __LINE__, #expr); exit(1); } \
@@ -19,6 +21,51 @@
 static void record_rect(void *context, xui_rect rect)
 {
     *(xui_rect *)context = rect;
+}
+
+static void test_wrapped_text(xui_d3d11_renderer *renderer)
+{
+    const xui_text_layout layout = xui_d3d11_wrapped_text_layout(renderer);
+    const xui_text_geometry geometry = layout.geometry;
+    const char text[] = "Start testing widths. 中文🙂";
+    const char next_line[] = "第二行";
+    xui_point extent;
+    OK(xui_d3d11_measure_text(renderer, "Start test", 16, &extent));
+    const float width = extent.x + 1;
+    const float height = layout.height(geometry.context, text, 16, width);
+    const float wide_height = layout.height(geometry.context, text, 16, 540);
+    CHECK(wide_height > 0 && height > wide_height);
+    CHECK(layout.height(geometry.context, "uninterruptedlongword", 16, width) > wide_height);
+
+    xui_ui *ui = xui_create((xui_color){12, 18, 24, 255});
+    CHECK(ui);
+    xui_resize(ui, 640, 240);
+    const xui_tree_node rows[] = {{"1", text, 0, false}, {"2", next_line, 0, false}};
+    const xui_widget_id tree = xui_add_tree(ui, XUI_ROOT, (xui_rect){0, 0, width + 36, 240},
+        rows, 2, NULL, NULL, NULL);
+    CHECK(tree != XUI_INVALID_WIDGET && xui_tree_set_text_layout(ui, tree, &layout));
+    const float row_height = xui_get_theme(ui).tree.row_height;
+    const xui_rect first = {24, 0, width, fmaxf(row_height, height)};
+    xui_rect first_letter = {0}, word_start = {0}, word_end = {0};
+    CHECK(geometry.range(geometry.context, text, 16, first, 0, 1, record_rect, &first_letter));
+    CHECK(geometry.range(geometry.context, text, 16, first, 6, 7, record_rect, &word_start));
+    CHECK(geometry.range(geometry.context, text, 16, first, 12, 13, record_rect, &word_end));
+    CHECK(word_start.y > first_letter.y && word_start.y == word_end.y);
+
+    const xui_rect second = {24, first.height, width, row_height};
+    xui_rect final = {0};
+    CHECK(geometry.range(geometry.context, next_line, 16, second, 6, 9, record_rect, &final));
+    CHECK(xui_pointer_down(ui, (xui_point){first_letter.x + first_letter.width / 4,
+        first_letter.y + first_letter.height / 2}));
+    CHECK(xui_pointer_up(ui, (xui_point){final.x + final.width * 0.75f, final.y + final.height / 2}));
+    char copied[128];
+    const char expected[] = "Start testing widths. 中文🙂\n第二行";
+    CHECK(xui_tree_copy_text(ui, tree, copied, sizeof(copied)) == sizeof(expected));
+    CHECK(strcmp(copied, expected) == 0);
+    CHECK(xui_set_bounds(ui, tree, (xui_rect){0, 0, 576, 240}) && xui_tree_at_end(ui, tree));
+    CHECK(xui_tree_copy_text(ui, tree, copied, sizeof(copied)) == sizeof(expected));
+    CHECK(strcmp(copied, expected) == 0);
+    xui_destroy(ui);
 }
 
 int main(void)
@@ -47,6 +94,7 @@ int main(void)
         (xui_point){emoji.x + emoji.width / 4, emoji.y + emoji.height / 2}, &offset) && offset == 4);
     CHECK(geometry.hit(geometry.context, mixed, 16, line,
         (xui_point){emoji.x + emoji.width * 0.75f, emoji.y + emoji.height / 2}, &offset) && offset == 8);
+    test_wrapped_text(renderer);
     const uint8_t pixels[] = {255, 0, 0, 255, 0, 255, 0, 255};
     xui_texture texture = NULL;
     CHECK(FAILED(xui_d3d11_create_texture(renderer, pixels, 4, 2, 1, 8, &texture)) && !texture);

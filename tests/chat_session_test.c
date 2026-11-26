@@ -28,18 +28,17 @@ static void test_protocol(void)
         CODUA_CHAT_PACKET_INVALID);
 
     const char stream[] = "xui-preview-2\n7361\nstream\n7361\nT\t标题\nI\t生成中\n"
-        "L\txui-packet-end\nC\t回覆 😀\nL\t\nxui-preview-end\nxui-packet-end\n";
+        "L\txui-packet-end\nC\t 回覆\nC\t 😀\nL\t\nxui-preview-end\nxui-packet-end\n";
     for (size_t size = 0; size < sizeof(stream) - 1; ++size) {
         CHECK(codua_chat_decode_preview(stream, size, "7361", &packet) == CODUA_CHAT_PACKET_INCOMPLETE);
         CHECK(packet.storage == NULL && packet.reply.row_count == 0);
     }
     CHECK(codua_chat_decode_preview(stream, sizeof(stream) - 1, "7362", &packet) == CODUA_CHAT_PACKET_STALE);
     CHECK(codua_chat_decode_preview(stream, sizeof(stream) - 1, "7361", &packet) == CODUA_CHAT_PACKET_OK);
-    CHECK(!packet.has_catalog && packet.reply.kind == CODUA_CHAT_STREAM && packet.reply.row_count == 3);
+    CHECK(!packet.has_catalog && packet.reply.kind == CODUA_CHAT_STREAM && packet.reply.row_count == 2);
     CHECK(strcmp(packet.reply.title, "标题") == 0 && strcmp(packet.reply.status, "生成中") == 0);
-    CHECK(strcmp(packet.reply.rows[1].id, "1") == 0 && strcmp(packet.reply.rows[1].label, "回覆 😀") == 0);
-    CHECK(strcmp(packet.reply.rows[2].label, "") == 0);
-    CHECK(!packet.reply.continued_rows[0] && packet.reply.continued_rows[1] && !packet.reply.continued_rows[2]);
+    CHECK(strcmp(packet.reply.rows[0].label, "xui-packet-end 回覆 😀") == 0);
+    CHECK(strcmp(packet.reply.rows[1].id, "1") == 0 && strcmp(packet.reply.rows[1].label, "") == 0);
     codua_chat_packet_dispose(&packet);
 
     const char final[] = "xui-preview-2\nnew\nsent\n7361\nT\t标题\nI\t\nxui-preview-end\n"

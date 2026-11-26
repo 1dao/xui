@@ -20,6 +20,7 @@ HRESULT xui_d3d11_draw(xui_d3d11_renderer *renderer, const xui_ui *ui);
 HRESULT xui_d3d11_measure_text(xui_d3d11_renderer *renderer, const char *text, float size, xui_point *extent);
 /* The geometry callbacks borrow the renderer, even when no surface is bound. */
 xui_text_geometry xui_d3d11_text_geometry(xui_d3d11_renderer *renderer);
+xui_text_layout xui_d3d11_wrapped_text_layout(xui_d3d11_renderer *renderer);
 
 /* Upload a copy of premultiplied RGBA8 data. Source rects use texture pixels.
  * Detach the texture from any widgets before destroying it. */

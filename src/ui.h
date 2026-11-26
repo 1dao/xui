@@ -71,6 +71,13 @@ typedef struct {
                   xui_text_rect_fn emit, void *emit_context);
 } xui_text_geometry;
 
+/* Drawing and selection use the same wrapping in logical coordinates. */
+typedef struct {
+    xui_text_geometry geometry;
+    float (*height)(void *context, const char *text, float size, float width);
+    void (*draw)(void *context, const char *text, float size, xui_rect bounds, xui_color color);
+} xui_text_layout;
+
 xui_button_style xui_default_button_style(void);
 xui_tree_style xui_default_tree_style(void);
 xui_theme xui_default_theme(void);
@@ -112,6 +119,8 @@ bool xui_refresh_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *n
 bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id);
 /* Enables text selection for flat tree rows. Pass NULL to disable it. */
 bool xui_tree_set_text_geometry(xui_ui *ui, xui_widget_id id, const xui_text_geometry *geometry);
+/* Enables width-dependent wrapping. Pass NULL to restore single-line rows. */
+bool xui_tree_set_text_layout(xui_ui *ui, xui_widget_id id, const xui_text_layout *layout);
 /* A continued row joins the preceding row without a newline. */
 bool xui_tree_set_continued_rows(xui_ui *ui, xui_widget_id id, const bool *continued, size_t count);
 void xui_tree_clear_text_selection(xui_ui *ui, xui_widget_id id);

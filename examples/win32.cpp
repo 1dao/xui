@@ -291,9 +291,9 @@ public:
         check(xui_d3d11_create(dxgi_device.Get(), &renderer), "Initialize Direct2D and DirectWrite");
         renderer_.reset(renderer);
         if (session_) {
-            const auto geometry = xui_d3d11_text_geometry(renderer_.get());
-            verify(xui_tree_set_text_geometry(ui_.native_handle(), chat_.transcript, &geometry),
-                "Could not enable transcript selection");
+            const auto layout = xui_d3d11_wrapped_text_layout(renderer_.get());
+            verify(xui_tree_set_text_layout(ui_.native_handle(), chat_.transcript, &layout),
+                "Could not enable transcript wrapping and selection");
             std::ofstream wrap(history_wrap_path_, std::ios::binary);
             wrap.close();
             verify(static_cast<bool>(wrap), "Could not advertise transcript wrapping support");
@@ -856,9 +856,15 @@ private:
         const float scale = window_dpi() / 96.0f;
         const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale);
         const auto style = xui_get_theme(ui_.native_handle()).tree;
-        const xui_rect text_bounds{bounds.x + 24, bounds.y + static_cast<float>(row) * style.row_height,
-            bounds.width - 36, style.row_height};
-        const auto geometry = xui_d3d11_text_geometry(renderer_.get());
+        const auto layout = xui_d3d11_wrapped_text_layout(renderer_.get());
+        const auto& geometry = layout.geometry;
+        const float width = bounds.width - 36;
+        const auto row_height = [&](const char* text) {
+            return std::max(style.row_height, layout.height(geometry.context, text, style.text_size, width));
+        };
+        float top = bounds.y;
+        for (size_t i = 0; i < row; ++i) top += row_height(reply.rows[i].label);
+        const xui_rect text_bounds{bounds.x + 24, top, width, row_height(reply.rows[row].label)};
         const auto mark = [](void* context, xui_rect rect) { *static_cast<xui_rect*>(context) = rect; };
         xui_rect first{}, last{};
         const char* text = reply.rows[row].label;
@@ -867,14 +873,14 @@ private:
             "Could not locate the Chinese copy test characters");
         std::string expected = "会话";
         if (std::strlen(text) > fixture_text.size()) {
-            verify(row + 2 < reply.row_count && reply.continued_rows && reply.continued_rows[row + 1] &&
-                !reply.continued_rows[row + 2] && std::string_view(reply.rows[row + 1].label) == "续行😀" &&
-                std::string_view(reply.rows[row + 2].label) == "第二行", "Wrapped fixture lost its line boundaries");
+            verify(row + 1 < reply.row_count && std::string_view(reply.rows[row + 1].label) == "第二行",
+                "Wrapped fixture lost its line boundaries");
             auto final_bounds = text_bounds;
-            final_bounds.y += 2 * style.row_height;
-            verify(geometry.range(geometry.context, reply.rows[row + 2].label, style.text_size,
+            final_bounds.y += text_bounds.height;
+            final_bounds.height = row_height(reply.rows[row + 1].label);
+            verify(geometry.range(geometry.context, reply.rows[row + 1].label, style.text_size,
                 final_bounds, 3, 6, mark, &last), "Could not locate the final copy test characters");
-            expected = std::string(text + 9) + "续行😀\n第二";
+            expected = std::string(text + 9) + "\n第二";
         }
         send_pointer(WM_LBUTTONDOWN, {first.x + first.width / 4, first.y + first.height / 2});
         const xui::Point end{last.x + last.width * 0.75f, last.y + last.height / 2};

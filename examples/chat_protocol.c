@@ -31,7 +31,6 @@ void codua_chat_packet_dispose(codua_chat_packet *packet)
     free(packet->catalog.profiles);
     free(packet->catalog.rows);
     free(packet->rows);
-    free(packet->continued);
     free(packet->row_ids);
     free(packet->storage);
     *packet = (codua_chat_packet){0};
@@ -127,18 +126,24 @@ static codua_chat_packet_result read_preview(char *rest, const char *expected_to
     reply->title = title + 2;
     reply->status = status + 2;
 
-    size_t row_capacity = 0, continued_capacity = 0;
+    size_t row_capacity = 0;
+    char *label_end = NULL;
     char *line = next_line(&rest);
     while (line && (line[0] == 'L' || line[0] == 'C') && line[1] == '\t') {
-        if (line[0] == 'C' && !reply->row_count) return CODUA_CHAT_PACKET_INVALID;
-        xui_tree_node *rows = grow_array(packet->rows, reply->row_count, &row_capacity, sizeof(*rows));
-        if (!rows) return CODUA_CHAT_PACKET_NO_MEMORY;
-        packet->rows = rows;
-        bool *continued = grow_array(packet->continued, reply->row_count, &continued_capacity, sizeof(*continued));
-        if (!continued) return CODUA_CHAT_PACKET_NO_MEMORY;
-        packet->continued = continued;
-        continued[reply->row_count] = line[0] == 'C';
-        packet->rows[reply->row_count++] = (xui_tree_node){NULL, line + 2, 0, false};
+        char *label = line + 2;
+        const size_t length = strlen(label);
+        if (line[0] == 'C') {
+            if (!label_end) return CODUA_CHAT_PACKET_INVALID;
+            // Reassemble a logical line in packet storage. The next record starts after the old terminator.
+            memmove(label_end, label, length + 1);
+            label_end += length;
+        } else {
+            xui_tree_node *rows = grow_array(packet->rows, reply->row_count, &row_capacity, sizeof(*rows));
+            if (!rows) return CODUA_CHAT_PACKET_NO_MEMORY;
+            packet->rows = rows;
+            packet->rows[reply->row_count++] = (xui_tree_node){NULL, label, 0, false};
+            label_end = label + length;
+        }
         line = next_line(&rest);
     }
     if (!is_line(line, "xui-preview-end")) return CODUA_CHAT_PACKET_INVALID;
@@ -164,7 +169,6 @@ static codua_chat_packet_result read_preview(char *rest, const char *expected_to
         }
     }
     reply->rows = packet->rows;
-    reply->continued_rows = packet->continued;
     return CODUA_CHAT_PACKET_OK;
 }
 
