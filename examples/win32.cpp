@@ -870,6 +870,20 @@ private:
         click(top_row);
         verify(selected_node_ == "work", "Wheel did not return to the first row");
 
+        const int selections_before_scroll = selections_;
+        send_pointer(WM_LBUTTONDOWN, {626, 90});
+        verify(GetCapture() == window_, "Scrollbar did not capture the pointer");
+        send_pointer(WM_MOUSEMOVE, {680, 320});
+        send_pointer(WM_LBUTTONUP, {680, 320});
+        verify(selections_ == selections_before_scroll, "Dragging the scrollbar selected a row");
+        click(bottom_row);
+        verify(selected_node_ == "personal", "Dragging outside did not scroll to the last row");
+        send_pointer(WM_LBUTTONDOWN, {626, 252});
+        send_pointer(WM_MOUSEMOVE, {680, 36});
+        send_pointer(WM_LBUTTONUP, {680, 36});
+        click(top_row);
+        verify(selected_node_ == "work", "Dragging outside did not return to the first row");
+
         const auto holder = ui_.add_panel(xui::Ui::root, {102, 264, 148, 24}, background);
         ui_.add_tree(holder, {0, 0, 148, 72}, {{"first", "可见", {}}, {"clipped", "裁剪", {}}},
             [this](std::string_view id, std::string_view) { selected_node_ = id; }, tree_style);

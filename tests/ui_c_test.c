@@ -211,6 +211,55 @@ static void test_pointer_capture(void)
     xui_destroy(first.ui);
 }
 
+typedef struct {
+    char id;
+    unsigned selections;
+} scroll_probe;
+
+static void select_scroll_row(void *context, const char *id, const char *label)
+{
+    (void)label;
+    scroll_probe *probe = context;
+    probe->id = *id;
+    ++probe->selections;
+}
+
+static void test_scrollbar(void)
+{
+    xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
+    CHECK(ui);
+    xui_resize(ui, 200, 100);
+    scroll_probe probe = {0};
+    const xui_tree_node nodes[] = {
+        {"1", "First", 0, false}, {"2", "Second", 0, false}, {"3", "Third", 0, false},
+        {"4", "Fourth", 0, false}, {"5", "Fifth", 0, false}, {"6", "Sixth", 0, false},
+    };
+    const xui_widget_id tree = xui_add_tree(ui, XUI_ROOT, (xui_rect){4, 4, 120, 48}, nodes, 5,
+        select_scroll_row, &probe, NULL);
+    CHECK(tree != XUI_INVALID_WIDGET);
+    const xui_point thumb = {118, 12}, top_row = {48, 12}, bottom_row = {48, 40};
+    const xui_point above = {150, -10}, below = {150, 130}, track = {118, 44};
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_DOWN, thumb) & XUI_INPUT_CAPTURE);
+    CHECK(xui_set_tree_nodes(ui, tree, nodes, 6, true));
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_MOVE, above) & XUI_INPUT_HANDLED);
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_UP, above) & XUI_INPUT_HANDLED);
+    CHECK(probe.selections == 0);
+    CHECK(xui_pointer_down(ui, top_row) && xui_pointer_up(ui, top_row) && probe.id == '1');
+
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_DOWN, track) & XUI_INPUT_CAPTURE);
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_UP, track) & XUI_INPUT_HANDLED);
+    CHECK(probe.selections == 1);
+    CHECK(xui_pointer_down(ui, top_row) && xui_pointer_up(ui, top_row) && probe.id == '3');
+
+    CHECK(xui_set_tree_nodes(ui, tree, nodes, 6, false));
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_DOWN, thumb) & XUI_INPUT_CAPTURE);
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_MOVE, below) & XUI_INPUT_HANDLED);
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_UP, below) & XUI_INPUT_HANDLED);
+    CHECK(probe.selections == 2);
+    CHECK(xui_pointer_down(ui, bottom_row) && xui_pointer_up(ui, bottom_row) && probe.id == '6');
+    xui_destroy(ui);
+}
+
 int main(void)
 {
     const xui_color black = {0, 0, 0, 255};
@@ -276,6 +325,7 @@ int main(void)
     xui_destroy(test.ui);
     test_input();
     test_pointer_capture();
+    test_scrollbar();
     puts("PASS pure C xui API");
     return 0;
 }

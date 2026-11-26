@@ -93,6 +93,7 @@ xui_widget_id xui_add_image(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
 bool xui_set_image(xui_ui *ui, xui_widget_id id, xui_texture texture, xui_rect source);
 bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text);
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
+/* Preserve scroll during an active scrollbar drag, including when following new rows. */
 bool xui_set_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
                         bool scroll_to_end);
 /* Refresh preserves expansion and scroll. A NULL selection clears the selection. */
