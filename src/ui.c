@@ -437,6 +437,18 @@ static float max_scroll(const tree_data *tree, float row_height, float height)
     return fmaxf(0, (float)tree->visible_count * row_height - height);
 }
 
+bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id)
+{
+    if (!ui || id >= ui->count || !ui->widgets[id].tree) return false;
+    const widget *value = &ui->widgets[id];
+    if (!value->tree->visible_count || value->tree->scroll == FLT_MAX) return true;
+    xui_rect bounds, clip;
+    if (!widget_rect(ui, id, &bounds, &clip)) return false;
+    const float viewport = clip.y + clip.height - bounds.y;
+    const float limit = max_scroll(value->tree, tree_style(ui, value)->row_height, viewport);
+    return limit - value->tree->scroll <= 0.5f;
+}
+
 typedef struct { float limit, scroll, top, height, travel; } scroll_metrics;
 
 static scroll_metrics tree_scroll_metrics(const tree_data *tree, float row_height, xui_rect bounds, xui_rect clip)

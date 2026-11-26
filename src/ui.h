@@ -99,6 +99,8 @@ bool xui_set_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes
 /* Refresh preserves expansion and scroll. A NULL selection clears the selection. */
 bool xui_refresh_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
                             const char *selection);
+/* True when the tree has reached its scroll limit or has no overflow. */
+bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id);
 void xui_resize(xui_ui *ui, float width, float height);
 void xui_draw(const xui_ui *ui, const xui_renderer *renderer);
 bool xui_measure_text(const xui_renderer *renderer, const char *text, float size, xui_point *extent);

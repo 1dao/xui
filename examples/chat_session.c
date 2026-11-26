@@ -169,10 +169,14 @@ static bool save_draft(codua_chat_session *session, const char *id, const char *
 
 static bool show_reply(codua_chat_session *session, const codua_chat_reply *reply)
 {
-    return xui_set_text(session->ui, session->view.heading, reply->title) &&
-        xui_set_text(session->ui, session->view.activity, reply->status) &&
-        xui_set_tree_nodes(session->ui, session->view.transcript, reply->rows, reply->row_count,
-            reply->kind != CODUA_CHAT_IDLE);
+    if (!xui_set_text(session->ui, session->view.heading, reply->title) ||
+        !xui_set_text(session->ui, session->view.activity, reply->status)) return false;
+    const xui_widget_id transcript = session->view.transcript;
+    const bool updating = reply->kind != CODUA_CHAT_IDLE;
+    if (updating && !xui_tree_at_end(session->ui, transcript)) {
+        return xui_refresh_tree_nodes(session->ui, transcript, reply->rows, reply->row_count, NULL);
+    }
+    return xui_set_tree_nodes(session->ui, transcript, reply->rows, reply->row_count, updating);
 }
 
 codua_chat_result codua_chat_receive(codua_chat_session *session, const codua_chat_reply *reply,

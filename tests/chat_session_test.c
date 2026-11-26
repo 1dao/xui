@@ -174,10 +174,101 @@ static const char *finish(codua_chat_session *session, codua_chat_reply_kind kin
     return update;
 }
 
+typedef struct {
+    int first, last;
+    float first_y;
+} visible_transcript;
+
+static void draw_transcript_row(void *context, xui_rect rect, const char *text, float size, xui_color color,
+    xui_text_alignment alignment)
+{
+    (void)size;
+    (void)color;
+    (void)alignment;
+    if (strncmp(text, "row ", 4) != 0) return;
+    visible_transcript *visible = context;
+    const int row = atoi(text + 4);
+    if (!visible->first) {
+        visible->first = row;
+        visible->first_y = rect.y;
+    }
+    visible->last = row;
+}
+
+static visible_transcript read_transcript(xui_ui *ui)
+{
+    visible_transcript visible = {0};
+    const xui_renderer renderer = {&visible, clip, fill, draw_transcript_row, NULL, NULL};
+    xui_draw(ui, &renderer);
+    return visible;
+}
+
+static void test_stream_scroll(void)
+{
+    static const xui_tree_node rows[] = {
+        {"1", "row 1", 0, false}, {"2", "row 2", 0, false}, {"3", "row 3", 0, false},
+        {"4", "row 4", 0, false}, {"5", "row 5", 0, false}, {"6", "row 6", 0, false},
+        {"7", "row 7", 0, false}, {"8", "row 8", 0, false}, {"9", "row 9", 0, false},
+        {"10", "row 10", 0, false}, {"11", "row 11", 0, false}, {"12", "row 12", 0, false},
+    };
+    fixture transport_data = {0};
+    xui_ui *ui = xui_create((xui_color){20, 27, 39, 255});
+    codua_chat_view view;
+    CHECK(ui && codua_chat_build(&view, ui, NULL, NULL, NULL));
+    xui_rect controls[CODUA_CONTROL_COUNT];
+    codua_chat_layout(&view, ui, 960, 240, controls);
+    codua_chat_session *session = codua_chat_session_create(ui, &view,
+        (codua_chat_transport){&transport_data, request, cancel});
+    CHECK(session);
+    CHECK(codua_chat_request(session, CODUA_CHAT_OPEN, "aa", 2) == CODUA_CHAT_CHANGED);
+    finish(session, CODUA_CHAT_IDLE, "aa", "aa", "", "");
+    CHECK(codua_chat_request(session, CODUA_CHAT_SEND, "测试", 2) == CODUA_CHAT_CHANGED);
+
+    const char *update;
+    codua_chat_reply reply = {CODUA_CHAT_STREAM, "aa", "aa", "会话", "生成中", rows, 6};
+    CHECK(codua_chat_receive(session, &reply, NULL, 2, &update) == CODUA_CHAT_CHANGED);
+    CHECK(xui_tree_at_end(ui, view.transcript) && read_transcript(ui).last == 6);
+    reply.row_count = 8;
+    CHECK(codua_chat_receive(session, &reply, NULL, 2, &update) == CODUA_CHAT_CHANGED);
+    CHECK(xui_tree_at_end(ui, view.transcript) && read_transcript(ui).last == 8);
+
+    const xui_point transcript = {330, 100};
+    CHECK(xui_pointer_scroll(ui, transcript, -1.5f));
+    CHECK(!xui_tree_at_end(ui, view.transcript));
+    const visible_transcript reading = read_transcript(ui);
+    CHECK(reading.first > 1 && reading.last < 8);
+    reply.row_count = 9;
+    CHECK(codua_chat_receive(session, &reply, NULL, 2, &update) == CODUA_CHAT_CHANGED);
+    visible_transcript after = read_transcript(ui);
+    CHECK(after.first == reading.first && after.last == reading.last && after.first_y == reading.first_y);
+    reply.kind = CODUA_CHAT_SENT;
+    reply.row_count = 10;
+    CHECK(codua_chat_receive(session, &reply, "", 2, &update) == CODUA_CHAT_CHANGED);
+    after = read_transcript(ui);
+    CHECK(after.first == reading.first && after.last == reading.last && after.first_y == reading.first_y);
+
+    CHECK(codua_chat_request(session, CODUA_CHAT_SEND, "继续", 2) == CODUA_CHAT_CHANGED);
+    CHECK(xui_pointer_scroll(ui, transcript, 100));
+    CHECK(xui_tree_at_end(ui, view.transcript));
+    reply.kind = CODUA_CHAT_STREAM;
+    reply.row_count = 11;
+    CHECK(codua_chat_receive(session, &reply, NULL, 2, &update) == CODUA_CHAT_CHANGED);
+    CHECK(xui_tree_at_end(ui, view.transcript) && read_transcript(ui).last == 11);
+    reply.kind = CODUA_CHAT_SENT;
+    reply.row_count = 12;
+    CHECK(codua_chat_receive(session, &reply, "", 2, &update) == CODUA_CHAT_CHANGED);
+    CHECK(xui_tree_at_end(ui, view.transcript) && read_transcript(ui).last == 12);
+
+    codua_chat_session_destroy(session);
+    xui_destroy(ui);
+    puts("PASS transcript follows only at the end");
+}
+
 int main(void)
 {
     test_protocol();
     test_history();
+    test_stream_scroll();
     fixture test = {0};
     xui_ui *ui = xui_create((xui_color){20, 27, 39, 255});
     codua_chat_view view;
