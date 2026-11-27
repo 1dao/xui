@@ -29,6 +29,8 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr wchar_t window_class[] = L"xui.demo";
+constexpr wchar_t settings_key[] = L"Software\\Codua\\xui";
+constexpr wchar_t theme_value[] = L"Theme";
 constexpr xui::Color background{20, 27, 39};
 constexpr xui::Color foreground{239, 246, 255};
 constexpr xui::Color secondary{169, 188, 211};
@@ -77,10 +79,13 @@ COLORREF native_color(xui_color color)
     return RGB(color.r, color.g, color.b);
 }
 
-xui::Color chat_background()
+codua_chat_theme load_chat_theme()
 {
-    const auto color = codua_chat_colors()->background;
-    return {color.r, color.g, color.b, color.a};
+    DWORD theme = CODUA_THEME_DARK;
+    DWORD size = sizeof(theme);
+    if (RegGetValueW(HKEY_CURRENT_USER, settings_key, theme_value, RRF_RT_REG_DWORD, nullptr, &theme, &size) == ERROR_SUCCESS
+        && theme < CODUA_THEME_COUNT) return static_cast<codua_chat_theme>(theme);
+    return CODUA_THEME_DARK;
 }
 
 void paint_control(HDC dc, const RECT& bounds, xui_color fill, xui_color outline)
@@ -113,9 +118,8 @@ std::wstring model_label(HWND combo, WPARAM index)
     return text;
 }
 
-void paint_model_field(HWND combo, HDC dc, std::wstring_view label)
+void paint_model_field(HWND combo, HDC dc, std::wstring_view label, const codua_chat_palette& colors)
 {
-    const auto& colors = *codua_chat_colors();
     const bool enabled = IsWindowEnabled(combo);
     const bool focused = GetFocus() == combo;
     const auto text = enabled ? colors.theme.tree.text : colors.disabled;
@@ -138,19 +142,21 @@ void paint_model_field(HWND combo, HDC dc, std::wstring_view label)
     paint_control_text(dc, combo, bounds, label, text, DT_LEFT);
 }
 
-LRESULT CALLBACK model_field_proc(HWND combo, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR)
+LRESULT CALLBACK model_field_proc(HWND combo, UINT message, WPARAM wparam, LPARAM lparam,
+                                  UINT_PTR id, DWORD_PTR context)
 {
     if (message == WM_NCDESTROY) RemoveWindowSubclass(combo, model_field_proc, id);
     if (message == WM_ERASEBKGND) return 1;
     if (message == WM_PAINT || message == WM_PRINTCLIENT) {
         try {
             const auto label = model_label(combo, SendMessageW(combo, CB_GETCURSEL, 0, 0));
+            const auto& colors = *codua_chat_colors(*reinterpret_cast<const codua_chat_theme*>(context));
             if (message == WM_PAINT) {
                 PAINTSTRUCT paint{};
-                paint_model_field(combo, BeginPaint(combo, &paint), label);
+                paint_model_field(combo, BeginPaint(combo, &paint), label, colors);
                 EndPaint(combo, &paint);
             } else {
-                paint_model_field(combo, reinterpret_cast<HDC>(wparam), label);
+                paint_model_field(combo, reinterpret_cast<HDC>(wparam), label, colors);
             }
             return 0;
         } catch (const std::bad_alloc&) {
@@ -166,9 +172,10 @@ LRESULT CALLBACK model_field_proc(HWND combo, UINT message, WPARAM wparam, LPARA
 
 class EditorScrollbar {
 public:
-    void attach(HWND editor, HINSTANCE instance)
+    void attach(HWND editor, HINSTANCE instance, const codua_chat_theme& theme)
     {
         editor_ = editor;
+        theme_ = &theme;
         bar_ = CreateWindowExW(0, L"STATIC", nullptr, WS_CHILD | SS_NOTIFY,
             0, 0, 0, 0, editor_, nullptr, instance, nullptr);
         verify(bar_ != nullptr, "Could not create the composer scrollbar");
@@ -234,7 +241,7 @@ private:
     {
         RECT area{};
         GetClientRect(bar_, &area);
-        const auto& colors = *codua_chat_colors();
+        const auto& colors = *codua_chat_colors(*theme_);
         const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
         SetDCBrushColor(dc, native_color(colors.field));
         FillRect(dc, &area, brush);
@@ -357,6 +364,7 @@ private:
 
     HWND editor_ = nullptr;
     HWND bar_ = nullptr;
+    const codua_chat_theme* theme_ = nullptr;
     UINT dpi_ = 96;
     int page_ = 1, count_ = 1, first_ = 0, wheel_delta_ = 0;
     float grab_ = 0;
@@ -425,8 +433,7 @@ struct ChatPacket {
 class Demo {
 public:
     explicit Demo(bool self_test, std::filesystem::path history_path = {}, bool chat_test = false)
-        : self_test_(self_test), chat_test_(chat_test), history_path_(std::move(history_path)),
-          ui_(history_path_.empty() ? background : chat_background())
+        : self_test_(self_test), chat_test_(chat_test), history_path_(std::move(history_path)), ui_(background)
     {
         if (!history_path_.empty()) {
             history_stop_path_ = history_path_;
@@ -539,20 +546,12 @@ public:
             size.right - size.left, size.bottom - size.top, nullptr, nullptr, instance, this) != nullptr,
             "CreateWindowExW failed");
         if (history) {
-            const auto& colors = *codua_chat_colors();
-            field_brush_ = CreateSolidBrush(native_color(colors.field));
-            verify(field_brush_ != nullptr, "Could not create the chat field brush");
-            const auto caption = native_color(colors.background);
-            const auto caption_text = native_color(colors.theme.tree.text);
-            const auto border = native_color(colors.outline);
-            DwmSetWindowAttribute(window_, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
-            DwmSetWindowAttribute(window_, DWMWA_TEXT_COLOR, &caption_text, sizeof(caption_text));
-            DwmSetWindowAttribute(window_, DWMWA_BORDER_COLOR, &border, sizeof(border));
+            apply_chat_theme(self_test_ ? CODUA_THEME_DARK : load_chat_theme());
             const auto* specs = codua_chat_controls();
             for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
                 controls_[i] = create_control(instance, specs[i]);
             }
-            editor_scrollbar_.attach(controls_[CODUA_EDITOR], instance);
+            editor_scrollbar_.attach(controls_[CODUA_EDITOR], instance, theme_);
             const size_t profiles = codua_chat_history_profile_count(history_.get());
             for (size_t i = 0; i < profiles; ++i) {
                 const auto name = wide_text(codua_chat_history_profile(history_.get(), i));
@@ -698,6 +697,17 @@ public:
         GetClientRect(bar, &gutter);
         SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(gutter.right / 2, gutter.bottom - 1));
         verify(Edit_GetFirstVisibleLine(editor) > 0, "Clicking the scrollbar track must scroll the editor");
+        const int first_line = Edit_GetFirstVisibleLine(editor);
+        SendMessageW(editor, EM_SETSEL, 1, 4);
+        const auto selection = SendMessageW(editor, EM_GETSEL, 0, 0);
+        verify_chat_theme(CODUA_THEME_DARK);
+        apply_chat_theme(CODUA_THEME_LIGHT);
+        verify_chat_theme(CODUA_THEME_LIGHT);
+        apply_chat_theme(CODUA_THEME_DARK);
+        verify_chat_theme(CODUA_THEME_DARK);
+        verify(control_text(editor) == long_draft && SendMessageW(editor, EM_GETSEL, 0, 0) == selection &&
+            Edit_GetFirstVisibleLine(editor) == first_line && scrollbar_visible(),
+            "Switching themes must preserve the composer text, selection and scroll");
         SetWindowTextW(editor, L"");
         verify(!scrollbar_visible(), "Clearing the editor must hide the scrollbar");
         verify(codua_chat_history_session_count(history_.get()) && draw(), "History test needs a saved conversation");
@@ -777,7 +787,7 @@ private:
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORLISTBOX:
             if (field_brush_) {
-                const auto& colors = *codua_chat_colors();
+                const auto& colors = *codua_chat_colors(theme_);
                 const auto dc = reinterpret_cast<HDC>(wparam);
                 SetBkColor(dc, native_color(colors.field));
                 SetTextColor(dc, native_color(colors.theme.tree.text));
@@ -816,6 +826,10 @@ private:
             InvalidateRect(window_, nullptr, FALSE);
             return 0;
         case WM_COMMAND:
+            if (controls_[CODUA_THEME] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_THEME] && HIWORD(wparam) == BN_CLICKED) {
+                choose_chat_theme();
+                return 0;
+            }
             if (controls_[CODUA_MODELS] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_MODELS]) {
                 InvalidateRect(controls_[CODUA_MODELS], nullptr, FALSE);
                 return 0;
@@ -990,7 +1004,8 @@ private:
         send_pointer(WM_LBUTTONUP, position);
     }
 
-    UINT show_chat_menu(POINT screen, std::initializer_list<const wchar_t*> labels, UINT alignment = TPM_LEFTALIGN)
+    UINT show_chat_menu(POINT screen, std::initializer_list<const wchar_t*> labels, UINT alignment = TPM_LEFTALIGN,
+                        UINT checked = 0)
     {
         const std::unique_ptr<std::remove_pointer_t<HMENU>, decltype(&DestroyMenu)> menu(CreatePopupMenu(), DestroyMenu);
         if (!menu) return 0;
@@ -1004,9 +1019,10 @@ private:
         for (const auto label : labels) {
             MENUITEMINFOW entry{};
             entry.cbSize = sizeof(entry);
-            entry.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING;
+            entry.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING | MIIM_STATE;
             entry.fType = MFT_OWNERDRAW;
             entry.wID = index + 1;
+            entry.fState = entry.wID == checked ? MFS_CHECKED : MFS_UNCHECKED;
             entry.dwItemData = reinterpret_cast<ULONG_PTR>(label);
             entry.dwTypeData = const_cast<wchar_t*>(label);
             if (!InsertMenuItemW(menu.get(), index++, TRUE, &entry)) return 0;
@@ -1016,13 +1032,21 @@ private:
 
     void paint_chat_menu_item(const DRAWITEMSTRUCT& item) const
     {
-        const auto& colors = *codua_chat_colors();
+        const auto& colors = *codua_chat_colors(theme_);
         const auto fill = item.itemState & ODS_SELECTED ? colors.theme.tree.selected : colors.field;
         const auto text = item.itemState & (ODS_DISABLED | ODS_GRAYED) ? colors.disabled : colors.theme.tree.text;
         const int saved = SaveDC(item.hDC);
         paint_control(item.hDC, item.rcItem, fill, fill);
         RECT label = item.rcItem;
-        InflateRect(&label, -MulDiv(12, GetDpiForWindow(window_), 96), 0);
+        const auto dpi = GetDpiForWindow(window_);
+        label.left += MulDiv(22, dpi, 96);
+        label.right -= MulDiv(12, dpi, 96);
+        if (item.itemState & ODS_CHECKED) {
+            RECT mark = item.rcItem;
+            mark.left += MulDiv(5, dpi, 96);
+            mark.right = label.left;
+            paint_control_text(item.hDC, controls_[CODUA_THEME], mark, L"✓", text, DT_LEFT);
+        }
         paint_control_text(item.hDC, controls_[CODUA_ACTIONS], label,
             reinterpret_cast<const wchar_t*>(item.itemData), text, DT_LEFT);
         if (saved) RestoreDC(item.hDC, saved);
@@ -1031,7 +1055,7 @@ private:
     bool paint_chat_control(const DRAWITEMSTRUCT& item) const
     {
         if (item.CtlType != ODT_BUTTON && item.CtlType != ODT_COMBOBOX) return false;
-        const auto& colors = *codua_chat_colors();
+        const auto& colors = *codua_chat_colors(theme_);
         const bool enabled = IsWindowEnabled(item.hwndItem) && !(item.itemState & ODS_DISABLED);
         const bool focused = (item.itemState & ODS_FOCUS) != 0;
         RECT label_bounds = item.rcItem;
@@ -1088,7 +1112,8 @@ private:
             0, 0, 0, 0, window_, nullptr, instance, nullptr);
         verify(control, "Could not create a chat control");
         if (spec.kind == CODUA_CHOICES) {
-            verify(SetWindowSubclass(control, model_field_proc, 0, 0), "Could not style the model field");
+            verify(SetWindowSubclass(control, model_field_proc, 0, reinterpret_cast<DWORD_PTR>(&theme_)),
+                "Could not style the model field");
         }
         if (spec.kind == CODUA_FIELD || spec.kind == CODUA_MULTILINE) {
             verify(SetWindowSubclass(control, chat_edit_proc, 0, reinterpret_cast<DWORD_PTR>(this)),
@@ -1167,6 +1192,65 @@ private:
         if (search.error) std::rethrow_exception(search.error);
         verify(updated, "Could not refresh Codua history");
         if (window_) InvalidateRect(window_, nullptr, FALSE);
+    }
+
+    void apply_chat_theme(codua_chat_theme theme)
+    {
+        const auto& colors = *codua_chat_colors(theme);
+        const HBRUSH brush = CreateSolidBrush(native_color(colors.field));
+        verify(brush != nullptr, "Could not create the chat field brush");
+        if (!codua_chat_apply_theme(&chat_, ui_.native_handle(), theme)) {
+            DeleteObject(brush);
+            throw std::runtime_error("Could not apply the chat theme");
+        }
+        if (field_brush_) DeleteObject(field_brush_);
+        field_brush_ = brush;
+        theme_ = theme;
+        const auto caption = native_color(colors.background);
+        const auto caption_text = native_color(colors.theme.tree.text);
+        const auto border = native_color(colors.outline);
+        DwmSetWindowAttribute(window_, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+        DwmSetWindowAttribute(window_, DWMWA_TEXT_COLOR, &caption_text, sizeof(caption_text));
+        DwmSetWindowAttribute(window_, DWMWA_BORDER_COLOR, &border, sizeof(border));
+        RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
+
+    void verify_chat_theme(codua_chat_theme theme)
+    {
+        const auto& colors = *codua_chat_colors(theme);
+        const auto frame = capture();
+        const auto matches = [&frame](xui::Point point, xui_color expected) {
+            return frame.rgb_at(point) == rgb({expected.r, expected.g, expected.b});
+        };
+        verify(matches({4, 4}, colors.background) &&
+            matches({CODUA_CONVERSATION_X + 2, CODUA_TRANSCRIPT_TOP + 2}, colors.theme.tree.background),
+            "xui background and transcript must use the selected theme");
+
+        const HWND editor = controls_[CODUA_EDITOR];
+        const HDC dc = GetDC(editor);
+        verify(dc != nullptr, "Could not inspect the editor colors");
+        const auto brush = reinterpret_cast<HBRUSH>(SendMessageW(window_, WM_CTLCOLOREDIT,
+            reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(editor)));
+        const auto text = GetTextColor(dc);
+        const auto fill = GetBkColor(dc);
+        ReleaseDC(editor, dc);
+        LOGBRUSH info{};
+        verify(GetObjectW(brush, sizeof(info), &info) && info.lbColor == native_color(colors.field) &&
+            fill == native_color(colors.field) && text == native_color(colors.theme.tree.text),
+            "Native editor must use the selected theme");
+    }
+
+    void choose_chat_theme()
+    {
+        RECT bounds{};
+        GetWindowRect(controls_[CODUA_THEME], &bounds);
+        const UINT chosen = show_chat_menu({bounds.left, bounds.bottom}, {L"深色", L"浅色"},
+            TPM_LEFTALIGN, static_cast<UINT>(theme_) + 1);
+        if (!chosen) return;
+        const auto theme = static_cast<codua_chat_theme>(chosen - 1);
+        if (theme != theme_) apply_chat_theme(theme);
+        const DWORD saved = theme;
+        RegSetKeyValueW(HKEY_CURRENT_USER, settings_key, theme_value, REG_DWORD, &saved, sizeof(saved));
     }
 
     void history_actions()
@@ -1692,6 +1776,7 @@ private:
         nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
     HWND controls_[CODUA_CONTROL_COUNT]{};
+    codua_chat_theme theme_ = CODUA_THEME_DARK;
     HWND ime_editor_ = nullptr;
     const xui_button_action send_action_{XUI_KEY_ENTER, XUI_MOD_CONTROL, [](void* context) noexcept {
         auto& app = *static_cast<Demo*>(context);

@@ -113,6 +113,8 @@ xui_widget_id xui_add_image(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
                             xui_texture texture, xui_rect source);
 bool xui_set_image(xui_ui *ui, xui_widget_id id, xui_texture texture, xui_rect source);
 bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text);
+/* Updates a panel fill (including XUI_ROOT) or a label's text color. */
+bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color);
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
 /* Preserve scroll during a scrollbar or text selection drag. */
 bool xui_set_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,

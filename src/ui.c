@@ -355,6 +355,15 @@ bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text)
     return true;
 }
 
+bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color)
+{
+    if (!ui || id >= ui->count) return false;
+    widget *value = &ui->widgets[id];
+    if (value->kind != PANEL && value->kind != LABEL) return false;
+    value->color = color;
+    return true;
+}
+
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds)
 {
     if (!ui || id >= ui->count || !valid_bounds(bounds)) return false;

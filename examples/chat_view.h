@@ -11,7 +11,7 @@ enum { CODUA_HISTORY_TOP = 82, CODUA_TRANSCRIPT_TOP = 72, CODUA_CONVERSATION_X =
 
 typedef enum {
     CODUA_EDITOR, CODUA_SEND, CODUA_MODELS, CODUA_SEARCH, CODUA_ARCHIVE, CODUA_ACTIONS,
-    CODUA_RENAME, CODUA_RENAME_SAVE, CODUA_RENAME_CANCEL, CODUA_CONTROL_COUNT
+    CODUA_RENAME, CODUA_RENAME_SAVE, CODUA_RENAME_CANCEL, CODUA_THEME, CODUA_CONTROL_COUNT
 } codua_chat_control;
 
 typedef enum { CODUA_FIELD, CODUA_MULTILINE, CODUA_BUTTON, CODUA_CHOICES } codua_control_kind;
@@ -25,11 +25,14 @@ typedef struct {
 } codua_control_spec;
 
 typedef struct {
-    xui_widget_id heading, activity, history, transcript;
+    xui_widget_id caption, heading, activity, history, transcript;
 } codua_chat_view;
 
+/* Theme IDs are saved in Windows preferences. */
+typedef enum { CODUA_THEME_DARK = 0, CODUA_THEME_LIGHT = 1, CODUA_THEME_COUNT } codua_chat_theme;
+
 typedef struct {
-    xui_color background, field, outline, secondary, disabled;
+    xui_color background, field, outline, heading, secondary, disabled;
     xui_theme theme;
 } codua_chat_palette;
 
@@ -38,7 +41,8 @@ typedef struct {
 bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
                       xui_select_fn select_chat, void *context);
 const codua_control_spec *codua_chat_controls(void);
-const codua_chat_palette *codua_chat_colors(void);
+const codua_chat_palette *codua_chat_colors(codua_chat_theme theme);
+bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_theme theme);
 xui_rect codua_chat_transcript_bounds(float width, float height);
 void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
                        xui_rect controls[CODUA_CONTROL_COUNT]);
