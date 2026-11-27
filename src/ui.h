@@ -82,6 +82,11 @@ xui_button_style xui_default_button_style(void);
 xui_tree_style xui_default_tree_style(void);
 xui_theme xui_default_theme(void);
 
+enum { XUI_SCROLLBAR_GUTTER = 12 };
+/* The content, viewport and offset use the same units. The gutter is in
+ * logical window coordinates. Returns an empty thumb without overflow. */
+xui_rect xui_vertical_scrollbar_thumb(xui_rect gutter, float content, float viewport, float offset);
+
 /* One UI thread owns a context. Pointer handlers may update widgets. Destroy the
  * context outside callbacks. Renderer callbacks must leave the widget tree alone. */
 xui_ui *xui_create(xui_color background);

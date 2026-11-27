@@ -162,6 +162,204 @@ LRESULT CALLBACK model_field_proc(HWND combo, UINT message, WPARAM wparam, LPARA
     return result;
 }
 
+class EditorScrollbar {
+public:
+    void attach(HWND editor, HINSTANCE instance)
+    {
+        editor_ = editor;
+        bar_ = CreateWindowExW(0, L"STATIC", nullptr, WS_CHILD | SS_NOTIFY,
+            0, 0, 0, 0, editor_, nullptr, instance, nullptr);
+        verify(bar_ != nullptr, "Could not create the composer scrollbar");
+        const auto context = reinterpret_cast<DWORD_PTR>(this);
+        verify(SetWindowSubclass(bar_, bar_proc, 0, context) && SetWindowSubclass(editor_, editor_proc, 0, context),
+            "Could not attach the composer scrollbar");
+    }
+
+    void layout()
+    {
+        if (!bar_) return;
+        dpi_ = GetDpiForWindow(editor_);
+        RECT area{};
+        GetClientRect(editor_, &area);
+        const int width = std::max(0L, area.right - 2);
+        const int gutter = std::min(width, MulDiv(XUI_SCROLLBAR_GUTTER, dpi_, 96));
+        MoveWindow(bar_, 1 + width - gutter, 1, gutter, std::max(0L, area.bottom - 2), TRUE);
+
+        SendMessageW(editor_, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&area));
+        if (const auto dc = GetDC(editor_)) {
+            const auto font = GetWindowFont(editor_);
+            const auto old = font ? SelectObject(dc, font) : nullptr;
+            TEXTMETRICW metrics{};
+            if (GetTextMetricsW(dc, &metrics) && metrics.tmHeight > 0) {
+                page_ = std::max(1L, (area.bottom - area.top) / metrics.tmHeight);
+            }
+            if (old) SelectObject(dc, old);
+            ReleaseDC(editor_, dc);
+        }
+        sync();
+    }
+
+    void sync()
+    {
+        if (!bar_) return;
+        const int count = Edit_GetLineCount(editor_);
+        const int first = Edit_GetFirstVisibleLine(editor_);
+        const bool visible = (GetWindowLongW(bar_, GWL_STYLE) & WS_VISIBLE) != 0;
+        const bool overflow = count > page_;
+        if (count != count_ || first != first_) InvalidateRect(bar_, nullptr, FALSE);
+        count_ = count;
+        first_ = first;
+        if (visible != overflow) {
+            if (!overflow && GetCapture() == bar_) ReleaseCapture();
+            ShowWindow(bar_, overflow ? SW_SHOWNA : SW_HIDE);
+        }
+    }
+
+    HWND window() const { return bar_; }
+
+private:
+    float scale() const { return dpi_ / 96.0f; }
+    int limit() const { return std::max(0, count_ - page_); }
+
+    xui_rect thumb(RECT area) const
+    {
+        const float factor = scale();
+        return xui_vertical_scrollbar_thumb({0, 0, area.right / factor, area.bottom / factor},
+            static_cast<float>(count_), static_cast<float>(page_), static_cast<float>(first_));
+    }
+
+    void paint(HDC dc) const
+    {
+        RECT area{};
+        GetClientRect(bar_, &area);
+        const auto& colors = *codua_chat_colors();
+        const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, native_color(colors.field));
+        FillRect(dc, &area, brush);
+
+        const auto slider = thumb(area);
+        if (slider.height <= 0) return;
+        const float factor = scale();
+        const RECT pixels{std::lround(slider.x * factor), std::lround(slider.y * factor),
+            std::lround((slider.x + slider.width) * factor), std::lround((slider.y + slider.height) * factor)};
+        SetDCBrushColor(dc, native_color(IsWindowEnabled(editor_) ? colors.theme.tree.indicator : colors.disabled));
+        FillRect(dc, &pixels, brush);
+    }
+
+    void scroll_to(int line)
+    {
+        const int delta = std::clamp(line, 0, limit()) - first_;
+        if (delta) SendMessageW(editor_, EM_LINESCROLL, 0, delta);
+    }
+
+    void wheel(WPARAM wparam)
+    {
+        if (!limit()) return;
+        wheel_delta_ += GET_WHEEL_DELTA_WPARAM(wparam);
+        const int steps = wheel_delta_ / WHEEL_DELTA;
+        wheel_delta_ %= WHEEL_DELTA;
+        if (!steps) return;
+        UINT lines = 3;
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        const int distance = lines == WHEEL_PAGESCROLL ? page_ : static_cast<int>(std::min(lines, static_cast<UINT>(page_)));
+        scroll_to(first_ - steps * distance);
+    }
+
+    void track(int y)
+    {
+        RECT area{};
+        GetClientRect(bar_, &area);
+        const auto slider = thumb(area);
+        const float travel = area.bottom / scale() - slider.height;
+        if (travel > 0) {
+            const float fraction = (y / scale() - std::min(grab_, slider.height)) / travel;
+            scroll_to(std::lround(std::clamp(fraction, 0.0f, 1.0f) * limit()));
+        }
+    }
+
+    static LRESULT CALLBACK editor_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR context)
+    {
+        auto& scrollbar = *reinterpret_cast<EditorScrollbar*>(context);
+        if (message == WM_NCDESTROY) RemoveWindowSubclass(window, editor_proc, id);
+        if (message == WM_MOUSEWHEEL) {
+            RECT bounds{};
+            GetWindowRect(window, &bounds);
+            if (PtInRect(&bounds, {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)})) {
+                scrollbar.wheel(wparam);
+                return 0;
+            }
+            return DefWindowProcW(window, message, wparam, lparam);
+        }
+        const auto result = DefSubclassProc(window, message, wparam, lparam);
+        switch (message) {
+        case WM_PAINT: case WM_KEYDOWN: case WM_SETTEXT: case EM_LINESCROLL: case EM_SCROLLCARET:
+            scrollbar.sync();
+            break;
+        case WM_ENABLE:
+            if (scrollbar.bar_) InvalidateRect(scrollbar.bar_, nullptr, FALSE);
+            break;
+        }
+        return result;
+    }
+
+    static LRESULT CALLBACK bar_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR context)
+    {
+        auto& scrollbar = *reinterpret_cast<EditorScrollbar*>(context);
+        switch (message) {
+        case WM_PAINT: {
+            PAINTSTRUCT state{};
+            scrollbar.paint(BeginPaint(window, &state));
+            EndPaint(window, &state);
+            return 0;
+        }
+        case WM_PRINTCLIENT:
+            scrollbar.paint(reinterpret_cast<HDC>(wparam));
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_LBUTTONDOWN: {
+            RECT area{};
+            GetClientRect(window, &area);
+            const auto slider = scrollbar.thumb(area);
+            const float y = GET_Y_LPARAM(lparam) / scrollbar.scale();
+            if (y >= slider.y && y < slider.y + slider.height) {
+                scrollbar.grab_ = y - slider.y;
+                SetCapture(window);
+            } else {
+                scrollbar.scroll_to(scrollbar.first_ + (y < slider.y ? -scrollbar.page_ : scrollbar.page_));
+            }
+            return 0;
+        }
+        case WM_MOUSEMOVE:
+            if (GetCapture() == window) scrollbar.track(GET_Y_LPARAM(lparam));
+            return 0;
+        case WM_LBUTTONUP:
+            if (GetCapture() == window) {
+                scrollbar.track(GET_Y_LPARAM(lparam));
+                ReleaseCapture();
+            }
+            return 0;
+        case WM_CANCELMODE:
+            if (GetCapture() == window) ReleaseCapture();
+            return 0;
+        case WM_MOUSEWHEEL:
+            scrollbar.wheel(wparam);
+            return 0;
+        case WM_NCDESTROY:
+            scrollbar.bar_ = nullptr;
+            RemoveWindowSubclass(window, bar_proc, id);
+            break;
+        }
+        return DefSubclassProc(window, message, wparam, lparam);
+    }
+
+    HWND editor_ = nullptr;
+    HWND bar_ = nullptr;
+    UINT dpi_ = 96;
+    int page_ = 1, count_ = 1, first_ = 0, wheel_delta_ = 0;
+    float grab_ = 0;
+};
+
 std::wstring wide_text(std::string_view utf8)
 {
     if (utf8.empty()) return {};
@@ -352,6 +550,7 @@ public:
             for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
                 controls_[i] = create_control(instance, specs[i]);
             }
+            editor_scrollbar_.attach(controls_[CODUA_EDITOR], instance);
             const size_t profiles = codua_chat_history_profile_count(history_.get());
             for (size_t i = 0; i < profiles; ++i) {
                 const auto name = wide_text(codua_chat_history_profile(history_.get(), i));
@@ -483,12 +682,20 @@ public:
         verify(IsWindowEnabled(controls_[CODUA_EDITOR]) && IsWindowEnabled(controls_[CODUA_SEND]),
             "New chats must allow typing and sending before opening history");
         const auto editor = controls_[CODUA_EDITOR];
-        const auto scrollbar_visible = [editor] { return (GetWindowLongW(editor, GWL_STYLE) & WS_VSCROLL) != 0; };
+        const auto bar = editor_scrollbar_.window();
+        const auto scrollbar_visible = [bar] { return (GetWindowLongW(bar, GWL_STYLE) & WS_VISIBLE) != 0; };
         verify(!scrollbar_visible(), "An empty editor must hide the scrollbar");
-        SendMessageW(editor, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8"));
+        std::wstring long_draft;
+        for (int line = 0; line < 32; ++line) long_draft += L"草稿\r\n";
+        SendMessageW(editor, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(long_draft.c_str()));
         verify(scrollbar_visible(), "The editor must show its scrollbar when the text overflows");
+        verify(!(GetWindowLongW(editor, GWL_STYLE) & WS_VSCROLL), "The editor must use only its themed scrollbar");
+        SendMessageW(editor, EM_LINESCROLL, 0, -Edit_GetFirstVisibleLine(editor));
+        RECT gutter{};
+        GetClientRect(bar, &gutter);
+        SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(gutter.right / 2, gutter.bottom - 1));
+        verify(Edit_GetFirstVisibleLine(editor) > 0, "Clicking the scrollbar track must scroll the editor");
         SetWindowTextW(editor, L"");
-        sync_editor_scrollbar();
         verify(!scrollbar_visible(), "Clearing the editor must hide the scrollbar");
         verify(codua_chat_history_session_count(history_.get()) && draw(), "History test needs a saved conversation");
         click({120, CODUA_HISTORY_TOP + 36});
@@ -584,7 +791,7 @@ private:
                 return 0;
             }
             if (controls_[CODUA_EDITOR] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_EDITOR] && HIWORD(wparam) == EN_CHANGE) {
-                sync_editor_scrollbar();
+                editor_scrollbar_.sync();
                 return 0;
             }
             if (controls_[CODUA_ARCHIVE] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_ARCHIVE] && HIWORD(wparam) == BN_CLICKED) {
@@ -791,7 +998,7 @@ private:
             styles |= WS_BORDER | ES_AUTOHSCROLL;
             break;
         case CODUA_MULTILINE:
-            styles |= WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL;
+            styles |= WS_BORDER | WS_CLIPCHILDREN | ES_MULTILINE | ES_AUTOVSCROLL;
             break;
         case CODUA_BUTTON:
             window_type = L"BUTTON";
@@ -835,31 +1042,12 @@ private:
                 SendMessageW(controls_[i], CB_SETITEMHEIGHT, 0, pixel(26));
             } else if (i == CODUA_EDITOR || i == CODUA_SEARCH || i == CODUA_RENAME) {
                 const int pad = pixel(8);
-                SendMessageW(controls_[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(pad, pad));
+                const int right = i == CODUA_EDITOR ? pixel(XUI_SCROLLBAR_GUTTER + 4) : pad;
+                SendMessageW(controls_[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(pad, right));
             }
             MoveWindow(controls_[i], pixel(box.x), pixel(box.y), pixel(box.width), pixel(height), TRUE);
         }
-        sync_editor_scrollbar();
-    }
-
-    void sync_editor_scrollbar() const
-    {
-        const auto editor = controls_[CODUA_EDITOR];
-        RECT text_bounds{};
-        SendMessageW(editor, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&text_bounds));
-        const auto dc = GetDC(editor);
-        if (!dc) return;
-        const auto font = GetWindowFont(editor);
-        const auto old_font = font ? SelectObject(dc, font) : nullptr;
-        TEXTMETRICW metrics{};
-        const bool measured = GetTextMetricsW(dc, &metrics);
-        if (old_font) SelectObject(dc, old_font);
-        ReleaseDC(editor, dc);
-        if (!measured || metrics.tmHeight <= 0) return;
-        const auto capacity = std::max(1L, (text_bounds.bottom - text_bounds.top) / metrics.tmHeight);
-        const bool overflow = SendMessageW(editor, EM_GETLINECOUNT, 0, 0) > capacity;
-        const bool visible = (GetWindowLongW(editor, GWL_STYLE) & WS_VSCROLL) != 0;
-        if (overflow != visible) ShowScrollBar(editor, SB_VERT, overflow);
+        editor_scrollbar_.layout();
     }
 
     static std::wstring control_text(HWND control)
@@ -1021,10 +1209,7 @@ private:
         verify(codua_chat_receive(session_.get(), &reply, editor.c_str(),
             streaming ? 0 : selected_profile(), &editor_update) == CODUA_CHAT_CHANGED,
             "Could not apply the conversation update");
-        if (editor_update) {
-            SetWindowTextW(controls_[CODUA_EDITOR], wide_text(editor_update).c_str());
-            sync_editor_scrollbar();
-        }
+        if (editor_update) SetWindowTextW(controls_[CODUA_EDITOR], wide_text(editor_update).c_str());
 
         if (streaming) {
             last_stream_ = std::move(bytes);
@@ -1400,6 +1585,7 @@ private:
         nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
     HWND controls_[CODUA_CONTROL_COUNT]{};
+    EditorScrollbar editor_scrollbar_;
     HBRUSH field_brush_ = nullptr;
     std::exception_ptr chat_error_;
     bool archive_view_ = false;
