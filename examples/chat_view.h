@@ -44,6 +44,7 @@ typedef enum {
 typedef struct {
     xui_color background, sidebar, field, outline, heading, secondary, disabled;
     xui_color title, title_badge, tab_rule, mode_badge, send, send_text;
+    xui_color user_bubble, user_text;
     struct {
         struct { xui_color normal, hover, pressed, text; } button;
         struct { xui_color hover, selected, text, indicator; } tree;

@@ -17,6 +17,7 @@ static const codua_chat_palette palettes[CODUA_THEME_COUNT] = {
         .title = {25, 36, 53, 255}, .title_badge = {34, 49, 72, 255},
         .tab_rule = {47, 65, 87, 255}, .mode_badge = {46, 65, 91, 255},
         .send = {40, 90, 177, 255}, .send_text = {245, 248, 253, 255},
+        .user_bubble = {35, 59, 89, 255}, .user_text = {231, 241, 255, 255},
         .theme = {
             .button = {{40, 90, 177, 255}, {43, 96, 188, 255}, {31, 70, 140, 255}, {245, 248, 253, 255}},
             .tree = {{35, 47, 65, 255}, {44, 75, 115, 255}, {221, 231, 245, 255}, {141, 167, 202, 255}},
@@ -33,6 +34,7 @@ static const codua_chat_palette palettes[CODUA_THEME_COUNT] = {
         .title = {220, 230, 243, 255}, .title_badge = {203, 217, 235, 255},
         .tab_rule = {207, 220, 236, 255}, .mode_badge = {229, 238, 250, 255},
         .send = {40, 90, 177, 255}, .send_text = {255, 255, 255, 255},
+        .user_bubble = {217, 235, 254, 255}, .user_text = {25, 52, 87, 255},
         .theme = {
             .button = {{40, 90, 177, 255}, {34, 81, 163, 255}, {29, 65, 132, 255}, {255, 255, 255, 255}},
             .tree = {{229, 238, 250, 255}, {201, 221, 248, 255}, {30, 45, 68, 255}, {75, 105, 147, 255}},
@@ -49,6 +51,7 @@ static const codua_chat_palette palettes[CODUA_THEME_COUNT] = {
         .title = {228, 234, 233, 255}, .title_badge = {214, 223, 222, 255},
         .tab_rule = {224, 228, 228, 255}, .mode_badge = {231, 233, 233, 255},
         .send = {32, 52, 55, 255}, .send_text = {253, 253, 253, 255},
+        .user_bubble = {230, 242, 253, 255}, .user_text = {21, 50, 84, 255},
         .theme = {
             .button = {{217, 220, 220, 255}, {207, 214, 214, 255}, {194, 204, 204, 255}, {32, 52, 55, 255}},
             .tree = {{239, 240, 240, 255}, {233, 232, 232, 255}, {45, 64, 67, 255}, {120, 135, 135, 255}},
@@ -87,6 +90,11 @@ const codua_chat_palette *codua_chat_colors(codua_chat_theme theme)
     return &palettes[(unsigned)theme < CODUA_THEME_COUNT ? theme : CODUA_THEME_DARK];
 }
 
+static bool user_message(const char *id)
+{
+    return id[0] == 'u' && id[1] == ':';
+}
+
 bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_theme theme)
 {
     const codua_chat_palette *palette = codua_chat_colors(theme);
@@ -96,7 +104,9 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
         .tree = {{0}, palette->theme.tree.hover, palette->theme.tree.selected,
             palette->theme.tree.text, palette->theme.tree.indicator, 30, 16, 15},
     };
+    const xui_tree_bubble_style bubbles = {user_message, palette->user_bubble, palette->user_text};
     return view && xui_set_theme(ui, &style) && xui_set_color(ui, XUI_ROOT, palette->background) &&
+        xui_tree_set_bubble_style(ui, view->transcript, &bubbles) &&
         xui_set_color(ui, view->caption, palette->heading) && xui_set_color(ui, view->heading, palette->heading) &&
         xui_set_color(ui, view->activity, palette->secondary) &&
         xui_set_color(ui, view->sidebar, palette->sidebar) &&

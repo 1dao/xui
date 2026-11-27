@@ -383,9 +383,16 @@ static void draw_wrapped(void* context, const char* utf8, float size, xui_rect b
         D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
+static float unwrapped_width(void* context, const char* text, float size)
+{
+    xui_point extent{};
+    return SUCCEEDED(xui_d3d11_measure_text(static_cast<xui_d3d11_renderer*>(context), text, size, &extent))
+        ? std::ceil(extent.x) : 0;
+}
+
 xui_text_layout xui_d3d11_wrapped_text_layout(xui_d3d11_renderer* renderer)
 {
-    return renderer ? xui_text_layout{{renderer, hit_text<true>, text_range<true>}, wrapped_height, draw_wrapped}
+    return renderer ? xui_text_layout{{renderer, hit_text<true>, text_range<true>}, wrapped_height, draw_wrapped, unwrapped_width}
                     : xui_text_layout{};
 }
 

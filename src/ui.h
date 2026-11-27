@@ -77,7 +77,13 @@ typedef struct {
     xui_text_geometry geometry;
     float (*height)(void *context, const char *text, float size, float width);
     void (*draw)(void *context, const char *text, float size, xui_rect bounds, xui_color color);
+    float (*width)(void *context, const char *text, float size);
 } xui_text_layout;
+
+typedef struct {
+    bool (*matches)(const char *id);
+    xui_color background, text;
+} xui_tree_bubble_style;
 
 xui_button_style xui_default_button_style(void);
 xui_tree_style xui_default_tree_style(void);
@@ -132,6 +138,8 @@ bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id);
 bool xui_tree_set_text_geometry(xui_ui *ui, xui_widget_id id, const xui_text_geometry *geometry);
 /* Enables width-dependent wrapping. Pass NULL to restore single-line rows. */
 bool xui_tree_set_text_layout(xui_ui *ui, xui_widget_id id, const xui_text_layout *layout);
+/* Matched rows use right-aligned bubbles with a wrapping text layout. NULL disables the style. */
+bool xui_tree_set_bubble_style(xui_ui *ui, xui_widget_id id, const xui_tree_bubble_style *style);
 /* A continued row joins the preceding row without a newline. */
 bool xui_tree_set_continued_rows(xui_ui *ui, xui_widget_id id, const bool *continued, size_t count);
 void xui_tree_clear_text_selection(xui_ui *ui, xui_widget_id id);

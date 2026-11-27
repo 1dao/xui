@@ -759,6 +759,7 @@ public:
             verify(xui_tree_set_text_layout(ui_.native_handle(), chat_.transcript, &layout),
                 "Could not enable transcript wrapping and selection");
             std::ofstream wrap(history_wrap_path_, std::ios::binary);
+            wrap << "user-bubbles\n";
             wrap.close();
             verify(static_cast<bool>(wrap), "Could not advertise transcript wrapping support");
         }
@@ -2096,23 +2097,31 @@ private:
         };
         float top = bounds.y;
         for (size_t i = 0; i < row; ++i) top += row_height(reply.rows[i].label);
-        const xui_rect text_bounds{bounds.x + 24, top, width, row_height(reply.rows[row].label)};
+        verify(std::string_view(reply.rows[row].id).substr(0, 2) == "u:",
+            "The Lua transcript must identify the user message as a bubble");
         const auto mark = [](void* context, xui_rect rect) { *static_cast<xui_rect*>(context) = rect; };
         xui_rect first{}, last{};
         const char* text = reply.rows[row].label;
+        const float cap = std::min(640.0f, (bounds.width - XUI_SCROLLBAR_GUTTER - 16) * 0.74f) - 32;
+        const float text_width = std::min(cap, std::max(12.0f, layout.width(geometry.context, text, style.text_size)));
+        const xui_rect text_bounds{bounds.x + bounds.width - XUI_SCROLLBAR_GUTTER - 24 - text_width, top + 12,
+            text_width, layout.height(geometry.context, text, style.text_size, text_width)};
+        const auto frame = capture();
+        const auto color = codua_chat_colors(theme_)->user_bubble;
+        verify(text_bounds.x > bounds.x + bounds.width / 2 || std::strlen(text) > fixture_text.size(),
+            "Short user messages must appear on the right");
+        verify(frame.rgb_at({text_bounds.x - 8, text_bounds.y + text_bounds.height / 2}) ==
+            rgb({color.r, color.g, color.b}), "The user message must show its bubble color");
         verify(geometry.range(geometry.context, text, style.text_size, text_bounds, 9, 12, mark, &first) &&
             geometry.range(geometry.context, text, style.text_size, text_bounds, 12, 15, mark, &last),
             "Could not locate the Chinese copy test characters");
         std::string expected = "会话";
-        if (std::strlen(text) > fixture_text.size()) {
-            verify(row + 1 < reply.row_count && std::string_view(reply.rows[row + 1].label) == "第二行",
-                "Wrapped fixture lost its line boundaries");
-            auto final_bounds = text_bounds;
-            final_bounds.y += text_bounds.height;
-            final_bounds.height = row_height(reply.rows[row + 1].label);
-            verify(geometry.range(geometry.context, reply.rows[row + 1].label, style.text_size,
-                final_bounds, 3, 6, mark, &last), "Could not locate the final copy test characters");
-            expected = std::string(text + 9) + "\n第二";
+        if (const auto newline = std::strchr(text, '\n')) {
+            const auto offset = static_cast<size_t>(newline + 1 - text);
+            verify(std::string_view(newline + 1).substr(0, 6) == "第二" &&
+                geometry.range(geometry.context, text, style.text_size, text_bounds, offset + 3, offset + 6, mark, &last),
+                "Could not locate the second line in the user bubble");
+            expected.assign(text + 9, offset + 6 - 9);
         }
         send_pointer(WM_LBUTTONDOWN, {first.x + first.width / 4, first.y + first.height / 2});
         const xui::Point end{last.x + last.width * 0.75f, last.y + last.height / 2};

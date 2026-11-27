@@ -41,6 +41,14 @@ static void test_protocol(void)
     CHECK(strcmp(packet.reply.rows[1].id, "1") == 0 && strcmp(packet.reply.rows[1].label, "") == 0);
     codua_chat_packet_dispose(&packet);
 
+    const char bubbles[] = "xui-preview-2\n7361\nidle\n7361\nT\t标题\nI\t\n"
+        "U\t第一行 C:\\\\work\\n第二行\nL\t你\nxui-preview-end\nxui-packet-end\n";
+    CHECK(codua_chat_decode_preview(bubbles, sizeof(bubbles) - 1, "7361", &packet) == CODUA_CHAT_PACKET_OK);
+    CHECK(packet.reply.row_count == 2 && strcmp(packet.reply.rows[0].id, "u:0") == 0);
+    CHECK(strcmp(packet.reply.rows[0].label, "第一行 C:\\work\n第二行") == 0);
+    CHECK(strcmp(packet.reply.rows[1].id, "1") == 0 && strcmp(packet.reply.rows[1].label, "你") == 0);
+    codua_chat_packet_dispose(&packet);
+
     const char final[] = "xui-preview-2\nnew\nsent\n7361\nT\t标题\nI\t\nxui-preview-end\n"
         "xui-history-2\nG\t6461\t工作区\nS\t7361\t\t新会话\nxui-history-end\nxui-packet-end\n";
     CHECK(codua_chat_decode_preview(final, sizeof(final) - 1, "new", &packet) == CODUA_CHAT_PACKET_OK);
