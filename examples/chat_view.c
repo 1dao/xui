@@ -54,7 +54,7 @@ static const codua_chat_palette palettes[CODUA_THEME_COUNT] = {
         .user_bubble = {230, 242, 253, 255}, .user_text = {21, 50, 84, 255},
         .theme = {
             .button = {{217, 220, 220, 255}, {207, 214, 214, 255}, {194, 204, 204, 255}, {32, 52, 55, 255}},
-            .tree = {{239, 240, 240, 255}, {233, 232, 232, 255}, {45, 64, 67, 255}, {120, 135, 135, 255}},
+            .tree = {{239, 240, 240, 255}, {233, 232, 232, 255}, {71, 72, 74, 255}, {120, 135, 135, 255}},
         },
     },
 };
@@ -102,7 +102,7 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
         .button = {palette->theme.button.normal, palette->theme.button.hover,
             palette->theme.button.pressed, palette->theme.button.text, 14},
         .tree = {{0}, palette->theme.tree.hover, palette->theme.tree.selected,
-            palette->theme.tree.text, palette->theme.tree.indicator, 31, 16, 15},
+            palette->theme.tree.text, palette->theme.tree.indicator, 31, 16, 14},
     };
     const xui_tree_bubble_style bubbles = {user_message, palette->user_bubble, palette->user_text};
     return view && xui_set_theme(ui, &style) && xui_set_color(ui, XUI_ROOT, palette->background) &&

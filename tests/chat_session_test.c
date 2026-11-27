@@ -304,6 +304,11 @@ static void test_classic_layout(void)
     codua_chat_view view;
     xui_rect controls[CODUA_CONTROL_COUNT];
     CHECK(ui && codua_chat_build(&view, ui, NULL, NULL, NULL));
+    for (int theme = 0; theme < CODUA_THEME_COUNT; ++theme) {
+        CHECK(codua_chat_apply_theme(&view, ui, (codua_chat_theme)theme));
+        const xui_tree_style style = xui_get_theme(ui).tree;
+        CHECK(style.text_size == 14 && style.row_height == 31);
+    }
     CHECK(codua_chat_apply_theme(&view, ui, CODUA_THEME_CLASSIC));
     codua_chat_layout(&view, ui, 1200, 876, controls, true, true);
     CHECK(controls[CODUA_CLASSIC_TAB].x == 6 && controls[CODUA_CLASSIC_TAB].y == 41);
