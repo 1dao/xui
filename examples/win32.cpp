@@ -22,6 +22,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -38,8 +39,8 @@ constexpr wchar_t window_class[] = L"xui.demo";
 constexpr wchar_t settings_key[] = L"Software\\Codua\\xui";
 constexpr wchar_t theme_value[] = L"Theme";
 constexpr int popup_radius = 6;
-constexpr xui::Color background{20, 27, 39};
 constexpr UINT focus_composer_message = WM_APP + 1;
+constexpr xui::Color background{20, 27, 39};
 constexpr xui::Color foreground{239, 246, 255};
 constexpr xui::Color secondary{169, 188, 211};
 constexpr xui::ButtonStyle button_style{};
@@ -227,13 +228,20 @@ std::string utf8_text(std::wstring_view wide)
     return text;
 }
 
-bool write_clipboard(HWND window, std::wstring_view text)
+std::wstring windows_line_endings(std::wstring_view text)
 {
     std::wstring lines;
+    lines.reserve(text.size());
     for (wchar_t character : text) {
         if (character == L'\n' && (lines.empty() || lines.back() != L'\r')) lines.push_back(L'\r');
         lines.push_back(character);
     }
+    return lines;
+}
+
+bool write_clipboard(HWND window, std::wstring_view text)
+{
+    const auto lines = windows_line_endings(text);
     const size_t size = (lines.size() + 1) * sizeof(wchar_t);
     HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
     if (!memory) return false;
@@ -321,6 +329,8 @@ struct SettingsDialog {
     const wchar_t* alternate = nullptr;
     const wchar_t* accept = L"保存";
     const wchar_t* apply = nullptr;
+    std::function<void(WORD)> accessory{};
+    HFONT font = nullptr;
 
     INT_PTR show(HWND parent)
     {
@@ -333,8 +343,10 @@ struct SettingsDialog {
         int height = 54;
         for (const auto& field : fields) height += field.height + 8;
         layout.dialog.cy = static_cast<short>(height / 2 + 10);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &layout.dialog, parent, message,
+        const auto result = DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &layout.dialog, parent, message,
             reinterpret_cast<LPARAM>(this));
+        if (font) DeleteObject(std::exchange(font, nullptr));
+        return result;
     }
 
     static INT_PTR CALLBACK message(HWND window, UINT code, WPARAM wparam, LPARAM lparam)
@@ -345,27 +357,33 @@ struct SettingsDialog {
             SetWindowTextW(window, form.title);
             const int dpi = GetDpiForWindow(window);
             const auto pixel = [dpi](int n) { return MulDiv(n, dpi, 96); };
+            form.font = CreateFontW(-pixel(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
             const auto add = [&](const wchar_t* kind, const wchar_t* value, DWORD style, int id,
                 int x, int y, int width, int height, DWORD edge = 0) {
                 const auto child = CreateWindowExW(edge, kind, value, WS_CHILD | WS_VISIBLE | style,
                     pixel(x), pixel(y), pixel(width), pixel(height), window,
                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
-                const auto font = GetStockObject(DEFAULT_GUI_FONT);
+                const auto font = form.font ? form.font : GetStockObject(DEFAULT_GUI_FONT);
                 SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
                 return child;
             };
             int y = 14, id = 100;
             for (auto& field : form.fields) {
                 add(L"STATIC", field.label, SS_CENTERIMAGE, 0, 14, y, 120, 24);
-                field.control = add(L"EDIT", field.value.c_str(), WS_TABSTOP | field.style, id++,
+                const auto value = (field.style & ES_MULTILINE) ? windows_line_endings(field.value) : field.value;
+                field.control = add(L"EDIT", value.c_str(), WS_TABSTOP | field.style, id++,
                     136, y, 348, field.height, WS_EX_CLIENTEDGE);
                 if (!(field.style & ES_READONLY)) SendMessageW(field.control, EM_SETLIMITTEXT, 16384, 0);
                 y += field.height + 8;
             }
             if (form.alternate) add(L"BUTTON", form.alternate, WS_TABSTOP, IDRETRY, 14, y, 110, 28);
             if (form.apply) add(L"BUTTON", form.apply, WS_TABSTOP, IDYES, 136, y, 120, 28);
-            add(L"BUTTON", form.accept, WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK, 310, y, 82, 28);
-            add(L"BUTTON", L"取消", WS_TABSTOP, IDCANCEL, 402, y, 82, 28);
+            const bool read_only = std::all_of(form.fields.begin(), form.fields.end(),
+                [](const Field& field) { return (field.style & ES_READONLY) != 0; });
+            const auto accept = add(L"BUTTON", form.accept, WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK,
+                read_only ? 402 : 310, y, 82, 28);
+            if (!read_only) add(L"BUTTON", L"取消", WS_TABSTOP, IDCANCEL, 402, y, 82, 28);
             RECT bounds{0, 0, pixel(498), pixel(y + 42)}, parent{};
             AdjustWindowRectExForDpi(&bounds, GetWindowLongW(window, GWL_STYLE), FALSE,
                 GetWindowLongW(window, GWL_EXSTYLE), dpi);
@@ -373,15 +391,22 @@ struct SettingsDialog {
             const auto width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
             SetWindowPos(window, nullptr, parent.left + (parent.right - parent.left - width) / 2,
                 parent.top + (parent.bottom - parent.top - height) / 2, width, height, SWP_NOZORDER);
-            return TRUE;
+            if (read_only) SetFocus(accept);
+            return !read_only;
         }
         if (code == WM_CLOSE) { EndDialog(window, IDCANCEL); return TRUE; }
         if (code != WM_COMMAND || (LOWORD(wparam) != IDOK && LOWORD(wparam) != IDCANCEL &&
                 LOWORD(wparam) != IDRETRY && LOWORD(wparam) != IDYES)) return FALSE;
         auto& form = *reinterpret_cast<SettingsDialog*>(GetWindowLongPtrW(window, DWLP_USER));
+        if (form.accessory && (LOWORD(wparam) == IDRETRY || LOWORD(wparam) == IDYES)) {
+            try { form.accessory(LOWORD(wparam)); }
+            catch (...) { MessageBeep(MB_ICONWARNING); }
+            return TRUE;
+        }
         if (LOWORD(wparam) == IDOK) {
             try {
                 for (auto& field : form.fields) {
+                    if (field.style & ES_READONLY) continue;
                     const int length = GetWindowTextLengthW(field.control);
                     field.value.resize(length + 1);
                     field.value.resize(GetWindowTextW(field.control, field.value.data(), length + 1));
@@ -394,7 +419,7 @@ struct SettingsDialog {
 };
 
 class Demo {
-    enum class Inspector { closed, workspace, models, tools };
+    enum class Inspector { closed, workspace, models, tools, logs };
 
 public:
     explicit Demo(bool self_test, std::filesystem::path history_path = {}, bool chat_test = false, INTERNET_PORT settings_port = 0)
@@ -957,6 +982,9 @@ private:
             if (controls_[CODUA_EDITOR]) layout_composer();
             InvalidateRect(window_, nullptr, FALSE);
             return 0;
+        case focus_composer_message:
+            if (IsWindowEnabled(controls_[CODUA_EDITOR])) SetFocus(controls_[CODUA_EDITOR]);
+            return 0;
         case WM_NOTIFY:
             if (inspector_tree_ && reinterpret_cast<const NMHDR*>(lparam)->hwndFrom == inspector_tree_) {
                 return inspector_notification(*reinterpret_cast<const NMHDR*>(lparam));
@@ -982,9 +1010,6 @@ private:
                 return 0;
             }
             if (controls_[CODUA_SEND] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEND] && HIWORD(wparam) == BN_CLICKED) {
-        case focus_composer_message:
-            if (IsWindowEnabled(controls_[CODUA_EDITOR])) SetFocus(controls_[CODUA_EDITOR]);
-            return 0;
                 const auto state = codua_chat_get_state(session_.get());
                 if (state.send == CODUA_CHAT_SEND_STOP) stop_prompt();
                 else if (state.send == CODUA_CHAT_SEND_READY) xui_invoke_button_action(&send_action_);
@@ -1065,6 +1090,9 @@ private:
                     }
                     if (inspector_ == Inspector::tools && tools_refresh_at_ && GetTickCount64() >= tools_refresh_at_) {
                         show_tools_catalog(settings_request(settings_port_, settings_route_, {L"tools"}));
+                    }
+                    if (inspector_ == Inspector::logs && log_refresh_at_ && GetTickCount64() >= log_refresh_at_) {
+                        refresh_log_catalog();
                     }
                 }
             }
@@ -1376,6 +1404,10 @@ private:
             else if (index <= tool_rows_.size()) activate_tool_row(tool_rows_[index - 1]);
             return;
         }
+        if (inspector_ == Inspector::logs) {
+            if (index < log_ids_.size()) inspect_api_log(log_ids_[index]);
+            return;
+        }
         const auto& entry = workspace_entries_[index];
         if (entry.directory) {
             if (entry.expandable) {
@@ -1397,9 +1429,11 @@ private:
             L"@" + relative + L" " : L"@\"" + relative + L"\" ";
         const bool separate = !input.empty() && input.find_last_not_of(L" \t\r\n") == input.size() - 1;
         const auto suffix = (separate ? L" " : L"") + reference;
-        SetFocus(editor);
         SendMessageW(editor, EM_SETSEL, input.size(), input.size());
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(suffix.c_str()));
+        // The tree control still processes the mouse click after NM_CLICK returns.
+        if (mouse) PostMessageW(window_, focus_composer_message, 0, 0);
+        else SetFocus(editor);
     }
 
     LRESULT inspector_notification(const NMHDR& notification)
@@ -1431,9 +1465,6 @@ private:
             const auto cursor = GetMessagePos();
             TVHITTESTINFO hit{};
             hit.pt = {GET_X_LPARAM(cursor), GET_Y_LPARAM(cursor)};
-        // The tree control still processes the mouse click after NM_CLICK returns.
-        if (mouse) PostMessageW(window_, focus_composer_message, 0, 0);
-        else SetFocus(editor);
             ScreenToClient(inspector_tree_, &hit.pt);
             TreeView_HitTest(inspector_tree_, &hit);
             if (hit.flags & (TVHT_ONITEM | TVHT_ONITEMRIGHT)) activate_inspector_item(hit.hItem, true);
@@ -1458,12 +1489,14 @@ private:
         const auto relative = std::filesystem::path(filename).lexically_relative(workspace_root_);
         const auto quoted = L"@\"" + (relative.empty() ? std::wstring(filename) : relative.wstring()) + L"\" ";
         const HWND editor = controls_[CODUA_EDITOR];
+        SetFocus(editor);
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(quoted.c_str()));
     }
 
     void toggle_inspector(Inspector panel)
     {
         inspector_ = inspector_ == panel ? Inspector::closed : panel;
+        log_catalog_.clear();
         layout_composer();
         if (inspector_ != Inspector::closed) refresh_inspector();
         InvalidateRect(window_, nullptr, FALSE);
@@ -1494,7 +1527,8 @@ private:
 
     void refresh_inspector(bool from_button = false)
     {
-        SetWindowTextW(inspector_refresh_, inspector_ == Inspector::tools ? L"重连" : L"刷新");
+        const auto button = inspector_ == Inspector::tools ? L"重连" : inspector_ == Inspector::logs ? L"清空" : L"刷新";
+        SetWindowTextW(inspector_refresh_, button);
         EnableWindow(inspector_refresh_, TRUE);
         if (inspector_ == Inspector::workspace) {
             SetWindowTextW(inspector_title_, L"工作区文件");
@@ -1508,6 +1542,14 @@ private:
             const auto request = from_button ? SettingsFields{L"mcp-reload", L"", L"", L"", L"", L"", L"",
                 std::to_wstring(selected_profile())} : SettingsFields{L"tools"};
             show_tools_catalog(query_settings(request));
+        } else if (inspector_ == Inspector::logs) {
+            SetWindowTextW(inspector_title_, L"API 请求记录");
+            SetWindowTextW(inspector_description_, L"点击查看请求和响应");
+            if (!from_button) refresh_log_catalog();
+            else if (MessageBoxW(window_, L"清空本次运行的 API 请求记录？", L"API 请求记录",
+                MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+                show_log_catalog(query_settings({L"log-clear"}));
+            }
         }
     }
 
@@ -1645,6 +1687,52 @@ private:
         }
     }
 
+    void refresh_log_catalog()
+    {
+        show_log_catalog(settings_request(settings_port_, settings_route_, {L"logs"}));
+    }
+
+    void show_log_catalog(const SettingsFields& fields)
+    {
+        const bool waiting = *codua_chat_get_state(session_.get()).pending_id;
+        if (fields.size() < 2 || fields.size() % 2 || fields[0] != L"ok") {
+            log_refresh_at_ = waiting ? GetTickCount64() + 800 : 0;
+            SetWindowTextW(inspector_description_, L"无法读取请求记录");
+            return;
+        }
+        log_refresh_at_ = waiting || fields[1] == L"pending" ? GetTickCount64() + 800 : 0;
+        SetWindowTextW(inspector_description_, L"点击查看请求和响应");
+        EnableWindow(inspector_refresh_, fields.size() > 2);
+        if (fields == log_catalog_) return;
+        log_catalog_ = fields;
+        TreeView_DeleteAllItems(inspector_tree_);
+        log_ids_.clear();
+        for (size_t i = 2; i < fields.size(); i += 2) {
+            log_ids_.push_back(fields[i]);
+            add_inspector_item(fields[i + 1], static_cast<LPARAM>(log_ids_.size()));
+        }
+        if (log_ids_.empty()) add_inspector_item(L"（暂无请求记录）");
+    }
+
+    void inspect_api_log(std::wstring id)
+    {
+        const auto data = query_settings({L"log-read", id});
+        if (data.size() != 4) return;
+        const DWORD read_only = ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL;
+        SettingsDialog form{L"API 请求详情", {
+            {L"概要", data[1], read_only, 108},
+            {L"请求预览", data[2], read_only, 144},
+            {L"响应预览", data[3], read_only, 144}}};
+        form.accept = L"关闭";
+        form.alternate = L"复制请求";
+        form.apply = L"复制响应";
+        form.accessory = [&](WORD result) {
+            const auto body = query_settings({result == IDRETRY ? L"log-request" : L"log-response", id});
+            if (body.size() == 2 && !write_clipboard(window_, body[1])) MessageBeep(MB_ICONWARNING);
+        };
+        form.show(window_);
+    }
+
     void expand_classic_history()
     {
         history_collapsed_ = !history_collapsed_;
@@ -1661,7 +1749,7 @@ private:
         GetWindowRect(window_, &window);
         classic_menu_ = true;
         const auto command = show_chat_menu({window.right - MulDiv(4, GetDpiForWindow(window_), 96), button.bottom},
-            {L"工作区文件", L"模型设置", L"工具与 MCP", L"API 请求记录", L"外观设置"}, TPM_RIGHTALIGN, 0, 1u << 3);
+            {L"工作区文件", L"模型设置", L"工具与 MCP", L"API 请求记录", L"外观设置"}, TPM_RIGHTALIGN);
         classic_menu_ = false;
         if (command == 1) {
             toggle_inspector(Inspector::workspace);
@@ -1669,6 +1757,8 @@ private:
             toggle_inspector(Inspector::models);
         } else if (command == 3) {
             toggle_inspector(Inspector::tools);
+        } else if (command == 4) {
+            toggle_inspector(Inspector::logs);
         } else if (command == 5) {
             choose_chat_theme();
         }
@@ -2287,6 +2377,7 @@ private:
         if (result == CODUA_CHAT_CHANGED) {
             show_rename(false);
             sync_chat_controls();
+            if (inspector_ == Inspector::logs && action == CODUA_CHAT_SEND) log_refresh_at_ = GetTickCount64() + 250;
         }
     }
 
@@ -2339,6 +2430,9 @@ private:
             last_stream_ = std::move(bytes);
             InvalidateRect(window_, nullptr, FALSE);
             if (chat_test_ && !test_stream_seen_ && last_stream_.find("模拟流式片段") != std::string::npos) {
+                const auto log = settings_request(settings_port_, settings_route_, {L"logs"});
+                verify(log.size() == 6 && log[1] == L"pending" && log[2] == L"2" && log[4] == L"1",
+                    "API requests must appear in newest-first order while streaming");
                 verify(test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter must be consumed while generating");
                 verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP &&
                     !std::filesystem::exists(history_cancel_path_), "Ctrl+Enter must not stop generation");
@@ -2356,6 +2450,7 @@ private:
         }
         refresh_history_tree();
         if (inspector_ == Inspector::tools) refresh_inspector();
+        if (inspector_ == Inspector::logs) refresh_log_catalog();
         if (state.send == CODUA_CHAT_SEND_DISABLED && std::string_view(reply.token) == "new" &&
             GetFocus() == window_) {
             SetFocus(controls_[CODUA_EDITOR]);
@@ -2477,6 +2572,13 @@ private:
         SendMessageW(window_, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&key));
         verify(control_text(editor) == L"查阅 @\"工作区测试/测试 文件.txt\" " && GetFocus() == editor,
             "The workspace reference must append to the input and focus it");
+        SetFocus(inspector_tree_);
+        activate_inspector_item(child, true);
+        MSG deferred{};
+        verify(PeekMessageW(&deferred, window_, focus_composer_message, focus_composer_message, PM_REMOVE),
+            "Mouse activation must defer editor focus until the tree handles the click");
+        DispatchMessageW(&deferred);
+        verify(GetFocus() == editor, "Clicking a workspace file must return keyboard focus to the editor");
         SetWindowTextW(editor, L"");
         inspector_ = Inspector::closed;
         layout_composer();
@@ -2572,13 +2674,6 @@ private:
                 verify(test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter was not recognized");
                 verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP, "Composer did not submit the message");
                 return;
-        SetFocus(inspector_tree_);
-        activate_inspector_item(child, true);
-        MSG deferred{};
-        verify(PeekMessageW(&deferred, window_, focus_composer_message, focus_composer_message, PM_REMOVE),
-            "Mouse activation must defer editor focus until the tree handles the click");
-        DispatchMessageW(&deferred);
-        verify(GetFocus() == editor, "Clicking a workspace file must return keyboard focus to the editor");
             }
             if (test_chat_stage_ == 6) {
                 ++test_chat_stage_;
@@ -2597,6 +2692,20 @@ private:
                 verify(test_stream_seen_ && kind == CODUA_CHAT_SENT && status.find("已停止") != std::string_view::npos,
                     "The streamed turn did not stop and finish correctly");
                 verify(control_text(controls_[CODUA_EDITOR]).empty(), "The streamed turn did not clear the composer");
+                const auto detail = settings_request(settings_port_, settings_route_, {L"log-read", L"2"});
+                verify(detail.size() == 4 && detail[1].find(L"缓存命中 75%") != std::wstring::npos &&
+                    detail[3].size() < 7100, "Request details must include usage and a bounded preview");
+                const auto request = settings_request(settings_port_, settings_route_, {L"log-request", L"2"});
+                verify(request.size() == 2 && request[1].find(L"Authorization: ***redacted***") != std::wstring::npos &&
+                    request[1].find(L"fixture-authorization") == std::wstring::npos &&
+                    request[1].find(L"{\"prompt\":\"中文\"}") != std::wstring::npos, "Request copy data must mask credentials");
+                const auto response = settings_request(settings_port_, settings_route_, {L"log-response", L"2"});
+                verify(response.size() == 2 && response[1].size() == 4000000 + std::wstring_view(L"\n…[原始响应已截断]").size() &&
+                    response[1].find(L"data: ") == 0, "Response copy data must retain the capped raw body");
+                const SettingsFields empty{L"ok", L"ready"};
+                verify(settings_request(settings_port_, settings_route_, {L"log-clear"}) == empty &&
+                    settings_request(settings_port_, settings_route_, {L"logs"}) == empty,
+                    "Clearing API records must leave an empty log");
                 apply_chat_theme(CODUA_THEME_DARK);
                 show_rename(true);
                 SetWindowTextW(controls_[CODUA_RENAME], L"重命名后的离线会话");
@@ -2877,6 +2986,8 @@ private:
     SettingsFields model_keys_;
     std::vector<ToolRow> tool_rows_;
     ULONGLONG tools_refresh_at_ = 0;
+    SettingsFields log_catalog_, log_ids_;
+    ULONGLONG log_refresh_at_ = 0;
     HWND inspector_title_ = nullptr;
     HWND inspector_description_ = nullptr;
     HWND inspector_refresh_ = nullptr;
