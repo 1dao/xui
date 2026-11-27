@@ -99,6 +99,17 @@ void paint_control(HDC dc, const RECT& bounds, xui_color fill, xui_color outline
     FrameRect(dc, &bounds, brush);
 }
 
+void paint_rounded_control(HDC dc, const RECT& bounds, int diameter, xui_color fill, xui_color outline)
+{
+    const auto brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+    const auto pen = SelectObject(dc, GetStockObject(DC_PEN));
+    SetDCBrushColor(dc, native_color(fill));
+    SetDCPenColor(dc, native_color(outline));
+    RoundRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom, diameter, diameter);
+    SelectObject(dc, pen);
+    SelectObject(dc, brush);
+}
+
 void paint_control_text(HDC dc, HWND control, RECT bounds, std::wstring_view text, xui_color color, UINT alignment)
 {
     const auto font = reinterpret_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0));
@@ -133,14 +144,7 @@ void paint_model_field(HWND combo, HDC dc, std::wstring_view label, codua_chat_t
     const auto outline = focused ? colors.theme.tree.indicator : colors.outline;
     if (theme == CODUA_THEME_CLASSIC) {
         paint_control(dc, bounds, colors.field, colors.field);
-        const auto brush = SelectObject(dc, GetStockObject(DC_BRUSH));
-        const auto pen = SelectObject(dc, GetStockObject(DC_PEN));
-        SetDCBrushColor(dc, native_color(fill));
-        SetDCPenColor(dc, native_color(colors.outline));
-        const int diameter = MulDiv(12, dpi, 96);
-        RoundRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom, diameter, diameter);
-        SelectObject(dc, pen);
-        SelectObject(dc, brush);
+        paint_rounded_control(dc, bounds, MulDiv(12, dpi, 96), fill, colors.outline);
     } else {
         paint_control(dc, bounds, fill, outline);
     }
@@ -1462,9 +1466,19 @@ private:
                 enabled ? (primary ? action.text : colors.theme.tree.text) : colors.disabled, DT_CENTER);
         } else {
             const bool field = (item.itemState & ODS_COMBOBOXEDIT) != 0;
-            const auto fill = !field && (item.itemState & ODS_SELECTED) ? colors.theme.tree.selected : colors.field;
-            paint_control(item.hDC, item.rcItem, fill, !field && focused ? colors.theme.tree.indicator : fill);
-            label_bounds.left += MulDiv(field ? 6 : 8, GetDpiForWindow(item.hwndItem), 96);
+            const bool selected = !field && (item.itemState & ODS_SELECTED);
+            const auto fill = selected ? colors.theme.tree.selected : colors.field;
+            const auto outline = !field && focused ? colors.theme.tree.indicator : fill;
+            const auto dpi = GetDpiForWindow(item.hwndItem);
+            if (theme_ == CODUA_THEME_CLASSIC && selected) {
+                paint_control(item.hDC, item.rcItem, colors.field, colors.field);
+                RECT highlight = item.rcItem;
+                InflateRect(&highlight, -MulDiv(3, dpi, 96), -MulDiv(2, dpi, 96));
+                paint_rounded_control(item.hDC, highlight, MulDiv(12, dpi, 96), fill, outline);
+            } else {
+                paint_control(item.hDC, item.rcItem, fill, outline);
+            }
+            label_bounds.left += MulDiv(field ? 6 : 8, dpi, 96);
             if (item.itemID != static_cast<UINT>(-1)) {
                 paint_control_text(item.hDC, item.hwndItem, label_bounds, model_label(item.hwndItem, item.itemID),
                     enabled ? colors.theme.tree.text : colors.disabled, DT_LEFT);
@@ -1688,6 +1702,32 @@ private:
         verify(rounded, "The classic model list must clip its outer corners");
         verify(opened && popup.bottom == field.top && popup.top >= client.top && popup.bottom <= client.bottom,
             "The bottom model selector must open above the field within the chat window");
+
+        const UINT dpi = GetDpiForWindow(combo);
+        const int width = MulDiv(90, dpi, 96), height = MulDiv(26, dpi, 96);
+        const HDC screen = GetDC(combo);
+        verify(screen != nullptr, "Could not inspect the model row");
+        const HDC dc = CreateCompatibleDC(screen);
+        const HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
+        ReleaseDC(combo, screen);
+        verify(dc && bitmap, "Could not create the model row drawing surface");
+        const auto previous = SelectObject(dc, bitmap);
+        DRAWITEMSTRUCT row{};
+        row.CtlType = ODT_COMBOBOX;
+        row.itemID = static_cast<UINT>(-1);
+        row.itemState = ODS_SELECTED;
+        row.hwndItem = combo;
+        row.hDC = dc;
+        row.rcItem = {0, 0, width, height};
+        const bool painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const auto corner = GetPixel(dc, MulDiv(3, dpi, 96), MulDiv(2, dpi, 96));
+        const auto center = GetPixel(dc, width / 2, height / 2);
+        SelectObject(dc, previous);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        const auto& colors = *codua_chat_colors(theme_);
+        verify(painted && corner == native_color(colors.field) && center == native_color(colors.theme.tree.selected),
+            "The selected model must have a rounded highlight");
     }
 
     void choose_chat_theme()
