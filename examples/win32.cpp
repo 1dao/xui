@@ -331,9 +331,14 @@ struct SettingsDialog {
     const wchar_t* apply = nullptr;
     std::function<void(WORD)> accessory{};
     HFONT font = nullptr;
+    const codua_chat_palette* colors = nullptr;
+    HBRUSH sidebar_brush = nullptr, field_brush = nullptr;
 
-    INT_PTR show(HWND parent)
+    INT_PTR show(HWND parent, codua_chat_theme theme)
     {
+        colors = codua_chat_colors(theme);
+        sidebar_brush = CreateSolidBrush(xui_win32_color(colors->sidebar));
+        field_brush = CreateSolidBrush(xui_win32_color(colors->field));
         struct alignas(DWORD) {
             DLGTEMPLATE dialog;
             WORD menu, window_class, title;
@@ -346,6 +351,8 @@ struct SettingsDialog {
         const auto result = DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &layout.dialog, parent, message,
             reinterpret_cast<LPARAM>(this));
         if (font) DeleteObject(std::exchange(font, nullptr));
+        if (sidebar_brush) DeleteObject(std::exchange(sidebar_brush, nullptr));
+        if (field_brush) DeleteObject(std::exchange(field_brush, nullptr));
         return result;
     }
 
@@ -355,6 +362,12 @@ struct SettingsDialog {
             auto& form = *reinterpret_cast<SettingsDialog*>(lparam);
             SetWindowLongPtrW(window, DWLP_USER, lparam);
             SetWindowTextW(window, form.title);
+            const auto background = xui_win32_color(form.colors->sidebar);
+            const auto ink = xui_win32_color(form.colors->heading);
+            const auto border = xui_win32_color(form.colors->outline);
+            DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, &background, sizeof(background));
+            DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, &ink, sizeof(ink));
+            DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &border, sizeof(border));
             const int dpi = GetDpiForWindow(window);
             const auto pixel = [dpi](int n) { return MulDiv(n, dpi, 96); };
             form.font = CreateFontW(-pixel(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -377,13 +390,15 @@ struct SettingsDialog {
                 if (!(field.style & ES_READONLY)) SendMessageW(field.control, EM_SETLIMITTEXT, 16384, 0);
                 y += field.height + 8;
             }
-            if (form.alternate) add(L"BUTTON", form.alternate, WS_TABSTOP, IDRETRY, 14, y, 110, 28);
-            if (form.apply) add(L"BUTTON", form.apply, WS_TABSTOP, IDYES, 136, y, 120, 28);
+            const DWORD button = WS_TABSTOP | BS_OWNERDRAW;
+            if (form.alternate) add(L"BUTTON", form.alternate, button, IDRETRY, 14, y, 110, 28);
+            if (form.apply) add(L"BUTTON", form.apply, button, IDYES, 136, y, 120, 28);
             const bool read_only = std::all_of(form.fields.begin(), form.fields.end(),
                 [](const Field& field) { return (field.style & ES_READONLY) != 0; });
-            const auto accept = add(L"BUTTON", form.accept, WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK,
+            const auto accept = add(L"BUTTON", form.accept, button, IDOK,
                 read_only ? 402 : 310, y, 82, 28);
-            if (!read_only) add(L"BUTTON", L"取消", WS_TABSTOP, IDCANCEL, 402, y, 82, 28);
+            if (!read_only) add(L"BUTTON", L"取消", button, IDCANCEL, 402, y, 82, 28);
+            SendMessageW(window, DM_SETDEFID, IDOK, 0);
             RECT bounds{0, 0, pixel(498), pixel(y + 42)}, parent{};
             AdjustWindowRectExForDpi(&bounds, GetWindowLongW(window, GWL_STYLE), FALSE,
                 GetWindowLongW(window, GWL_EXSTYLE), dpi);
@@ -395,9 +410,33 @@ struct SettingsDialog {
             return !read_only;
         }
         if (code == WM_CLOSE) { EndDialog(window, IDCANCEL); return TRUE; }
+        auto* form_ptr = reinterpret_cast<SettingsDialog*>(GetWindowLongPtrW(window, DWLP_USER));
+        if (!form_ptr) return FALSE;
+        auto& form = *form_ptr;
+        if (code == WM_CTLCOLORDLG || code == WM_CTLCOLOREDIT || code == WM_CTLCOLORSTATIC) {
+            const bool edit = code == WM_CTLCOLOREDIT;
+            const auto brush = edit ? form.field_brush : form.sidebar_brush;
+            if (!brush) return FALSE;
+            const auto dc = reinterpret_cast<HDC>(wparam);
+            SetBkColor(dc, xui_win32_color(edit ? form.colors->field : form.colors->sidebar));
+            SetTextColor(dc, xui_win32_color(form.colors->theme.tree.text));
+            return reinterpret_cast<INT_PTR>(brush);
+        }
+        if (code == WM_DRAWITEM) {
+            const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lparam);
+            if (item.CtlType != ODT_BUTTON) return FALSE;
+            const auto& palette = *form.colors;
+            const auto fill = item.itemState & ODS_SELECTED ? palette.theme.tree.selected : palette.theme.tree.hover;
+            const auto border = item.itemState & ODS_FOCUS ? palette.theme.tree.indicator : palette.outline;
+            xui_win32_paint_rect(item.hDC, item.rcItem, palette.sidebar, palette.sidebar);
+            xui_win32_paint_rounded_rect(item.hDC, item.rcItem, MulDiv(8, GetDpiForWindow(window), 96), fill, border);
+            wchar_t label[64]{};
+            GetWindowTextW(item.hwndItem, label, static_cast<int>(std::size(label)));
+            paint_control_text(item.hDC, item.hwndItem, item.rcItem, label, palette.heading, DT_CENTER);
+            return TRUE;
+        }
         if (code != WM_COMMAND || (LOWORD(wparam) != IDOK && LOWORD(wparam) != IDCANCEL &&
                 LOWORD(wparam) != IDRETRY && LOWORD(wparam) != IDYES)) return FALSE;
-        auto& form = *reinterpret_cast<SettingsDialog*>(GetWindowLongPtrW(window, DWLP_USER));
         if (form.accessory && (LOWORD(wparam) == IDRETRY || LOWORD(wparam) == IDYES)) {
             try { form.accessory(LOWORD(wparam)); }
             catch (...) { MessageBeep(MB_ICONWARNING); }
@@ -802,6 +841,11 @@ private:
     {
         if (!session_ || message.message != WM_KEYDOWN || !message.hwnd ||
             message.hwnd == ime_editor_ || (message.hwnd != window_ && !IsChild(window_, message.hwnd))) return false;
+        if (message.wParam == VK_ESCAPE && inspector_ != Inspector::closed &&
+                (message.hwnd == inspector_tree_ || message.hwnd == inspector_refresh_ || message.hwnd == inspector_close_)) {
+            set_inspector(Inspector::closed);
+            return true;
+        }
         xui_input_event event{};
         if (!xui_win32_key_event(message.message, message.wParam, message.lParam, &event)) return false;
         if (event.data.key.code == XUI_KEY_C && event.modifiers == XUI_MOD_CONTROL &&
@@ -987,10 +1031,14 @@ private:
             return 0;
         case WM_NOTIFY:
             if (inspector_tree_ && reinterpret_cast<const NMHDR*>(lparam)->hwndFrom == inspector_tree_) {
-                return inspector_notification(*reinterpret_cast<const NMHDR*>(lparam));
+                return inspector_notification(*reinterpret_cast<NMHDR*>(lparam));
             }
             return DefWindowProcW(window_, message, wparam, lparam);
         case WM_COMMAND:
+            if (inspector_close_ && reinterpret_cast<HWND>(lparam) == inspector_close_ && HIWORD(wparam) == BN_CLICKED) {
+                set_inspector(Inspector::closed);
+                return 0;
+            }
             if (inspector_refresh_ && reinterpret_cast<HWND>(lparam) == inspector_refresh_ && HIWORD(wparam) == BN_CLICKED) {
                 refresh_inspector(true);
                 return 0;
@@ -1278,6 +1326,7 @@ private:
         inspector_title_ = create(L"STATIC", L"工作区文件", SS_CENTERIMAGE);
         inspector_description_ = create(L"STATIC", L"", SS_CENTERIMAGE | SS_PATHELLIPSIS);
         inspector_refresh_ = create(L"BUTTON", L"刷新", WS_TABSTOP | BS_OWNERDRAW);
+        inspector_close_ = create(L"BUTTON", L"关闭", WS_TABSTOP | BS_OWNERDRAW);
         inspector_tree_ = create(WC_TREEVIEWW, L"", WS_TABSTOP | TVS_HASBUTTONS | TVS_LINESATROOT |
             TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_NOHSCROLL);
         TreeView_SetUnicodeFormat(inspector_tree_, TRUE);
@@ -1306,12 +1355,13 @@ private:
         const auto pixel = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
         const int left = client.right - pixel(inspector_width());
         const int top = pixel(CODUA_TABS_BOTTOM);
-        MoveWindow(inspector_title_, left + pixel(12), top + pixel(6), pixel(176), pixel(28), TRUE);
-        MoveWindow(inspector_refresh_, client.right - pixel(64), top + pixel(6), pixel(52), pixel(28), TRUE);
+        MoveWindow(inspector_title_, left + pixel(12), top + pixel(6), pixel(148), pixel(28), TRUE);
+        MoveWindow(inspector_refresh_, client.right - pixel(112), top + pixel(6), pixel(48), pixel(28), TRUE);
+        MoveWindow(inspector_close_, client.right - pixel(60), top + pixel(6), pixel(48), pixel(28), TRUE);
         MoveWindow(inspector_description_, left + pixel(12), top + pixel(38), pixel(250), pixel(24), TRUE);
         MoveWindow(inspector_tree_, left + pixel(8), top + pixel(70), pixel(258),
             std::max(0, static_cast<int>(client.bottom) - top - pixel(78)), TRUE);
-        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, inspector_tree_}) {
+        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, inspector_close_, inspector_tree_}) {
             ShowWindow(control, inspector_ != Inspector::closed ? SW_SHOWNA : SW_HIDE);
         }
     }
@@ -1436,8 +1486,21 @@ private:
         else SetFocus(editor);
     }
 
-    LRESULT inspector_notification(const NMHDR& notification)
+    LRESULT inspector_notification(NMHDR& notification)
     {
+        if (notification.code == NM_CUSTOMDRAW) {
+            auto& item = reinterpret_cast<NMTVCUSTOMDRAW&>(notification);
+            if (item.nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (item.nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+                const auto& colors = *codua_chat_colors(theme_);
+                const auto node = reinterpret_cast<HTREEITEM>(item.nmcd.dwItemSpec);
+                const bool selected = node == TreeView_GetSelection(inspector_tree_);
+                item.clrText = xui_win32_color(colors.theme.tree.text);
+                item.clrTextBk = xui_win32_color(selected ? colors.theme.tree.selected : colors.sidebar);
+                item.nmcd.uItemState &= ~(CDIS_SELECTED | CDIS_FOCUS);
+                return CDRF_NEWFONT;
+            }
+        }
         if (inspector_ == Inspector::workspace && notification.code == TVN_ITEMEXPANDINGW) {
             const auto& event = reinterpret_cast<const NMTREEVIEWW&>(notification);
             if (!event.itemNew.lParam) return 0;
@@ -1495,11 +1558,17 @@ private:
 
     void toggle_inspector(Inspector panel)
     {
-        inspector_ = inspector_ == panel ? Inspector::closed : panel;
+        set_inspector(inspector_ == panel ? Inspector::closed : panel);
+    }
+
+    void set_inspector(Inspector panel)
+    {
+        inspector_ = panel;
         log_catalog_.clear();
         layout_composer();
         if (inspector_ != Inspector::closed) refresh_inspector();
-        InvalidateRect(window_, nullptr, FALSE);
+        else SetFocus(IsWindowEnabled(controls_[CODUA_EDITOR]) ? controls_[CODUA_EDITOR] : window_);
+        RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
     HTREEITEM add_inspector_item(const std::wstring& label, LPARAM data = 0, HTREEITEM parent = TVI_ROOT)
@@ -1591,7 +1660,7 @@ private:
             {proxy_hint, L""}, {L"来源 / 鉴权", details, ES_READONLY | ES_AUTOHSCROLL}}};
         form.alternate = remove ? L"删除模型" : restore ? L"恢复配置文件" : nullptr;
         if (!key.empty()) form.apply = L"在当前会话使用";
-        const auto result = form.show(window_);
+        const auto result = form.show(window_, theme_);
         if (result == IDYES) {
             const auto found = std::find(model_keys_.begin(), model_keys_.end(), key);
             if (found != model_keys_.end() && IsWindowEnabled(controls_[CODUA_MODELS])) {
@@ -1656,7 +1725,7 @@ private:
             SettingsDialog form{row.name.empty() ? L"MCP 配置" : row.name.c_str(), {
                 {L"详情", row.text, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 240}}};
             form.accept = L"关闭";
-            form.show(window_);
+            form.show(window_, theme_);
         }
     }
 
@@ -1673,7 +1742,7 @@ private:
             {data[6] == L"1" ? L"变量/请求头（已配置）" : L"变量 / 请求头 JSON", L"", style}}};
         form.alternate = !project && !name.empty() ? L"删除服务器" : nullptr;
         form.accept = project ? L"关闭" : L"保存并加载";
-        const auto result = form.show(window_);
+        const auto result = form.show(window_, theme_);
         if (project) return;
         if (result == IDOK) {
             SettingsFields fields{L"mcp-save", name};
@@ -1730,7 +1799,7 @@ private:
             const auto body = query_settings({result == IDRETRY ? L"log-request" : L"log-response", id});
             if (body.size() == 2 && !write_clipboard(window_, body[1])) MessageBeep(MB_ICONWARNING);
         };
-        form.show(window_);
+        form.show(window_, theme_);
     }
 
     void expand_classic_history()
@@ -1812,7 +1881,8 @@ private:
         const bool in_title = sidebar_icon || menu_icon ||
             button == controls_[CODUA_CLASSIC_MINIMIZE] || button == controls_[CODUA_CLASSIC_MAXIMIZE] ||
             button == controls_[CODUA_CLASSIC_CLOSE];
-        const bool in_sidebar = history_toggle || button == controls_[CODUA_CLASSIC_COLLAPSE] || button == inspector_refresh_;
+        const bool inspector_button = button == inspector_refresh_ || button == inspector_close_;
+        const bool in_sidebar = history_toggle || button == controls_[CODUA_CLASSIC_COLLAPSE] || inspector_button;
         if (!capsule && !in_title && !in_sidebar && !actions_button && button != controls_[CODUA_CLASSIC_NEW_TAB] &&
             button != controls_[CODUA_CLASSIC_ATTACH]) return false;
 
@@ -2017,7 +2087,7 @@ private:
         for (const auto control : controls_) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
-        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, inspector_tree_}) {
+        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, inspector_close_, inspector_tree_}) {
             if (control) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         TreeView_SetItemHeight(inspector_tree_, MulDiv(24, dpi, 96));
@@ -2579,9 +2649,35 @@ private:
             "Mouse activation must defer editor focus until the tree handles the click");
         DispatchMessageW(&deferred);
         verify(GetFocus() == editor, "Clicking a workspace file must return keyboard focus to the editor");
+        const auto contents = control_text(editor);
+        const auto previous_theme = theme_;
+        for (const auto theme : {CODUA_THEME_DARK, CODUA_THEME_LIGHT, CODUA_THEME_CLASSIC}) {
+            apply_chat_theme(theme);
+            RECT area{}, row{};
+            verify(GetClientRect(inspector_tree_, &area) && TreeView_GetItemRect(inspector_tree_, child, &row, FALSE),
+                "Could not read the inspector row bounds");
+            const auto screen = GetDC(inspector_tree_);
+            const auto surface = CreateCompatibleDC(screen);
+            const auto bitmap = CreateCompatibleBitmap(screen, area.right, area.bottom);
+            const auto old = SelectObject(surface, bitmap);
+            SendMessageW(inspector_tree_, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(surface), PRF_CLIENT | PRF_ERASEBKGND);
+            const auto selected = GetPixel(surface, area.right - 8, (row.top + row.bottom) / 2);
+            const auto background = GetPixel(surface, area.right - 8, area.bottom - 8);
+            SelectObject(surface, old);
+            DeleteObject(bitmap);
+            DeleteDC(surface);
+            ReleaseDC(inspector_tree_, screen);
+            const auto& colors = *codua_chat_colors(theme);
+            verify(background == xui_win32_color(colors.sidebar) && selected == xui_win32_color(colors.theme.tree.selected),
+                "The inspector background and selected row must match the history palette");
+        }
+        apply_chat_theme(previous_theme);
+        SendMessageW(inspector_close_, BM_CLICK, 0, 0);
+        verify(inspector_ == Inspector::closed && !(GetWindowLongW(inspector_tree_, GWL_STYLE) & WS_VISIBLE) &&
+            !(GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE) &&
+            control_text(editor) == contents && GetFocus() == editor,
+            "Closing the inspector must hide it and leave the draft focused");
         SetWindowTextW(editor, L"");
-        inspector_ = Inspector::closed;
-        layout_composer();
     }
 
     void verify_history_preview(const codua_chat_reply& reply)
@@ -2656,6 +2752,14 @@ private:
                 verify(!removed.empty() && removed[0] == L"ok" && !remaining.empty() &&
                     std::find(remaining.begin(), remaining.end(), L"fixture_user") == remaining.end(),
                     "Could not remove the user MCP server");
+                for (const auto panel : {Inspector::models, Inspector::tools, Inspector::logs}) {
+                    set_inspector(panel);
+                    verify(GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE,
+                        "Each inspector panel must show a close button");
+                    SendMessageW(inspector_close_, BM_CLICK, 0, 0);
+                    verify(inspector_ == Inspector::closed && !(GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE),
+                        "Each inspector panel must close via its button");
+                }
                 verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
                 const HWND editor = controls_[CODUA_EDITOR];
                 SetWindowTextW(editor, L"");
@@ -2991,6 +3095,7 @@ private:
     HWND inspector_title_ = nullptr;
     HWND inspector_description_ = nullptr;
     HWND inspector_refresh_ = nullptr;
+    HWND inspector_close_ = nullptr;
     HWND inspector_tree_ = nullptr;
     std::filesystem::path workspace_root_;
     struct WorkspaceEntry {
