@@ -399,7 +399,7 @@ bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius)
 {
     if (!ui || id >= ui->count || !isfinite(radius) || radius < 0) return false;
     widget *value = &ui->widgets[id];
-    if (value->kind != PANEL && value->kind != BUTTON) return false;
+    if (value->kind != PANEL && value->kind != BUTTON && value->kind != TREE) return false;
     value->corner_radius = radius;
     return true;
 }
@@ -741,6 +741,16 @@ static void highlight_text(void *context, xui_rect bounds)
     }
 }
 
+static void fill_widget(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color)
+{
+    if (radius > 0 && renderer->fill_rounded_rectangle) {
+        const float capped = fminf(radius, fminf(bounds.width, bounds.height) / 2);
+        renderer->fill_rounded_rectangle(renderer->context, bounds, capped, color);
+    } else {
+        renderer->fill_rectangle(renderer->context, bounds, color);
+    }
+}
+
 static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer,
                       xui_rect bounds, xui_rect clip)
 {
@@ -754,6 +764,11 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
     const float origin_y = bounds.y - metrics.scroll;
     const float right = bounds.x + bounds.width - XUI_SCROLLBAR_GUTTER;
     const size_t first = tree_row_at(tree, style->row_height, clip.y - origin_y);
+    const bool rounded_rows = value->corner_radius > 0 && renderer->fill_rounded_rectangle;
+    size_t focus_row = tree->keyboard;
+    if (rounded_rows && focus_row == NONE && tree->visible_count) {
+        focus_row = tree->selected != NONE ? tree->selected : tree->visible[0];
+    }
     text_mark selected_start, selected_end;
     const bool has_text = geometry->range && ordered_selection(tree, &selected_start, &selected_end);
 
@@ -764,10 +779,12 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
         if (top >= clip.y + clip.height) break;
         const size_t index = tree->visible[row];
         const tree_node *node = &tree->nodes[index];
-        const xui_rect row_bounds = {bounds.x, top, bounds.width - XUI_SCROLLBAR_GUTTER, height};
-        if (index == tree->selected) renderer->fill_rectangle(context, row_bounds, style->selected);
+        const xui_rect row_bounds = rounded_rows
+            ? (xui_rect){bounds.x, top + 1, bounds.width - XUI_SCROLLBAR_GUTTER, fmaxf(0, height - 2)}
+            : (xui_rect){bounds.x, top, bounds.width - XUI_SCROLLBAR_GUTTER, height};
+        if (index == tree->selected) fill_widget(renderer, row_bounds, value->corner_radius, style->selected);
         else if (id == ui->hovered.widget && index == ui->hovered.node)
-            renderer->fill_rectangle(context, row_bounds, style->hover);
+            fill_widget(renderer, row_bounds, value->corner_radius, style->hover);
 
         xui_rect text_bounds = tree_text_bounds(bounds, style, node->depth, top);
         text_bounds.height = height;
@@ -817,22 +834,19 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
                 renderer->draw_text(context, text_bounds, node->label, style->text_size, style->text, XUI_TEXT_LEADING);
             }
         }
-        if (id == ui->focused && index == tree->keyboard) draw_focus(renderer, row_bounds, style->indicator);
+        if (id == ui->focused && index == focus_row) {
+            if (rounded_rows) {
+                fill_widget(renderer, (xui_rect){row_bounds.x + 2, top + height / 4, 2, height / 2},
+                    1, style->indicator);
+            } else {
+                draw_focus(renderer, row_bounds, style->indicator);
+            }
+        }
     }
     if (metrics.limit > 0) {
         renderer->fill_rectangle(context, metrics.thumb, style->indicator);
     }
-    if (id == ui->focused && tree->keyboard == NONE) draw_focus(renderer, clip, style->indicator);
-}
-
-static void fill_widget(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color)
-{
-    if (radius > 0 && renderer->fill_rounded_rectangle) {
-        const float capped = fminf(radius, fminf(bounds.width, bounds.height) / 2);
-        renderer->fill_rounded_rectangle(renderer->context, bounds, capped, color);
-    } else {
-        renderer->fill_rectangle(renderer->context, bounds, color);
-    }
+    if (id == ui->focused && tree->keyboard == NONE && !rounded_rows) draw_focus(renderer, clip, style->indicator);
 }
 
 static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer,

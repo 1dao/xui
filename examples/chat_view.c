@@ -89,6 +89,7 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
     const bool classic = theme == CODUA_THEME_CLASSIC;
     return view && xui_set_theme(ui, &palette->theme) && xui_set_color(ui, XUI_ROOT, palette->background) &&
         xui_tree_show_folders(ui, view->history, classic) &&
+        xui_set_corner_radius(ui, view->history, classic ? 7.0f : 0.0f) &&
         xui_set_color(ui, view->caption, palette->heading) && xui_set_color(ui, view->heading, palette->heading) &&
         xui_set_color(ui, view->activity, palette->secondary) &&
         xui_set_color(ui, view->sidebar, palette->sidebar) &&

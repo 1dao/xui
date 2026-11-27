@@ -113,6 +113,15 @@ static void draw_history_text(void *context, xui_rect rect, const char *text, fl
     if (strcmp(text, "归档会话") == 0) *rows |= 4;
 }
 
+static void record_history_highlight(void *context, xui_rect rect, float radius, xui_color color)
+{
+    const xui_color selected = codua_chat_colors(CODUA_THEME_CLASSIC)->theme.tree.selected;
+    if (rect.x == 12 && rect.y == CODUA_CLASSIC_HISTORY + 31 && rect.height == 28 && radius == 7 &&
+        color.r == selected.r && color.g == selected.g && color.b == selected.b && color.a == selected.a) {
+        *(unsigned *)context |= 8;
+    }
+}
+
 static void test_history(void)
 {
     const char bytes[] = "xui-history-2\nM\t离线模型\nG\t6461\t工作区\n"
@@ -149,6 +158,13 @@ static void test_history(void)
     CHECK(codua_chat_history_show(history, ui, view.history, false, "", match_history, "会话"));
     xui_draw(ui, &renderer);
     CHECK(visible == 3);
+    CHECK(codua_chat_apply_theme(&view, ui, CODUA_THEME_CLASSIC));
+    codua_chat_layout(&view, ui, 960, 630, controls, CODUA_THEME_CLASSIC, false, true);
+    CHECK(codua_chat_history_show(history, ui, view.history, false, "7361", NULL, NULL));
+    visible = 0;
+    const xui_renderer rounded = {&visible, clip, fill, draw_history_text, NULL, NULL, record_history_highlight};
+    xui_draw(ui, &rounded);
+    CHECK(visible == 11);
     xui_destroy(ui);
     codua_chat_history_destroy(history);
     puts("PASS portable chat history");

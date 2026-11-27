@@ -1342,37 +1342,40 @@ private:
         const HWND button = item.hwndItem;
         const auto& colors = *codua_chat_colors(theme_);
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+        const bool focused = (item.itemState & ODS_FOCUS) != 0;
         const bool enabled = (item.itemState & ODS_DISABLED) == 0;
         const auto title = xui_color{228, 234, 233, 255};
         const bool sidebar_icon = button == controls_[CODUA_CLASSIC_SIDEBAR];
         const bool menu_icon = button == controls_[CODUA_CLASSIC_MENU];
-        const bool capsule = button == controls_[CODUA_CLASSIC_TAB] || button == controls_[CODUA_SEND] ||
+        const bool active_tab = button == controls_[CODUA_CLASSIC_TAB];
+        const bool history_toggle = button == controls_[CODUA_ARCHIVE];
+        const bool capsule = active_tab || button == controls_[CODUA_SEND] ||
             button == controls_[CODUA_START_PROJECT] || button == controls_[CODUA_START_FEATURE] ||
             button == controls_[CODUA_START_DEBUG];
         const bool in_title = sidebar_icon || menu_icon ||
             button == controls_[CODUA_CLASSIC_MINIMIZE] || button == controls_[CODUA_CLASSIC_MAXIMIZE] ||
             button == controls_[CODUA_CLASSIC_CLOSE];
-        const bool in_sidebar = button == controls_[CODUA_ARCHIVE] || button == controls_[CODUA_CLASSIC_COLLAPSE];
+        const bool in_sidebar = history_toggle || button == controls_[CODUA_CLASSIC_COLLAPSE];
         if (!capsule && !in_title && !in_sidebar && button != controls_[CODUA_CLASSIC_NEW_TAB] &&
             button != controls_[CODUA_CLASSIC_ATTACH]) return false;
 
         const xui_color base = in_title ? title : in_sidebar ? colors.sidebar : colors.field;
-        const auto fill = pressed ? colors.theme.tree.selected : base;
+        const bool round_history = history_toggle && (archive_view_ || pressed || focused);
+        const auto fill = pressed && !capsule && !history_toggle ? colors.theme.tree.selected : base;
         paint_control(item.hDC, item.rcItem, fill, fill);
         RECT text = item.rcItem;
         const UINT dpi = GetDpiForWindow(button);
         if (capsule) {
             const auto surface = button == controls_[CODUA_SEND] && enabled ? colors.heading :
                 pressed ? colors.theme.tree.selected : colors.theme.tree.hover;
-            const auto old_brush = SelectObject(item.hDC, GetStockObject(DC_BRUSH));
-            const auto old_pen = SelectObject(item.hDC, GetStockObject(NULL_PEN));
-            SetDCBrushColor(item.hDC, native_color(surface));
-            const int diameter = MulDiv(18, dpi, 96);
-            RoundRect(item.hDC, text.left, text.top, text.right, text.bottom, diameter, diameter);
-            SelectObject(item.hDC, old_pen);
-            SelectObject(item.hDC, old_brush);
+            paint_rounded_control(item.hDC, text, MulDiv(18, dpi, 96), surface,
+                active_tab && focused ? colors.theme.tree.indicator : surface);
+        } else if (round_history) {
+            const auto surface = archive_view_ || pressed ? colors.theme.tree.selected : base;
+            paint_rounded_control(item.hDC, text, MulDiv(12, dpi, 96), surface,
+                focused ? colors.theme.tree.indicator : surface);
         }
-        if (button == controls_[CODUA_CLASSIC_TAB]) {
+        if (active_tab) {
             RECT line = item.rcItem;
             line.left += MulDiv(6, dpi, 96);
             line.right -= MulDiv(6, dpi, 96);
@@ -1405,9 +1408,9 @@ private:
             SelectObject(item.hDC, pen);
         } else {
             paint_control_text(item.hDC, button, text, control_text(button), enabled ? ink : colors.disabled,
-                button == controls_[CODUA_CLASSIC_TAB] ? DT_LEFT : DT_CENTER);
+                active_tab ? DT_LEFT : DT_CENTER);
         }
-        if (item.itemState & ODS_FOCUS) DrawFocusRect(item.hDC, &item.rcItem);
+        if (focused && !active_tab && !history_toggle) DrawFocusRect(item.hDC, &item.rcItem);
         return true;
     }
 
@@ -1722,12 +1725,26 @@ private:
         const bool painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
         const auto corner = GetPixel(dc, MulDiv(3, dpi, 96), MulDiv(2, dpi, 96));
         const auto center = GetPixel(dc, width / 2, height / 2);
+        row.CtlType = ODT_BUTTON;
+        row.itemState = ODS_SELECTED | ODS_FOCUS;
+        row.hwndItem = controls_[CODUA_CLASSIC_TAB];
+        const bool tab_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const auto tab_corner = GetPixel(dc, 0, 0);
+        row.hwndItem = controls_[CODUA_ARCHIVE];
+        const bool history_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const auto history_corner = GetPixel(dc, 0, 0);
+        const auto history_fill = GetPixel(dc, width - MulDiv(10, dpi, 96), height / 2);
         SelectObject(dc, previous);
         DeleteObject(bitmap);
         DeleteDC(dc);
         const auto& colors = *codua_chat_colors(theme_);
         verify(painted && corner == native_color(colors.field) && center == native_color(colors.theme.tree.selected),
             "The selected model must have a rounded highlight");
+        verify(tab_painted && tab_corner == native_color(colors.field),
+            "The pressed and focused tab must keep its corners clear");
+        verify(history_painted && history_corner == native_color(colors.sidebar) &&
+            history_fill == native_color(colors.theme.tree.selected),
+            "The history toggle must use a rounded highlight");
     }
 
     void choose_chat_theme()

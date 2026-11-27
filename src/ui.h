@@ -117,6 +117,7 @@ bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text);
 /* Updates a panel fill (including XUI_ROOT) or a label's text color. */
 bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color);
 bool xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment alignment);
+/* Sets the corner radius of a panel, button, or tree row highlight. */
 bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius);
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
 /* Preserve scroll during a scrollbar or text selection drag. */
