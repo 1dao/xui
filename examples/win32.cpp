@@ -144,6 +144,34 @@ void paint_model_field(HWND combo, HDC dc, std::wstring_view label, const codua_
     paint_control_text(dc, combo, bounds, label, text, DT_LEFT);
 }
 
+LRESULT CALLBACK model_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM lparam,
+                                 UINT_PTR id, DWORD_PTR context)
+{
+    const HWND combo = reinterpret_cast<HWND>(context);
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(list, model_list_proc, id);
+    if (message == WM_WINDOWPOSCHANGING) {
+        auto& position = *reinterpret_cast<WINDOWPOS*>(lparam);
+        if (position.flags & SWP_SHOWWINDOW) {
+            RECT field{}, client{}, popup{};
+            const HWND window = GetParent(combo);
+            if (GetWindowRect(combo, &field) && GetClientRect(window, &client) && GetWindowRect(list, &popup)) {
+                MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&client), 2);
+                const LONG height = position.flags & SWP_NOSIZE ? popup.bottom - popup.top : position.cy;
+                const LONG below = client.bottom - field.bottom;
+                const LONG above = field.top - client.top;
+                if (height > below && above > below) {
+                    position.cy = std::min(height, above);
+                    position.y = field.top - position.cy;
+                    if (position.flags & SWP_NOSIZE) position.cx = popup.right - popup.left;
+                    if (position.flags & SWP_NOMOVE) position.x = popup.left;
+                    position.flags &= ~(SWP_NOMOVE | SWP_NOSIZE);
+                }
+            }
+        }
+    }
+    return DefSubclassProc(list, message, wparam, lparam);
+}
+
 LRESULT CALLBACK model_field_proc(HWND combo, UINT message, WPARAM wparam, LPARAM lparam,
                                   UINT_PTR id, DWORD_PTR context)
 {
@@ -527,12 +555,14 @@ public:
             DestroyWindow(window_);
         }
         if (field_brush_) DeleteObject(field_brush_);
+        if (search_brush_) DeleteObject(search_brush_);
         if (!history_wrap_path_.empty()) DeleteFileW(history_wrap_path_.c_str());
     }
 
     void initialize(HINSTANCE instance)
     {
         WNDCLASSW window_info{};
+        window_info.style = CS_DBLCLKS;
         window_info.hInstance = instance;
         window_info.lpszClassName = window_class;
         window_info.lpfnWndProc = window_proc;
@@ -729,6 +759,7 @@ public:
         verify(!scrollbar_visible(), "Clearing the editor must hide the scrollbar");
         apply_chat_theme(CODUA_THEME_CLASSIC);
         verify_chat_theme(CODUA_THEME_CLASSIC);
+        if (chat_test_) verify_model_list_placement();
         verify(control_text(controls_[CODUA_CLASSIC_TAB]) == model_label(controls_[CODUA_MODELS],
             SendMessageW(controls_[CODUA_MODELS], CB_GETCURSEL, 0, 0)), "The active tab must display the selected model");
         SendMessageW(controls_[CODUA_CLASSIC_SIDEBAR], BM_CLICK, 0, 0);
@@ -751,7 +782,17 @@ public:
             (GetWindowLongW(editor, GWL_STYLE) & WS_BORDER), "Switching away must restore the original composer");
         SetWindowTextW(editor, L"");
         verify(codua_chat_history_session_count(history_.get()) && draw(), "History test needs a saved conversation");
-        click({120, CODUA_HISTORY_TOP + 36});
+        if (chat_test_) {
+            apply_chat_theme(CODUA_THEME_CLASSIC);
+            verify(xui_tree_expand_all(ui_.native_handle(), chat_.history, false), "Could not collapse test history");
+            const xui::Point folder_label{120, CODUA_CLASSIC_HISTORY + 15};
+            click(folder_label);
+            send_pointer(WM_LBUTTONDBLCLK, folder_label);
+            send_pointer(WM_LBUTTONUP, folder_label);
+            click({120, CODUA_CLASSIC_HISTORY + 45});
+        } else {
+            click({120, CODUA_HISTORY_TOP + 36});
+        }
         verify(*codua_chat_get_state(session_.get()).pending_id, "History window did not request a conversation");
         return run(SW_HIDE);
     }
@@ -863,9 +904,11 @@ private:
             if (field_brush_) {
                 const auto& colors = *codua_chat_colors(theme_);
                 const auto dc = reinterpret_cast<HDC>(wparam);
-                SetBkColor(dc, native_color(colors.field));
+                const bool search = controls_[CODUA_SEARCH] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEARCH];
+                const auto search_background = theme_ == CODUA_THEME_CLASSIC ? colors.sidebar : colors.background;
+                SetBkColor(dc, native_color(search ? search_background : colors.field));
                 SetTextColor(dc, native_color(colors.theme.tree.text));
-                return reinterpret_cast<LRESULT>(field_brush_);
+                return reinterpret_cast<LRESULT>(search ? search_brush_ : field_brush_);
             }
             return DefWindowProcW(window_, message, wparam, lparam);
         case WM_DRAWITEM: {
@@ -1382,6 +1425,11 @@ private:
         if (spec.kind == CODUA_CHOICES) {
             verify(SetWindowSubclass(control, model_field_proc, 0, reinterpret_cast<DWORD_PTR>(&theme_)),
                 "Could not style the model field");
+            COMBOBOXINFO info{};
+            info.cbSize = sizeof(info);
+            verify(GetComboBoxInfo(control, &info) &&
+                SetWindowSubclass(info.hwndList, model_list_proc, 0, reinterpret_cast<DWORD_PTR>(control)),
+                "Could not place the model list");
         }
         if (spec.kind == CODUA_FIELD || spec.kind == CODUA_MULTILINE) {
             verify(SetWindowSubclass(control, chat_edit_proc, 0, reinterpret_cast<DWORD_PTR>(this)),
@@ -1473,12 +1521,17 @@ private:
         const auto& colors = *codua_chat_colors(theme);
         const HBRUSH brush = CreateSolidBrush(native_color(colors.field));
         verify(brush != nullptr, "Could not create the chat field brush");
-        if (!codua_chat_apply_theme(&chat_, ui_.native_handle(), theme)) {
+        const auto search_background = theme == CODUA_THEME_CLASSIC ? colors.sidebar : colors.background;
+        const HBRUSH search_brush = CreateSolidBrush(native_color(search_background));
+        if (!search_brush || !codua_chat_apply_theme(&chat_, ui_.native_handle(), theme)) {
             DeleteObject(brush);
+            if (search_brush) DeleteObject(search_brush);
             throw std::runtime_error("Could not apply the chat theme");
         }
         if (field_brush_) DeleteObject(field_brush_);
+        if (search_brush_) DeleteObject(search_brush_);
         field_brush_ = brush;
+        search_brush_ = search_brush;
         theme_ = theme;
         if (frame_changed) {
             SetWindowPos(window_, nullptr, 0, 0, 0, 0,
@@ -1518,18 +1571,37 @@ private:
                 classic ? colors.background : colors.theme.tree.background),
             "xui background and transcript must use the selected theme");
 
-        const HWND editor = controls_[CODUA_EDITOR];
-        const HDC dc = GetDC(editor);
-        verify(dc != nullptr, "Could not inspect the editor colors");
-        const auto brush = reinterpret_cast<HBRUSH>(SendMessageW(window_, WM_CTLCOLOREDIT,
-            reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(editor)));
-        const auto text = GetTextColor(dc);
-        const auto fill = GetBkColor(dc);
-        ReleaseDC(editor, dc);
-        LOGBRUSH info{};
-        verify(GetObjectW(brush, sizeof(info), &info) && info.lbColor == native_color(colors.field) &&
-            fill == native_color(colors.field) && text == native_color(colors.theme.tree.text),
-            "Native editor must use the selected theme");
+        const auto check_field = [&](HWND edit, xui_color expected) {
+            const HDC dc = GetDC(edit);
+            verify(dc != nullptr, "Could not inspect the edit colors");
+            const auto brush = reinterpret_cast<HBRUSH>(SendMessageW(window_, WM_CTLCOLOREDIT,
+                reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(edit)));
+            const auto text = GetTextColor(dc);
+            const auto fill = GetBkColor(dc);
+            ReleaseDC(edit, dc);
+            LOGBRUSH info{};
+            verify(GetObjectW(brush, sizeof(info), &info) && info.lbColor == native_color(expected) &&
+                fill == native_color(expected) && text == native_color(colors.theme.tree.text),
+                "Native edit must use the selected theme");
+        };
+        check_field(controls_[CODUA_EDITOR], colors.field);
+        check_field(controls_[CODUA_SEARCH], classic ? colors.sidebar : colors.background);
+    }
+
+    void verify_model_list_placement()
+    {
+        const HWND combo = controls_[CODUA_MODELS];
+        COMBOBOXINFO info{};
+        info.cbSize = sizeof(info);
+        verify(GetComboBoxInfo(combo, &info), "Could not find the model list");
+        SendMessageW(combo, CB_SHOWDROPDOWN, TRUE, 0);
+        RECT client{}, field{}, popup{};
+        const bool opened = SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) &&
+            GetClientRect(window_, &client) && GetWindowRect(combo, &field) && GetWindowRect(info.hwndList, &popup);
+        MapWindowPoints(window_, nullptr, reinterpret_cast<POINT*>(&client), 2);
+        SendMessageW(combo, CB_SHOWDROPDOWN, FALSE, 0);
+        verify(opened && popup.bottom == field.top && popup.top >= client.top && popup.bottom <= client.bottom,
+            "The bottom model selector must open above the field within the chat window");
     }
 
     void choose_chat_theme()
@@ -2112,6 +2184,7 @@ private:
     }, this};
     EditorScrollbar editor_scrollbar_;
     HBRUSH field_brush_ = nullptr;
+    HBRUSH search_brush_ = nullptr;
     std::exception_ptr chat_error_;
     bool archive_view_ = false;
     std::string last_stream_;

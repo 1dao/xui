@@ -1061,6 +1061,20 @@ static void select_row(widget *value, size_t index)
     }
 }
 
+static void expand_node(xui_ui *ui, hit target, xui_point position, bool expanded)
+{
+    widget *value = &ui->widgets[target.widget];
+    tree_data *tree = value->tree;
+    tree_node *node = &tree->nodes[target.node];
+    if (node->expanded == expanded) return;
+    node->expanded = expanded;
+    update_visible(tree);
+    const xui_tree_style *style = tree_style(ui, value);
+    update_tree_layout(value, style, value->bounds.width);
+    tree->scroll = fminf(tree->scroll, max_scroll(tree, style->row_height, target.viewport_height));
+    xui_pointer_move(ui, position);
+}
+
 static void activate(xui_ui *ui, hit target, xui_point position)
 {
     widget *value = &ui->widgets[target.widget];
@@ -1068,15 +1082,8 @@ static void activate(xui_ui *ui, hit target, xui_point position)
         if (value->click) value->click(value->context);
         return;
     }
-    tree_data *tree = value->tree;
-    tree_node *node = &tree->nodes[target.node];
     if (target.disclosure) {
-        node->expanded = !node->expanded;
-        update_visible(tree);
-        const xui_tree_style *style = tree_style(ui, value);
-        update_tree_layout(value, style, value->bounds.width);
-        tree->scroll = fminf(tree->scroll, max_scroll(tree, style->row_height, target.viewport_height));
-        xui_pointer_move(ui, position);
+        expand_node(ui, target, position, !value->tree->nodes[target.node].expanded);
     } else {
         select_row(value, target.node);
     }
@@ -1366,6 +1373,20 @@ unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event)
     case XUI_INPUT_POINTER_DOWN:
     case XUI_INPUT_POINTER_UP:
         return pointer_button_input(ui, event);
+    case XUI_INPUT_POINTER_DOUBLE_CLICK: {
+        const xui_point position = event->data.pointer.position;
+        const hit target = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
+        if (event->data.pointer.button == XUI_POINTER_PRIMARY && target.widget != NONE && target.node != NONE) {
+            const tree_data *tree = ui->widgets[target.widget].tree;
+            if (target.node + 1 < tree->nodes[target.node].subtree_end) {
+                expand_node(ui, target, position, true);
+                return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
+            }
+        }
+        xui_input_event down = *event;
+        down.type = XUI_INPUT_POINTER_DOWN;
+        return pointer_button_input(ui, &down);
+    }
     case XUI_INPUT_SCROLL: {
         const xui_point position = event->data.scroll.position;
         const hit target = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);

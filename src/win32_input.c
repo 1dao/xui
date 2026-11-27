@@ -111,6 +111,12 @@ bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, 
         input->tracking_mouse = false;
         event.type = XUI_INPUT_POINTER_LEAVE;
         break;
+    case WM_LBUTTONDBLCLK:
+        SetFocus(window);
+        event.type = XUI_INPUT_POINTER_DOUBLE_CLICK;
+        event.data.pointer.position = logical_position(window, point);
+        event.data.pointer.button = XUI_POINTER_PRIMARY;
+        break;
     case WM_LBUTTONDOWN: case WM_LBUTTONUP:
     case WM_RBUTTONDOWN: case WM_RBUTTONUP:
     case WM_MBUTTONDOWN: case WM_MBUTTONUP:
