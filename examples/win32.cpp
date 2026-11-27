@@ -1499,9 +1499,9 @@ private:
         const auto ink = button == controls_[CODUA_SEND] && enabled ? colors.send_text : colors.heading;
         if (sidebar_icon || menu_icon || actions_button) {
             const int x = (text.left + text.right) / 2, y = (text.top + text.bottom) / 2;
-            const int width = MulDiv(sidebar_icon ? 16 : 3, dpi, 96);
-            const int height = MulDiv(sidebar_icon ? 2 : 3, dpi, 96);
-            const int step = MulDiv(6, dpi, 96);
+            const int width = MulDiv(sidebar_icon ? 16 : actions_button ? 2 : 3, dpi, 96);
+            const int height = MulDiv(sidebar_icon || actions_button ? 2 : 3, dpi, 96);
+            const int step = MulDiv(actions_button ? 5 : 6, dpi, 96);
             const int left = x - width / 2;
             const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
             SetDCBrushColor(item.hDC, native_color(enabled ? ink : colors.disabled));
@@ -1866,12 +1866,14 @@ private:
         row.itemState = 0;
         const bool actions_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
         const auto& colors = *codua_chat_colors(theme_);
-        const int step = MulDiv(6, dpi, 96);
+        const int step = MulDiv(5, dpi, 96);
+        const int dot_size = MulDiv(2, dpi, 96);
         bool has_dots = true;
         for (int i = -1; i <= 1; ++i) {
             has_dots &= GetPixel(dc, width / 2, height / 2 + i * step) == native_color(colors.heading);
         }
         has_dots &= GetPixel(dc, width / 2, height / 2 + step / 2) == native_color(colors.field);
+        has_dots &= GetPixel(dc, width / 2 + dot_size - dot_size / 2, height / 2) == native_color(colors.field);
         SelectObject(dc, previous);
         DeleteObject(bitmap);
         DeleteDC(dc);
