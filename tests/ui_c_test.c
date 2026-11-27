@@ -363,6 +363,7 @@ static void test_text_selection(void)
 typedef struct {
     float folder_right, label_left;
     int folder_parts;
+    bool child_visible;
 } folder_probe;
 
 static void record_folder(void *context, xui_rect bounds, xui_color color)
@@ -382,9 +383,10 @@ static void record_folder_label(void *context, xui_rect bounds, const char *text
     (void)alignment;
     folder_probe *probe = context;
     if (strcmp(text, "Workspace") == 0) probe->label_left = bounds.x;
+    if (strcmp(text, "Conversation") == 0) probe->child_visible = true;
 }
 
-static void test_folder_spacing(void)
+static void test_folder_row(void)
 {
     xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
     CHECK(ui);
@@ -395,7 +397,25 @@ static void test_folder_spacing(void)
     folder_probe probe = {0};
     const xui_renderer renderer = {&probe, selection_clip, record_folder, record_folder_label, NULL, NULL, NULL};
     xui_draw(ui, &renderer);
-    CHECK(probe.folder_parts == 3 && probe.label_left - probe.folder_right >= 3);
+    CHECK(probe.folder_parts == 3 && probe.label_left - probe.folder_right >= 3 && !probe.child_visible);
+
+    const xui_point icon = {25, 12}, gap = {34, 12}, title = {65, 12};
+    CHECK(xui_pointer_down(ui, icon) && xui_pointer_up(ui, icon));
+    xui_draw(ui, &renderer);
+    CHECK(probe.child_visible);
+    CHECK(xui_pointer_down(ui, gap) && xui_pointer_up(ui, gap));
+    probe.child_visible = false;
+    xui_draw(ui, &renderer);
+    CHECK(!probe.child_visible);
+    CHECK(xui_pointer_down(ui, title) && xui_pointer_up(ui, title));
+    xui_draw(ui, &renderer);
+    CHECK(probe.child_visible);
+    CHECK(xui_pointer_down(ui, title) && xui_pointer_up(ui, title));
+    const xui_input_event double_click = {.type = XUI_INPUT_POINTER_DOUBLE_CLICK, .data.pointer = {title, XUI_POINTER_PRIMARY}};
+    CHECK(xui_dispatch_input(ui, &double_click) == (XUI_INPUT_HANDLED | XUI_INPUT_REDRAW));
+    probe.child_visible = false;
+    xui_draw(ui, &renderer);
+    CHECK(probe.child_visible);
     xui_destroy(ui);
 }
 
@@ -467,7 +487,7 @@ int main(void)
     test_pointer_capture();
     test_scrollbar();
     test_text_selection();
-    test_folder_spacing();
+    test_folder_row();
     puts("PASS pure C xui API");
     return 0;
 }

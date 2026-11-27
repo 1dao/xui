@@ -1276,10 +1276,12 @@ private:
         const bool pressed = (item.itemState & ODS_SELECTED) != 0;
         const bool enabled = (item.itemState & ODS_DISABLED) == 0;
         const auto title = xui_color{228, 234, 233, 255};
+        const bool sidebar_icon = button == controls_[CODUA_CLASSIC_SIDEBAR];
+        const bool menu_icon = button == controls_[CODUA_CLASSIC_MENU];
         const bool capsule = button == controls_[CODUA_CLASSIC_TAB] || button == controls_[CODUA_SEND] ||
             button == controls_[CODUA_START_PROJECT] || button == controls_[CODUA_START_FEATURE] ||
             button == controls_[CODUA_START_DEBUG];
-        const bool in_title = button == controls_[CODUA_CLASSIC_SIDEBAR] || button == controls_[CODUA_CLASSIC_MENU] ||
+        const bool in_title = sidebar_icon || menu_icon ||
             button == controls_[CODUA_CLASSIC_MINIMIZE] || button == controls_[CODUA_CLASSIC_MAXIMIZE] ||
             button == controls_[CODUA_CLASSIC_CLOSE];
         const bool in_sidebar = button == controls_[CODUA_ARCHIVE] || button == controls_[CODUA_CLASSIC_COLLAPSE];
@@ -1311,8 +1313,20 @@ private:
             text.left += MulDiv(18, dpi, 96);
         }
         const auto ink = button == controls_[CODUA_SEND] && enabled ? colors.field : colors.heading;
-        const auto label = control_text(button);
-        if (button == controls_[CODUA_SEND] && label == L"⬆") {
+        if (sidebar_icon || menu_icon) {
+            const int x = (text.left + text.right) / 2, y = (text.top + text.bottom) / 2;
+            const int width = MulDiv(sidebar_icon ? 16 : 3, dpi, 96);
+            const int height = MulDiv(sidebar_icon ? 2 : 3, dpi, 96);
+            const int step = MulDiv(6, dpi, 96);
+            const int left = x - width / 2;
+            const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+            SetDCBrushColor(item.hDC, native_color(enabled ? ink : colors.disabled));
+            for (int i = -1; i <= 1; ++i) {
+                const int top = y + i * step - height / 2;
+                const RECT mark{left, top, left + width, top + height};
+                FillRect(item.hDC, &mark, brush);
+            }
+        } else if (button == controls_[CODUA_SEND] && control_text(button) == L"⬆") {
             const int x = (text.left + text.right) / 2, y = (text.top + text.bottom) / 2;
             const int size = MulDiv(5, dpi, 96);
             const auto pen = SelectObject(item.hDC, GetStockObject(DC_PEN));
@@ -1322,7 +1336,7 @@ private:
             LineTo(item.hDC, x + size + 1, y + size / 2 + 1);
             SelectObject(item.hDC, pen);
         } else {
-            paint_control_text(item.hDC, button, text, label, enabled ? ink : colors.disabled,
+            paint_control_text(item.hDC, button, text, control_text(button), enabled ? ink : colors.disabled,
                 button == controls_[CODUA_CLASSIC_TAB] ? DT_LEFT : DT_CENTER);
         }
         if (item.itemState & ODS_FOCUS) DrawFocusRect(item.hDC, &item.rcItem);

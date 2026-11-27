@@ -916,8 +916,9 @@ static hit hit_test(const xui_ui *ui, xui_widget_id id, xui_point position, xui_
         result.node = tree->visible[row];
         const tree_node *node = &tree->nodes[result.node];
         const float left = bounds.x + tree_padding + (float)node->depth * style->indent;
-        result.disclosure = result.node + 1 < node->subtree_end && position.x >= left &&
-            position.x < left + disclosure_width && left + disclosure_width <= right;
+        result.disclosure = result.node + 1 < node->subtree_end &&
+            (value->show_folders || (position.x >= left && position.x < left + disclosure_width &&
+                left + disclosure_width <= right));
     }
     return result;
 }
