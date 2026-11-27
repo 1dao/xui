@@ -124,7 +124,7 @@ static void draw_history_text(void *context, xui_rect rect, const char *text, fl
 static void record_history_highlight(void *context, xui_rect rect, float radius, xui_color color)
 {
     const xui_color selected = codua_chat_colors(CODUA_THEME_CLASSIC)->theme.tree.selected;
-    if (rect.x == 12 && rect.y == CODUA_HISTORY_TOP + 31 && rect.height == 28 && radius == 7 &&
+    if (rect.x == 12 && rect.y == CODUA_HISTORY_TOP + 29 && rect.height == 26 && radius == 7 &&
         color.r == selected.r && color.g == selected.g && color.b == selected.b && color.a == selected.a) {
         *(unsigned *)context |= 8;
     }

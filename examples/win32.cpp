@@ -352,6 +352,7 @@ public:
         if (window_) {
             DestroyWindow(window_);
         }
+        if (controls_font_) DeleteObject(controls_font_);
         if (field_brush_) DeleteObject(field_brush_);
         if (search_brush_) DeleteObject(search_brush_);
         if (!history_wrap_path_.empty()) DeleteFileW(history_wrap_path_.c_str());
@@ -394,6 +395,7 @@ public:
             for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
                 controls_[i] = create_control(instance, static_cast<codua_chat_control>(i), specs[i]);
             }
+            verify(update_controls_font(GetDpiForWindow(window_)), "Could not set the chat control font");
             verify(xui_win32_create_tooltip(window_, controls_[CODUA_ACTIONS], instance, L"会话操作") != nullptr,
                 "Could not create the conversation actions tooltip");
             const auto& colors = *codua_chat_colors(theme_);
@@ -868,10 +870,12 @@ private:
             }
             return 0;
         case WM_DPICHANGED: {
+            if (controls_font_) update_controls_font(HIWORD(wparam));
             const auto* suggested = reinterpret_cast<const RECT*>(lparam);
             SetWindowPos(window_, nullptr, suggested->left, suggested->top,
                 suggested->right - suggested->left, suggested->bottom - suggested->top,
                 SWP_NOACTIVATE | SWP_NOZORDER);
+            if (controls_font_) layout_composer();
             InvalidateRect(window_, nullptr, FALSE);
             return 0;
         }
@@ -1355,7 +1359,6 @@ private:
             verify(SetWindowSubclass(control, chat_edit_proc, 0, reinterpret_cast<DWORD_PTR>(this)),
                 "Could not track IME composition");
         }
-        SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
         if (spec.text_limit) SendMessageW(control, EM_SETLIMITTEXT, spec.text_limit, 0);
         if (spec.placeholder) {
             const auto placeholder = wide_text(spec.placeholder);
@@ -1363,6 +1366,21 @@ private:
         }
         EnableWindow(control, spec.enabled);
         return control;
+    }
+
+    bool update_controls_font(UINT dpi)
+    {
+        if (controls_font_ && controls_font_dpi_ == dpi) return true;
+        // Match the Segoe UI face used by the DirectWrite renderer at 14 DIPs.
+        const HFONT font = CreateFontW(-MulDiv(14, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        if (!font) return false;
+        for (const auto control : controls_) {
+            SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        }
+        if (const auto previous = std::exchange(controls_font_, font)) DeleteObject(previous);
+        controls_font_dpi_ = dpi;
+        return true;
     }
 
     void layout_composer()
@@ -1871,6 +1889,18 @@ private:
             const auto state = codua_chat_get_state(session_.get());
             if (test_chat_stage_ == 0) {
                 ++test_chat_stage_;
+                const UINT dpi = GetDpiForWindow(window_);
+                for (const UINT test_dpi : {96u, 120u, dpi}) {
+                    verify(update_controls_font(test_dpi), "Could not update the chat control font");
+                    for (const auto control : {CODUA_EDITOR, CODUA_SEARCH, CODUA_MODELS, CODUA_ARCHIVE}) {
+                        const auto font = reinterpret_cast<HFONT>(SendMessageW(controls_[control], WM_GETFONT, 0, 0));
+                        LOGFONTW metrics{};
+                        verify(font == controls_font_ && GetObjectW(font, sizeof(metrics), &metrics) == sizeof(metrics) &&
+                            metrics.lfHeight == -MulDiv(14, test_dpi, 96) && std::wstring_view(metrics.lfFaceName) == L"Segoe UI",
+                            "The native control font must match the current DPI and UI face");
+                    }
+                }
+                layout_composer();
                 apply_chat_theme(CODUA_THEME_CLASSIC);
                 verify(!welcome_visible_, "The classic layout must display existing conversations");
                 verify_transcript_copy(reply);
@@ -2201,6 +2231,8 @@ private:
         nullptr, xui_win32_edit_scrollbar_destroy};
     HBRUSH field_brush_ = nullptr;
     HBRUSH search_brush_ = nullptr;
+    HFONT controls_font_ = nullptr;
+    UINT controls_font_dpi_ = 0;
     std::exception_ptr chat_error_;
     bool archive_view_ = false;
     std::string last_stream_;

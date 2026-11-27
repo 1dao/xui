@@ -100,9 +100,9 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
     const codua_chat_palette *palette = codua_chat_colors(theme);
     const xui_theme style = {
         .button = {palette->theme.button.normal, palette->theme.button.hover,
-            palette->theme.button.pressed, palette->theme.button.text, 15},
+            palette->theme.button.pressed, palette->theme.button.text, 14},
         .tree = {{0}, palette->theme.tree.hover, palette->theme.tree.selected,
-            palette->theme.tree.text, palette->theme.tree.indicator, 30, 16, 15},
+            palette->theme.tree.text, palette->theme.tree.indicator, 28, 16, 14},
     };
     const xui_tree_bubble_style bubbles = {user_message, palette->user_bubble, palette->user_text};
     return view && xui_set_theme(ui, &style) && xui_set_color(ui, XUI_ROOT, palette->background) &&
@@ -150,17 +150,17 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
     view->title_bar = xui_add_panel(ui, XUI_ROOT, unset, palette->title);
     view->tab_rule = xui_add_panel(ui, XUI_ROOT, unset, palette->tab_rule);
     view->workspace_fill = xui_add_panel(ui, view->title_bar, unset, palette->title_badge);
-    view->workspace = xui_add_label(ui, view->workspace_fill, unset, "", 15, palette->heading);
+    view->workspace = xui_add_label(ui, view->workspace_fill, unset, "", 14, palette->heading);
     view->readiness = xui_add_label(ui, view->title_bar, unset, "ready", 12, palette->secondary);
     view->composer = xui_add_panel(ui, XUI_ROOT, unset, palette->outline);
     view->composer_fill = xui_add_panel(ui, view->composer, unset, palette->field);
     view->composer_mode_fill = xui_add_panel(ui, view->composer_fill, unset, palette->mode_badge);
-    view->composer_mode = xui_add_label(ui, view->composer_mode_fill, unset, "写入 · 自动执行", 15, palette->heading);
+    view->composer_mode = xui_add_label(ui, view->composer_mode_fill, unset, "写入 · 自动执行", 14, palette->heading);
     view->composer_hint = xui_add_label(ui, view->composer_fill, unset, "Enter 换行 · Ctrl+Enter 发送", 13,
         palette->secondary);
-    view->caption = xui_add_label(ui, XUI_ROOT, unset, "历史会话", 19, palette->heading);
+    view->caption = xui_add_label(ui, XUI_ROOT, unset, "历史会话", 15, palette->heading);
     view->new_chat = xui_add_button(ui, XUI_ROOT, unset, "+ 新对话", new_chat, context, NULL);
-    view->heading = xui_add_label(ui, XUI_ROOT, unset, "新对话", 19, palette->heading);
+    view->heading = xui_add_label(ui, XUI_ROOT, unset, "新对话", 16, palette->heading);
     view->activity = xui_add_label(ui, XUI_ROOT, unset, "", 14, palette->secondary);
     view->history = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, select_chat, context, NULL);
     view->transcript = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, NULL, NULL, NULL);
