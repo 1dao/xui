@@ -841,8 +841,12 @@ private:
     {
         if (!session_ || message.message != WM_KEYDOWN || !message.hwnd ||
             message.hwnd == ime_editor_ || (message.hwnd != window_ && !IsChild(window_, message.hwnd))) return false;
+        if (message.wParam == VK_F5 && inspector_ == Inspector::workspace) {
+            if (!(message.lParam & (1L << 30))) refresh_workspace();
+            return true;
+        }
         if (message.wParam == VK_ESCAPE && inspector_ != Inspector::closed &&
-                (message.hwnd == inspector_tree_ || message.hwnd == inspector_refresh_ || message.hwnd == inspector_close_)) {
+                (message.hwnd == inspector_tree_ || message.hwnd == inspector_action_ || message.hwnd == inspector_close_)) {
             set_inspector(Inspector::closed);
             return true;
         }
@@ -1039,7 +1043,7 @@ private:
                 set_inspector(Inspector::closed);
                 return 0;
             }
-            if (inspector_refresh_ && reinterpret_cast<HWND>(lparam) == inspector_refresh_ && HIWORD(wparam) == BN_CLICKED) {
+            if (inspector_action_ && reinterpret_cast<HWND>(lparam) == inspector_action_ && HIWORD(wparam) == BN_CLICKED) {
                 refresh_inspector(true);
                 return 0;
             }
@@ -1325,8 +1329,10 @@ private:
         };
         inspector_title_ = create(L"STATIC", L"工作区文件", SS_CENTERIMAGE);
         inspector_description_ = create(L"STATIC", L"", SS_CENTERIMAGE | SS_PATHELLIPSIS);
-        inspector_refresh_ = create(L"BUTTON", L"刷新", WS_TABSTOP | BS_OWNERDRAW);
-        inspector_close_ = create(L"BUTTON", L"关闭", WS_TABSTOP | BS_OWNERDRAW);
+        inspector_action_ = create(L"BUTTON", L"", WS_TABSTOP | BS_OWNERDRAW);
+        inspector_close_ = create(L"BUTTON", L"×", WS_TABSTOP | BS_OWNERDRAW);
+        verify(xui_win32_create_tooltip(window_, inspector_close_, instance, L"关闭面板") != nullptr,
+            "Could not create the inspector close tooltip");
         inspector_tree_ = create(WC_TREEVIEWW, L"", WS_TABSTOP | TVS_HASBUTTONS | TVS_LINESATROOT |
             TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_NOHSCROLL);
         TreeView_SetUnicodeFormat(inspector_tree_, TRUE);
@@ -1356,14 +1362,15 @@ private:
         const int left = client.right - pixel(inspector_width());
         const int top = pixel(CODUA_TABS_BOTTOM);
         MoveWindow(inspector_title_, left + pixel(12), top + pixel(6), pixel(148), pixel(28), TRUE);
-        MoveWindow(inspector_refresh_, client.right - pixel(112), top + pixel(6), pixel(48), pixel(28), TRUE);
-        MoveWindow(inspector_close_, client.right - pixel(60), top + pixel(6), pixel(48), pixel(28), TRUE);
+        MoveWindow(inspector_action_, client.right - pixel(92), top + pixel(6), pixel(48), pixel(28), TRUE);
+        MoveWindow(inspector_close_, client.right - pixel(40), top + pixel(6), pixel(28), pixel(28), TRUE);
         MoveWindow(inspector_description_, left + pixel(12), top + pixel(38), pixel(250), pixel(24), TRUE);
         MoveWindow(inspector_tree_, left + pixel(8), top + pixel(70), pixel(258),
             std::max(0, static_cast<int>(client.bottom) - top - pixel(78)), TRUE);
-        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, inspector_close_, inspector_tree_}) {
+        for (const auto control : {inspector_title_, inspector_description_, inspector_close_, inspector_tree_}) {
             ShowWindow(control, inspector_ != Inspector::closed ? SW_SHOWNA : SW_HIDE);
         }
+        ShowWindow(inspector_action_, inspector_ == Inspector::tools || inspector_ == Inspector::logs ? SW_SHOWNA : SW_HIDE);
     }
 
     void set_workspace(std::filesystem::path root)
@@ -1596,9 +1603,6 @@ private:
 
     void refresh_inspector(bool from_button = false)
     {
-        const auto button = inspector_ == Inspector::tools ? L"重连" : inspector_ == Inspector::logs ? L"清空" : L"刷新";
-        SetWindowTextW(inspector_refresh_, button);
-        EnableWindow(inspector_refresh_, TRUE);
         if (inspector_ == Inspector::workspace) {
             SetWindowTextW(inspector_title_, L"工作区文件");
             refresh_workspace();
@@ -1607,11 +1611,13 @@ private:
             SetWindowTextW(inspector_description_, L"选择模型查看或修改配置");
             show_model_catalog(query_settings({L"models", active_model_key()}), false);
         } else if (inspector_ == Inspector::tools) {
+            SetWindowTextW(inspector_action_, L"重连");
             SetWindowTextW(inspector_title_, L"工具与 MCP");
             const auto request = from_button ? SettingsFields{L"mcp-reload", L"", L"", L"", L"", L"", L"",
                 std::to_wstring(selected_profile())} : SettingsFields{L"tools"};
             show_tools_catalog(query_settings(request));
         } else if (inspector_ == Inspector::logs) {
+            SetWindowTextW(inspector_action_, L"清空");
             SetWindowTextW(inspector_title_, L"API 请求记录");
             SetWindowTextW(inspector_description_, L"点击查看请求和响应");
             if (!from_button) refresh_log_catalog();
@@ -1686,12 +1692,12 @@ private:
     {
         if (fields.size() < 2 || fields[0] != L"ok" || (fields.size() - 2) % 3) {
             tools_refresh_at_ = 0;
-            EnableWindow(inspector_refresh_, TRUE);
+            EnableWindow(inspector_action_, TRUE);
             return;
         }
         const bool connecting = fields[1] == L"connecting";
         tools_refresh_at_ = connecting ? GetTickCount64() + 750 : 0;
-        EnableWindow(inspector_refresh_, !connecting);
+        EnableWindow(inspector_action_, !connecting);
         SetWindowTextW(inspector_description_, connecting ? L"正在连接 MCP 服务器…" : L"点击查看工具和服务器");
         TreeView_DeleteAllItems(inspector_tree_);
         tool_rows_.clear();
@@ -1771,7 +1777,7 @@ private:
         }
         log_refresh_at_ = waiting || fields[1] == L"pending" ? GetTickCount64() + 800 : 0;
         SetWindowTextW(inspector_description_, L"点击查看请求和响应");
-        EnableWindow(inspector_refresh_, fields.size() > 2);
+        EnableWindow(inspector_action_, fields.size() > 2);
         if (fields == log_catalog_) return;
         log_catalog_ = fields;
         TreeView_DeleteAllItems(inspector_tree_);
@@ -1881,7 +1887,7 @@ private:
         const bool in_title = sidebar_icon || menu_icon ||
             button == controls_[CODUA_CLASSIC_MINIMIZE] || button == controls_[CODUA_CLASSIC_MAXIMIZE] ||
             button == controls_[CODUA_CLASSIC_CLOSE];
-        const bool inspector_button = button == inspector_refresh_ || button == inspector_close_;
+        const bool inspector_button = button == inspector_action_ || button == inspector_close_;
         const bool in_sidebar = history_toggle || button == controls_[CODUA_CLASSIC_COLLAPSE] || inspector_button;
         if (!capsule && !in_title && !in_sidebar && !actions_button && button != controls_[CODUA_CLASSIC_NEW_TAB] &&
             button != controls_[CODUA_CLASSIC_ATTACH]) return false;
@@ -2087,7 +2093,7 @@ private:
         for (const auto control : controls_) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
-        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, inspector_close_, inspector_tree_}) {
+        for (const auto control : {inspector_title_, inspector_description_, inspector_action_, inspector_close_, inspector_tree_}) {
             if (control) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         TreeView_SetItemHeight(inspector_tree_, MulDiv(24, dpi, 96));
@@ -2627,7 +2633,8 @@ private:
         activate_inspector_item(root);
         auto child = TreeView_GetChild(inspector_tree_, root);
         verify(child != nullptr, "Expanding must load the directory entries");
-        SendMessageW(inspector_refresh_, BM_CLICK, 0, 0);
+        verify(!(GetWindowLongW(inspector_action_, GWL_STYLE) & WS_VISIBLE) && test_editor_shortcut(0, VK_F5),
+            "The workspace must refresh via F5 without a toolbar button");
         const auto refreshed_root = TreeView_GetRoot(inspector_tree_);
         child = TreeView_GetChild(inspector_tree_, refreshed_root);
         verify(child && (TreeView_GetItemState(inspector_tree_, refreshed_root, TVIS_EXPANDED) & TVIS_EXPANDED),
@@ -2754,8 +2761,11 @@ private:
                     "Could not remove the user MCP server");
                 for (const auto panel : {Inspector::models, Inspector::tools, Inspector::logs}) {
                     set_inspector(panel);
-                    verify(GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE,
-                        "Each inspector panel must show a close button");
+                    verify((GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE) && control_text(inspector_close_) == L"×",
+                        "Each inspector panel must show an X close button");
+                    const bool show_action = (GetWindowLongW(inspector_action_, GWL_STYLE) & WS_VISIBLE) != 0;
+                    verify(show_action == (panel != Inspector::models),
+                        "Only the MCP and API panels should show a secondary action");
                     SendMessageW(inspector_close_, BM_CLICK, 0, 0);
                     verify(inspector_ == Inspector::closed && !(GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE),
                         "Each inspector panel must close via its button");
@@ -3094,7 +3104,7 @@ private:
     ULONGLONG log_refresh_at_ = 0;
     HWND inspector_title_ = nullptr;
     HWND inspector_description_ = nullptr;
-    HWND inspector_refresh_ = nullptr;
+    HWND inspector_action_ = nullptr;
     HWND inspector_close_ = nullptr;
     HWND inspector_tree_ = nullptr;
     std::filesystem::path workspace_root_;
