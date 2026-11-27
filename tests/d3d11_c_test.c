@@ -135,6 +135,36 @@ int main(void)
     ID3D11DeviceContext_Unmap(gpu, (ID3D11Resource *)staging, 0);
 
     xui_destroy(ui);
+    ui = xui_create((xui_color){255, 255, 255, 255});
+    CHECK(ui);
+    xui_resize(ui, 52, 51);
+    xui_tree_style folder_style = xui_default_tree_style();
+    folder_style.background = (xui_color){255, 255, 255, 255};
+    folder_style.text = (xui_color){0, 0, 0, 255};
+    const xui_tree_node folders[] = {{"group", "ds4", 0, false}, {"chat", "Draft", 1, false}};
+    const xui_widget_id tree = xui_add_tree(ui, XUI_ROOT, (xui_rect){12, 0, 100, 51},
+        folders, 2, NULL, NULL, &folder_style);
+    CHECK(xui_tree_show_folders(ui, tree, true));
+    OK(xui_d3d11_bind_target(renderer, surface, 120));
+    OK(xui_d3d11_draw(renderer, ui));
+    xui_d3d11_unbind_target(renderer);
+    ID3D11DeviceContext_CopyResource(gpu, (ID3D11Resource *)staging, (ID3D11Resource *)target);
+    OK(ID3D11DeviceContext_Map(gpu, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &mapped));
+    base = mapped.pData;
+    const uint8_t *folder = base + 15 * mapped.RowPitch + 35 * 4;
+    CHECK(folder[0] == 72 && folder[1] == 184 && folder[2] == 244);
+    bool drew_label = false;
+    for (size_t y = 0; y < 27; ++y) {
+        const uint8_t *gap = base + y * mapped.RowPitch + 43 * 4;
+        CHECK(gap[0] == 255 && gap[1] == 255 && gap[2] == 255);
+        for (size_t x = 45; x < 64; ++x) {
+            const uint8_t *label = base + y * mapped.RowPitch + x * 4;
+            if (label[0] < 128 && label[1] < 128 && label[2] < 128) drew_label = true;
+        }
+    }
+    CHECK(drew_label);
+    ID3D11DeviceContext_Unmap(gpu, (ID3D11Resource *)staging, 0);
+    xui_destroy(ui);
     xui_d3d11_destroy_texture(texture);
     xui_d3d11_destroy(renderer);
     ID3D11Texture2D_Release(staging);

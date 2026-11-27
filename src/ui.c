@@ -777,9 +777,11 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
             if (value->show_folders) {
                 const xui_color edge = {180, 117, 29, 255};
                 const xui_color fill = {244, 184, 72, 255};
-                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 1, middle - 7, 8, 4}, edge);
-                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 1, middle - 4, 17, 11}, edge);
-                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 2, middle - 3, 15, 9}, fill);
+                /* Keep the folder inside its disclosure slot, with space before the label. */
+                const float folder_width = disclosure_width - 4;
+                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 1, middle - 7, 7, 4}, edge);
+                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 1, middle - 4, folder_width, 11}, edge);
+                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 2, middle - 3, folder_width - 2, 9}, fill);
                 size_t children = 0;
                 for (size_t child = index + 1; child < node->subtree_end; child = tree->nodes[child].subtree_end) ++children;
                 char count[3 * sizeof(size_t) + 1];

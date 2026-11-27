@@ -360,6 +360,45 @@ static void test_text_selection(void)
     xui_destroy(ui);
 }
 
+typedef struct {
+    float folder_right, label_left;
+    int folder_parts;
+} folder_probe;
+
+static void record_folder(void *context, xui_rect bounds, xui_color color)
+{
+    folder_probe *probe = context;
+    if (color.r != 180 && color.r != 244) return;
+    const float right = bounds.x + bounds.width;
+    if (right > probe->folder_right) probe->folder_right = right;
+    ++probe->folder_parts;
+}
+
+static void record_folder_label(void *context, xui_rect bounds, const char *text, float size,
+                                xui_color color, xui_text_alignment alignment)
+{
+    (void)size;
+    (void)color;
+    (void)alignment;
+    folder_probe *probe = context;
+    if (strcmp(text, "Workspace") == 0) probe->label_left = bounds.x;
+}
+
+static void test_folder_spacing(void)
+{
+    xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
+    CHECK(ui);
+    xui_resize(ui, 180, 60);
+    const xui_tree_node nodes[] = {{"group", "Workspace", 0, false}, {"chat", "Conversation", 1, false}};
+    const xui_widget_id tree = xui_add_tree(ui, XUI_ROOT, (xui_rect){12, 0, 168, 60}, nodes, 2, NULL, NULL, NULL);
+    CHECK(xui_tree_show_folders(ui, tree, true));
+    folder_probe probe = {0};
+    const xui_renderer renderer = {&probe, selection_clip, record_folder, record_folder_label, NULL, NULL, NULL};
+    xui_draw(ui, &renderer);
+    CHECK(probe.folder_parts == 3 && probe.label_left - probe.folder_right >= 3);
+    xui_destroy(ui);
+}
+
 int main(void)
 {
     const xui_color black = {0, 0, 0, 255};
@@ -428,6 +467,7 @@ int main(void)
     test_pointer_capture();
     test_scrollbar();
     test_text_selection();
+    test_folder_spacing();
     puts("PASS pure C xui API");
     return 0;
 }
