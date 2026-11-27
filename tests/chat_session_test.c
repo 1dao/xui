@@ -311,6 +311,7 @@ static void test_classic_layout(void)
         controls[CODUA_SEARCH].width == 157 && controls[CODUA_SEARCH].height == 25);
     CHECK(controls[CODUA_EDITOR].x == 332 && controls[CODUA_EDITOR].y == 736);
     CHECK(controls[CODUA_SEND].x == 1136 && controls[CODUA_SEND].y == 815);
+    CHECK(controls[CODUA_ACTIONS].x == 1148 && controls[CODUA_ACTIONS].width == 32);
     CHECK(controls[CODUA_START_PROJECT].y > 349 && controls[CODUA_START_PROJECT].y < 351);
     unsigned frames = 0;
     const xui_renderer renderer = {&frames, clip, fill, draw_history_text, NULL, NULL, record_classic_frames};

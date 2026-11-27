@@ -710,6 +710,7 @@ public:
             for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
                 controls_[i] = create_control(instance, static_cast<codua_chat_control>(i), specs[i]);
             }
+            create_actions_tooltip(instance);
             editor_scrollbar_.attach(controls_[CODUA_EDITOR], instance, theme_);
             const size_t profiles = codua_chat_history_profile_count(history_.get());
             for (size_t i = 0; i < profiles; ++i) {
@@ -1496,7 +1497,7 @@ private:
             text.left += MulDiv(18, dpi, 96);
         }
         const auto ink = button == controls_[CODUA_SEND] && enabled ? colors.send_text : colors.heading;
-        if (sidebar_icon || menu_icon) {
+        if (sidebar_icon || menu_icon || actions_button) {
             const int x = (text.left + text.right) / 2, y = (text.top + text.bottom) / 2;
             const int width = MulDiv(sidebar_icon ? 16 : 3, dpi, 96);
             const int height = MulDiv(sidebar_icon ? 2 : 3, dpi, 96);
@@ -1614,6 +1615,25 @@ private:
         }
         if (saved) RestoreDC(item.hDC, saved);
         return true;
+    }
+
+    void create_actions_tooltip(HINSTANCE instance)
+    {
+        INITCOMMONCONTROLSEX common{sizeof(common), ICC_BAR_CLASSES};
+        verify(InitCommonControlsEx(&common), "Could not initialize tooltips");
+        actions_tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+            WS_POPUP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+            window_, nullptr, instance, nullptr);
+        verify(actions_tooltip_ != nullptr, "Could not create the conversation actions tooltip");
+        static wchar_t label[] = L"会话操作";
+        TOOLINFOW tool{};
+        tool.cbSize = TTTOOLINFOW_V2_SIZE;
+        tool.hwnd = window_;
+        tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        tool.uId = reinterpret_cast<UINT_PTR>(controls_[CODUA_ACTIONS]);
+        tool.lpszText = label;
+        verify(SendMessageW(actions_tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool)),
+            "Could not register the conversation actions tooltip");
     }
 
     HWND create_control(HINSTANCE instance, codua_chat_control id, const codua_control_spec& spec)
@@ -1842,10 +1862,19 @@ private:
         const bool history_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
         const auto history_corner = GetPixel(dc, 0, 0);
         const auto history_fill = GetPixel(dc, width - MulDiv(10, dpi, 96), height / 2);
+        row.hwndItem = controls_[CODUA_ACTIONS];
+        row.itemState = 0;
+        const bool actions_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const auto& colors = *codua_chat_colors(theme_);
+        const int step = MulDiv(6, dpi, 96);
+        bool has_dots = true;
+        for (int i = -1; i <= 1; ++i) {
+            has_dots &= GetPixel(dc, width / 2, height / 2 + i * step) == native_color(colors.heading);
+        }
+        has_dots &= GetPixel(dc, width / 2, height / 2 + step / 2) == native_color(colors.field);
         SelectObject(dc, previous);
         DeleteObject(bitmap);
         DeleteDC(dc);
-        const auto& colors = *codua_chat_colors(theme_);
         verify(painted && corner == native_color(colors.field) && center == native_color(colors.theme.tree.selected),
             "The selected model must have a rounded highlight");
         verify(tab_painted && tab_corner == native_color(colors.field),
@@ -1853,6 +1882,8 @@ private:
         verify(history_painted && history_corner == native_color(colors.sidebar) &&
             history_fill == native_color(colors.theme.tree.selected),
             "The history toggle must use a rounded highlight");
+        verify(actions_painted && has_dots && control_text(controls_[CODUA_ACTIONS]) == L"会话操作",
+            "The conversation actions button must show three dots and retain its label");
     }
 
     void verify_model_list_outline(HWND list, const RECT& popup)
@@ -2465,6 +2496,7 @@ private:
         nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
     HWND controls_[CODUA_CONTROL_COUNT]{};
+    HWND actions_tooltip_ = nullptr;
     codua_chat_theme theme_ = CODUA_THEME_DARK;
     ModelListContext model_list_{};
     bool welcome_visible_ = false;

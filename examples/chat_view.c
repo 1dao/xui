@@ -226,7 +226,7 @@ void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, flo
         (xui_rect){12, CODUA_HISTORY_TOP, 276, fmaxf(0, height - CODUA_HISTORY_TOP - margin)} : unset);
     xui_set_bounds(ui, view->caption, sidebar ? (xui_rect){15, 84, 102, 28} : unset);
     xui_set_bounds(ui, view->new_chat, sidebar ? (xui_rect){188, 84, 100, 28} : unset);
-    xui_set_bounds(ui, view->heading, empty ? unset : (xui_rect){x, 84, fmaxf(0, chat_width - 94), 32});
+    xui_set_bounds(ui, view->heading, empty ? unset : (xui_rect){x, 84, fmaxf(0, chat_width - 40), 32});
     xui_set_bounds(ui, view->activity, (xui_rect){x, 115, fmaxf(0, chat_width - 96), 24});
     xui_set_bounds(ui, view->transcript_frame, empty ? unset : transcript);
     xui_set_bounds(ui, view->transcript_fill, empty ? unset :
@@ -251,7 +251,7 @@ void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, flo
     boxes[CODUA_EDITOR] = (xui_rect){x + 12, composer + 15, fmaxf(0, chat_width - 24), 74};
     boxes[CODUA_SEND] = (xui_rect){right - 44, composer + 94, 32, 30};
     boxes[CODUA_MODELS] = (xui_rect){right - 155, composer + 95, 102, 28};
-    boxes[CODUA_ACTIONS] = (xui_rect){right - 86, 93, 86, 25};
+    boxes[CODUA_ACTIONS] = (xui_rect){right - 32, 86, 32, 28};
     boxes[CODUA_RENAME] = (xui_rect){x, 115, fmaxf(0, chat_width - 142), 25};
     boxes[CODUA_RENAME_SAVE] = (xui_rect){right - 134, 115, 72, 25};
     boxes[CODUA_RENAME_CANCEL] = (xui_rect){right - 54, 115, 54, 25};
