@@ -27,6 +27,7 @@ typedef struct {
 
 typedef struct {
     codua_chat_reply reply;
+    const char *workspace;
     bool has_catalog;
     codua_chat_catalog catalog;
     char *storage;

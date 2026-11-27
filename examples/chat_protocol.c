@@ -147,6 +147,10 @@ static codua_chat_packet_result read_preview(char *rest, const char *expected_to
     size_t row_capacity = 0;
     char *label_end = NULL;
     char *line = next_line(&rest);
+    if (line && strncmp(line, "W\t", 2) == 0) {
+        packet->workspace = line + 2;
+        line = next_line(&rest);
+    }
     while (line && (line[0] == 'L' || line[0] == 'C' || line[0] == 'U') && line[1] == '\t') {
         char *label = line + 2;
         const size_t length = strlen(label);

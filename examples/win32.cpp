@@ -24,6 +24,8 @@
 #include <initializer_list>
 #include <iterator>
 #include <memory>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <type_traits>
 
@@ -388,13 +390,12 @@ public:
             "CreateWindowExW failed");
         if (history) {
             apply_chat_theme(theme_);
-            const auto workspace = std::filesystem::current_path();
-            verify(xui_set_text(ui_.native_handle(), chat_.workspace, utf8_text(workspace.filename().wstring()).c_str()),
-                "Could not set the workspace name");
             const auto* specs = codua_chat_controls();
             for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
                 controls_[i] = create_control(instance, static_cast<codua_chat_control>(i), specs[i]);
             }
+            create_workspace_controls(instance);
+            set_workspace(std::filesystem::current_path());
             verify(update_controls_font(GetDpiForWindow(window_)), "Could not set the chat control font");
             verify(xui_win32_create_tooltip(window_, controls_[CODUA_ACTIONS], instance, L"会话操作") != nullptr,
                 "Could not create the conversation actions tooltip");
@@ -775,7 +776,9 @@ private:
             if (field_brush_) {
                 const auto& colors = *codua_chat_colors(theme_);
                 const auto dc = reinterpret_cast<HDC>(wparam);
-                const bool search = controls_[CODUA_SEARCH] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEARCH];
+                const auto control = reinterpret_cast<HWND>(lparam);
+                const bool search = control && (control == controls_[CODUA_SEARCH] ||
+                    control == inspector_title_ || control == inspector_description_);
                 SetBkColor(dc, xui_win32_color(search ? colors.sidebar : colors.field));
                 SetTextColor(dc, xui_win32_color(colors.theme.tree.text));
                 return reinterpret_cast<LRESULT>(search ? search_brush_ : field_brush_);
@@ -812,7 +815,16 @@ private:
             if (controls_[CODUA_EDITOR]) layout_composer();
             InvalidateRect(window_, nullptr, FALSE);
             return 0;
+        case WM_NOTIFY:
+            if (workspace_tree_ && reinterpret_cast<const NMHDR*>(lparam)->hwndFrom == workspace_tree_) {
+                return workspace_notification(*reinterpret_cast<const NMHDR*>(lparam));
+            }
+            return DefWindowProcW(window_, message, wparam, lparam);
         case WM_COMMAND:
+            if (inspector_refresh_ && reinterpret_cast<HWND>(lparam) == inspector_refresh_ && HIWORD(wparam) == BN_CLICKED) {
+                refresh_workspace();
+                return 0;
+            }
             if (session_ && HIWORD(wparam) == BN_CLICKED &&
                 handle_classic_command(reinterpret_cast<HWND>(lparam))) return 0;
             if (HIWORD(wparam) == BN_CLICKED && controls_[CODUA_START_PROJECT] && welcome_visible_) {
@@ -964,7 +976,8 @@ private:
         RECT client{};
         if (!session_ || welcome_visible_ || !GetClientRect(window_, &client)) return false;
         const float scale = window_dpi() / 96.0f;
-        const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale, sidebar_visible_);
+        const float width = client.right / scale;
+        const auto bounds = codua_chat_transcript_bounds(width - inspector_width(), client.bottom / scale, history_visible(width));
         const float x = local.x / scale, y = local.y / scale;
         return x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height;
     }
@@ -976,7 +989,8 @@ private:
             RECT client{};
             if (!GetClientRect(window_, &client)) return false;
             const float scale = window_dpi() / 96.0f;
-            const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale, sidebar_visible_);
+            const float width = client.right / scale;
+            const auto bounds = codua_chat_transcript_bounds(width - inspector_width(), client.bottom / scale, history_visible(width));
             screen = {std::lround(bounds.x * scale), std::lround(bounds.y * scale)};
             if (!ClientToScreen(window_, &screen)) return false;
         } else {
@@ -1075,6 +1089,198 @@ private:
         InvalidateRect(controls_[CODUA_CLASSIC_TAB], nullptr, FALSE);
     }
 
+    void create_workspace_controls(HINSTANCE instance)
+    {
+        INITCOMMONCONTROLSEX common{sizeof(common), ICC_TREEVIEW_CLASSES};
+        verify(InitCommonControlsEx(&common), "Could not initialize the workspace tree");
+        const auto create = [&](const wchar_t* kind, const wchar_t* caption, DWORD style) {
+            HWND control = CreateWindowExW(0, kind, caption, WS_CHILD | style, 0, 0, 0, 0,
+                window_, nullptr, instance, nullptr);
+            verify(control != nullptr, "Could not create a workspace control");
+            return control;
+        };
+        inspector_title_ = create(L"STATIC", L"工作区文件", SS_CENTERIMAGE);
+        inspector_description_ = create(L"STATIC", L"", SS_CENTERIMAGE | SS_PATHELLIPSIS);
+        inspector_refresh_ = create(L"BUTTON", L"刷新", WS_TABSTOP | BS_OWNERDRAW);
+        workspace_tree_ = create(WC_TREEVIEWW, L"", WS_TABSTOP | TVS_HASBUTTONS | TVS_LINESATROOT |
+            TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_NOHSCROLL);
+        TreeView_SetUnicodeFormat(workspace_tree_, TRUE);
+        apply_workspace_theme();
+    }
+
+    void apply_workspace_theme()
+    {
+        if (!workspace_tree_) return;
+        const auto& colors = *codua_chat_colors(theme_);
+        TreeView_SetBkColor(workspace_tree_, xui_win32_color(colors.sidebar));
+        TreeView_SetTextColor(workspace_tree_, xui_win32_color(colors.theme.tree.text));
+        TreeView_SetLineColor(workspace_tree_, xui_win32_color(colors.secondary));
+    }
+
+    float inspector_width() const { return workspace_visible_ ? 274.0f : 0.0f; }
+
+    bool history_visible(float width) const
+    {
+        return sidebar_visible_ && (!workspace_visible_ || width - inspector_width() >= 800.0f);
+    }
+
+    void layout_workspace(const RECT& client, float scale)
+    {
+        if (!workspace_tree_) return;
+        const auto pixel = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
+        const int left = client.right - pixel(inspector_width());
+        const int top = pixel(CODUA_TABS_BOTTOM);
+        MoveWindow(inspector_title_, left + pixel(12), top + pixel(6), pixel(176), pixel(28), TRUE);
+        MoveWindow(inspector_refresh_, client.right - pixel(64), top + pixel(6), pixel(52), pixel(28), TRUE);
+        MoveWindow(inspector_description_, left + pixel(12), top + pixel(38), pixel(250), pixel(24), TRUE);
+        MoveWindow(workspace_tree_, left + pixel(8), top + pixel(70), pixel(258),
+            std::max(0, static_cast<int>(client.bottom) - top - pixel(78)), TRUE);
+        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, workspace_tree_}) {
+            ShowWindow(control, workspace_visible_ ? SW_SHOWNA : SW_HIDE);
+        }
+    }
+
+    void set_workspace(std::filesystem::path root)
+    {
+        if (root.empty()) root = std::filesystem::current_path();
+        std::error_code error;
+        const auto absolute = std::filesystem::absolute(root, error);
+        root = (error ? root : absolute).lexically_normal();
+        if (root == workspace_root_) return;
+        workspace_root_ = std::move(root);
+        const auto name = workspace_root_.filename().empty() ? workspace_root_.wstring() : workspace_root_.filename().wstring();
+        verify(xui_set_text(ui_.native_handle(), chat_.workspace, utf8_text(name).c_str()), "Could not set the workspace name");
+        if (workspace_visible_) refresh_workspace();
+    }
+
+    bool add_workspace_children(HTREEITEM parent, const std::filesystem::path& relative)
+    {
+        std::error_code error;
+        std::vector<WorkspaceEntry> children;
+        const auto directory = workspace_root_ / relative;
+        for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+            const DWORD attributes = GetFileAttributesW(it->path().c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES) continue;
+            const bool is_directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            children.push_back({relative / it->path().filename(), is_directory,
+                is_directory && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)});
+        }
+        std::sort(children.begin(), children.end(), [](const WorkspaceEntry& a, const WorkspaceEntry& b) {
+            if (a.directory != b.directory) return a.directory;
+            const auto& left = a.relative.native();
+            const auto& right = b.relative.native();
+            const auto compared = CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE);
+            return compared == CSTR_EQUAL ? left < right : compared == CSTR_LESS_THAN;
+        });
+        for (auto& child : children) {
+            auto name = child.relative.filename().wstring();
+            workspace_entries_.push_back(std::move(child));
+            TVINSERTSTRUCTW insert{};
+            insert.hParent = parent;
+            insert.hInsertAfter = TVI_LAST;
+            insert.item.mask = TVIF_TEXT | TVIF_CHILDREN | TVIF_PARAM;
+            insert.item.pszText = name.data();
+            insert.item.cChildren = workspace_entries_.back().expandable ? 1 : 0;
+            insert.item.lParam = static_cast<LPARAM>(workspace_entries_.size());
+            const auto item = reinterpret_cast<HTREEITEM>(
+                SendMessageW(workspace_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&insert)));
+            if (item && insert.item.cChildren && workspace_expanded_[workspace_root_].count(workspace_entries_.back().relative)) {
+                TreeView_Expand(workspace_tree_, item, TVE_EXPAND);
+            }
+        }
+        return !error;
+    }
+
+    void refresh_workspace()
+    {
+        SendMessageW(workspace_tree_, WM_SETREDRAW, FALSE, 0);
+        TreeView_DeleteAllItems(workspace_tree_);
+        workspace_entries_.clear();
+        SetWindowTextW(inspector_description_, workspace_root_.c_str());
+        const bool readable = add_workspace_children(TVI_ROOT, {});
+        if (workspace_entries_.empty()) {
+            TVINSERTSTRUCTW message{};
+            message.hParent = TVI_ROOT;
+            message.hInsertAfter = TVI_LAST;
+            message.item.mask = TVIF_TEXT;
+            wchar_t empty[] = L"（空目录）", unavailable[] = L"（无法读取工作区）";
+            message.item.pszText = readable ? empty : unavailable;
+            SendMessageW(workspace_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&message));
+        }
+        SendMessageW(workspace_tree_, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(workspace_tree_, nullptr, TRUE);
+    }
+
+    void activate_workspace_item(HTREEITEM item)
+    {
+        TVITEMW selected{};
+        selected.mask = TVIF_PARAM;
+        selected.hItem = item;
+        if (!item || !SendMessageW(workspace_tree_, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&selected)) || !selected.lParam) return;
+        const auto& entry = workspace_entries_[static_cast<size_t>(selected.lParam - 1)];
+        if (entry.directory) {
+            if (entry.expandable) {
+                const auto state = TreeView_GetItemState(workspace_tree_, item, TVIS_EXPANDED);
+                const auto relative = entry.relative;
+                if (TreeView_Expand(workspace_tree_, item, state & TVIS_EXPANDED ? TVE_COLLAPSE : TVE_EXPAND)) {
+                    auto& expanded = workspace_expanded_[workspace_root_];
+                    if (state & TVIS_EXPANDED) expanded.erase(relative);
+                    else expanded.insert(relative);
+                }
+            }
+            return;
+        }
+        const HWND editor = controls_[CODUA_EDITOR];
+        if (!IsWindowEnabled(editor)) return;
+        const auto input = control_text(editor);
+        const auto relative = entry.relative.generic_wstring();
+        const auto reference = relative.find_first_of(L" \t") == std::wstring::npos ?
+            L"@" + relative + L" " : L"@\"" + relative + L"\" ";
+        const bool separate = !input.empty() && input.find_last_not_of(L" \t\r\n") == input.size() - 1;
+        const auto suffix = (separate ? L" " : L"") + reference;
+        SetFocus(editor);
+        SendMessageW(editor, EM_SETSEL, input.size(), input.size());
+        SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(suffix.c_str()));
+    }
+
+    LRESULT workspace_notification(const NMHDR& notification)
+    {
+        if (notification.code == TVN_ITEMEXPANDINGW) {
+            const auto& event = reinterpret_cast<const NMTREEVIEWW&>(notification);
+            if (!event.itemNew.lParam) return 0;
+            auto& entry = workspace_entries_[static_cast<size_t>(event.itemNew.lParam - 1)];
+            if (event.action == TVE_EXPAND && !entry.loaded) {
+                const auto relative = entry.relative;
+                entry.loaded = true;
+                add_workspace_children(event.itemNew.hItem, relative);
+                if (!TreeView_GetChild(workspace_tree_, event.itemNew.hItem)) {
+                    TVITEMW empty{};
+                    empty.mask = TVIF_CHILDREN;
+                    empty.hItem = event.itemNew.hItem;
+                    SendMessageW(workspace_tree_, TVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&empty));
+                    return TRUE;
+                }
+            }
+        } else if (notification.code == TVN_ITEMEXPANDEDW) {
+            const auto& event = reinterpret_cast<const NMTREEVIEWW&>(notification);
+            if (!event.itemNew.lParam) return 0;
+            const auto& relative = workspace_entries_[static_cast<size_t>(event.itemNew.lParam - 1)].relative;
+            auto& expanded = workspace_expanded_[workspace_root_];
+            if (event.action == TVE_EXPAND) expanded.insert(relative);
+            else if (event.action == TVE_COLLAPSE) expanded.erase(relative);
+        } else if (notification.code == NM_CLICK) {
+            const auto cursor = GetMessagePos();
+            TVHITTESTINFO hit{{GET_X_LPARAM(cursor), GET_Y_LPARAM(cursor)}};
+            ScreenToClient(workspace_tree_, &hit.pt);
+            TreeView_HitTest(workspace_tree_, &hit);
+            if (hit.flags & (TVHT_ONITEM | TVHT_ONITEMRIGHT)) activate_workspace_item(hit.hItem);
+        } else if (notification.code == TVN_KEYDOWN) {
+            const auto& event = reinterpret_cast<const NMTVKEYDOWN&>(notification);
+            if (event.wVKey == VK_RETURN) activate_workspace_item(TreeView_GetSelection(workspace_tree_));
+        }
+        return 0;
+    }
+
     void append_file_reference()
     {
         if (!IsWindowEnabled(controls_[CODUA_EDITOR])) return;
@@ -1086,7 +1292,7 @@ private:
         dialog.nMaxFile = static_cast<DWORD>(std::size(filename));
         dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
         if (!GetOpenFileNameW(&dialog)) return;
-        const auto relative = std::filesystem::path(filename).lexically_relative(std::filesystem::current_path());
+        const auto relative = std::filesystem::path(filename).lexically_relative(workspace_root_);
         const auto quoted = L"@\"" + (relative.empty() ? std::wstring(filename) : relative.wstring()) + L"\" ";
         const HWND editor = controls_[CODUA_EDITOR];
         SetFocus(editor);
@@ -1112,12 +1318,15 @@ private:
             {L"工作区文件", L"模型设置", L"工具与 MCP", L"API 请求记录", L"外观设置"}, TPM_RIGHTALIGN, 0, 1u << 3);
         classic_menu_ = false;
         if (command == 1) {
-            ShellExecuteW(window_, L"open", std::filesystem::current_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            workspace_visible_ = !workspace_visible_;
+            if (workspace_visible_) refresh_workspace();
+            layout_composer();
+            InvalidateRect(window_, nullptr, FALSE);
         } else if (command == 2) {
             SetFocus(controls_[CODUA_MODELS]);
             SendMessageW(controls_[CODUA_MODELS], CB_SHOWDROPDOWN, TRUE, 0);
         } else if (command == 3) {
-            const auto settings = std::filesystem::current_path() / L".mcp.json";
+            const auto settings = workspace_root_ / L".mcp.json";
             if (std::filesystem::is_regular_file(settings)) {
                 ShellExecuteW(window_, L"open", settings.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             } else {
@@ -1176,7 +1385,7 @@ private:
         const bool in_title = sidebar_icon || menu_icon ||
             button == controls_[CODUA_CLASSIC_MINIMIZE] || button == controls_[CODUA_CLASSIC_MAXIMIZE] ||
             button == controls_[CODUA_CLASSIC_CLOSE];
-        const bool in_sidebar = history_toggle || button == controls_[CODUA_CLASSIC_COLLAPSE];
+        const bool in_sidebar = history_toggle || button == controls_[CODUA_CLASSIC_COLLAPSE] || button == inspector_refresh_;
         if (!capsule && !in_title && !in_sidebar && !actions_button && button != controls_[CODUA_CLASSIC_NEW_TAB] &&
             button != controls_[CODUA_CLASSIC_ATTACH]) return false;
 
@@ -1381,6 +1590,10 @@ private:
         for (const auto control : controls_) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
+        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, workspace_tree_}) {
+            if (control) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        }
+        TreeView_SetItemHeight(workspace_tree_, MulDiv(24, dpi, 96));
         if (const auto previous = std::exchange(controls_font_, font)) DeleteObject(previous);
         controls_font_dpi_ = dpi;
         return true;
@@ -1393,8 +1606,9 @@ private:
         const float scale = window_dpi() / 96.0f;
         xui_rect bounds[CODUA_CONTROL_COUNT]{};
         welcome_visible_ = show_welcome();
-        codua_chat_layout(&chat_, ui_.native_handle(), client.right / scale, client.bottom / scale, bounds,
-            welcome_visible_, sidebar_visible_);
+        const float width = client.right / scale;
+        codua_chat_layout(&chat_, ui_.native_handle(), width, client.bottom / scale, bounds,
+            welcome_visible_, history_visible(width), inspector_width());
         const auto pixel = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
         for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
             const auto& box = bounds[i];
@@ -1413,6 +1627,7 @@ private:
             }
         }
         xui_win32_edit_scrollbar_layout(editor_scrollbar_.get());
+        layout_workspace(client, scale);
     }
 
     static std::wstring control_text(HWND control)
@@ -1472,6 +1687,7 @@ private:
         field_brush_ = brush;
         search_brush_ = search_brush;
         theme_ = theme;
+        apply_workspace_theme();
         xui_win32_edit_scrollbar_set_colors(editor_scrollbar_.get(),
             {colors.field, colors.theme.tree.indicator, colors.disabled});
         const auto caption = xui_win32_color(colors.background);
@@ -1780,6 +1996,7 @@ private:
             streaming ? 0 : selected_profile(), &editor_update) == CODUA_CHAT_CHANGED,
             "Could not apply the conversation update");
         if (editor_update) SetWindowTextW(controls_[CODUA_EDITOR], wide_text(editor_update).c_str());
+        if (!streaming && decoded.value.workspace) set_workspace(wide_text(decoded.value.workspace));
 
         if (streaming) {
             last_stream_ = std::move(bytes);
@@ -1822,7 +2039,8 @@ private:
         RECT client{};
         verify(GetClientRect(window_, &client), "Read transcript test viewport");
         const float scale = window_dpi() / 96.0f;
-        const auto bounds = codua_chat_transcript_content_bounds(client.right / scale, client.bottom / scale, sidebar_visible_);
+        const float view_width = client.right / scale;
+        const auto bounds = codua_chat_transcript_content_bounds(view_width - inspector_width(), client.bottom / scale, history_visible(view_width));
         const auto style = xui_get_theme(ui_.native_handle()).tree;
         const auto layout = xui_d3d11_wrapped_text_layout(renderer_.get());
         const auto& geometry = layout.geometry;
@@ -1884,6 +2102,48 @@ private:
         return handled;
     }
 
+    void verify_workspace()
+    {
+        // The offline Lua fixture supplies a session rooted outside the executable's working directory.
+        verify(workspace_root_ != std::filesystem::current_path() &&
+            std::filesystem::is_regular_file(workspace_root_ / L"fixture.json"), "The workspace must follow the session");
+        const auto folder = workspace_root_ / L"工作区测试";
+        const auto file = folder / L"测试 文件.txt";
+        verify(std::filesystem::create_directory(folder), "Could not create the workspace test directory");
+        struct Cleanup {
+            std::filesystem::path file, folder;
+            ~Cleanup() { std::error_code error; std::filesystem::remove(file, error); std::filesystem::remove(folder, error); }
+        } cleanup{file, folder};
+        workspace_visible_ = true;
+        layout_composer();
+        refresh_workspace();
+        const auto root = TreeView_GetRoot(workspace_tree_);
+        verify(root && workspace_entries_.front().directory && !TreeView_GetChild(workspace_tree_, root),
+            "Directories must appear first and load lazily");
+        verify(std::ofstream(file).good(), "Could not create the workspace test file");
+        activate_workspace_item(root);
+        auto child = TreeView_GetChild(workspace_tree_, root);
+        verify(child != nullptr, "Expanding must load the directory entries");
+        SendMessageW(inspector_refresh_, BM_CLICK, 0, 0);
+        const auto refreshed_root = TreeView_GetRoot(workspace_tree_);
+        child = TreeView_GetChild(workspace_tree_, refreshed_root);
+        verify(child && (TreeView_GetItemState(workspace_tree_, refreshed_root, TVIS_EXPANDED) & TVIS_EXPANDED),
+            "Refreshing must preserve expanded directories");
+        const HWND editor = controls_[CODUA_EDITOR];
+        SetWindowTextW(editor, L"查阅");
+        TreeView_SelectItem(workspace_tree_, child);
+        NMTVKEYDOWN key{};
+        key.hdr.hwndFrom = workspace_tree_;
+        key.hdr.code = TVN_KEYDOWN;
+        key.wVKey = VK_RETURN;
+        SendMessageW(window_, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&key));
+        verify(control_text(editor) == L"查阅 @\"工作区测试/测试 文件.txt\" " && GetFocus() == editor,
+            "The workspace reference must append to the input and focus it");
+        SetWindowTextW(editor, L"");
+        workspace_visible_ = false;
+        layout_composer();
+    }
+
     void verify_history_preview(const codua_chat_reply& reply)
     {
         if (chat_test_) {
@@ -1907,6 +2167,7 @@ private:
                 apply_chat_theme(CODUA_THEME_CLASSIC);
                 verify(!welcome_visible_, "The classic layout must display existing conversations");
                 verify_transcript_copy(reply);
+                verify_workspace();
                 verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
                 const HWND editor = controls_[CODUA_EDITOR];
                 SetWindowTextW(editor, L"");
@@ -2217,6 +2478,20 @@ private:
     ModelListContext model_list_{};
     bool welcome_visible_ = false;
     bool sidebar_visible_ = true;
+    bool workspace_visible_ = false;
+    HWND inspector_title_ = nullptr;
+    HWND inspector_description_ = nullptr;
+    HWND inspector_refresh_ = nullptr;
+    HWND workspace_tree_ = nullptr;
+    std::filesystem::path workspace_root_;
+    struct WorkspaceEntry {
+        std::filesystem::path relative;
+        bool directory;
+        bool expandable;
+        bool loaded = false;
+    };
+    std::vector<WorkspaceEntry> workspace_entries_;
+    std::map<std::filesystem::path, std::set<std::filesystem::path>> workspace_expanded_;
     bool history_collapsed_ = false;
     bool classic_menu_ = false;
     bool theme_menu_open_ = false;

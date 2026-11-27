@@ -110,6 +110,7 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
         xui_set_color(ui, view->caption, palette->heading) && xui_set_color(ui, view->heading, palette->heading) &&
         xui_set_color(ui, view->activity, palette->secondary) &&
         xui_set_color(ui, view->sidebar, palette->sidebar) &&
+        xui_set_color(ui, view->inspector, palette->sidebar) &&
         xui_set_color(ui, view->search_frame, palette->outline) &&
         xui_set_color(ui, view->search_fill, palette->sidebar) &&
         xui_set_color(ui, view->composer, palette->outline) &&
@@ -145,6 +146,7 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
     const codua_chat_palette *palette = codua_chat_colors(CODUA_THEME_DARK);
     const xui_rect unset = {0};
     view->sidebar = xui_add_panel(ui, XUI_ROOT, unset, palette->sidebar);
+    view->inspector = xui_add_panel(ui, XUI_ROOT, unset, palette->sidebar);
     view->search_frame = xui_add_panel(ui, XUI_ROOT, unset, palette->outline);
     view->search_fill = xui_add_panel(ui, view->search_frame, unset, palette->sidebar);
     view->title_bar = xui_add_panel(ui, XUI_ROOT, unset, palette->title);
@@ -187,12 +189,13 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
 }
 
 void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
-                       xui_rect boxes[CODUA_CONTROL_COUNT], bool empty, bool sidebar)
+                       xui_rect boxes[CODUA_CONTROL_COUNT], bool empty, bool sidebar, float inspector_width)
 {
     const xui_rect unset = {0};
-    const xui_rect transcript = codua_chat_transcript_bounds(width, height, sidebar);
+    const float chat_right = width - inspector_width;
+    const xui_rect transcript = codua_chat_transcript_bounds(chat_right, height, sidebar);
     const float x = transcript.x;
-    const float right = width - 20.0f;
+    const float right = chat_right - 20.0f;
     const float chat_width = transcript.width;
     const float composer = height - 155.0f;
     const float welcome_top = CODUA_TABS_BOTTOM + fmaxf(12, (composer - CODUA_TABS_BOTTOM) * 0.32f - 32);
@@ -202,6 +205,8 @@ void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, flo
     xui_resize(ui, width, height);
     xui_set_bounds(ui, view->sidebar, sidebar ?
         (xui_rect){0, CODUA_TABS_BOTTOM, 300, fmaxf(0, height - CODUA_TABS_BOTTOM)} : unset);
+    xui_set_bounds(ui, view->inspector, inspector_width > 0 ?
+        (xui_rect){chat_right, CODUA_TABS_BOTTOM, inspector_width, fmaxf(0, height - CODUA_TABS_BOTTOM)} : unset);
     xui_set_bounds(ui, view->search_frame, search_frame);
     xui_set_bounds(ui, view->search_fill, sidebar ?
         (xui_rect){1, 1, search_frame.width - 2, search_frame.height - 2} : unset);
@@ -221,7 +226,7 @@ void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, flo
     xui_set_bounds(ui, view->new_chat, sidebar ? (xui_rect){188, 84, 100, 28} : unset);
     xui_set_bounds(ui, view->heading, empty ? unset : (xui_rect){x, 84, fmaxf(0, chat_width - 40), 32});
     xui_set_bounds(ui, view->activity, (xui_rect){x, 115, fmaxf(0, chat_width - 96), 24});
-    xui_set_bounds(ui, view->transcript, empty ? unset : codua_chat_transcript_content_bounds(width, height, sidebar));
+    xui_set_bounds(ui, view->transcript, empty ? unset : codua_chat_transcript_content_bounds(chat_right, height, sidebar));
     xui_set_bounds(ui, view->welcome, show_welcome ? (xui_rect){x, welcome_top, chat_width, 40} : unset);
     xui_set_bounds(ui, view->welcome_hint, show_welcome ?
         (xui_rect){x, welcome_top + 40, chat_width, 30} : unset);
