@@ -5,6 +5,19 @@
 static const float margin = 16;
 static const float history_width = 272;
 
+static const codua_chat_palette palette = {
+    .background = {17, 25, 37, 255},
+    .field = {34, 49, 72, 255},
+    .outline = {66, 84, 109, 255},
+    .secondary = {162, 181, 207, 255},
+    .disabled = {137, 154, 176, 255},
+    .theme = {
+        .button = {{40, 90, 177, 255}, {43, 96, 188, 255}, {31, 70, 140, 255}, {245, 248, 253, 255}, 16},
+        .tree = {{25, 36, 53, 255}, {35, 47, 65, 255}, {44, 75, 115, 255}, {221, 231, 245, 255},
+            {141, 167, 202, 255}, 24, 16, 15},
+    },
+};
+
 static const codua_control_spec controls[CODUA_CONTROL_COUNT] = {
     [CODUA_EDITOR] = {CODUA_MULTILINE, "", NULL, 65536, true, false},
     [CODUA_SEND] = {CODUA_BUTTON, "发送", NULL, 0, true, false},
@@ -18,6 +31,7 @@ static const codua_control_spec controls[CODUA_CONTROL_COUNT] = {
 };
 
 const codua_control_spec *codua_chat_controls(void) { return controls; }
+const codua_chat_palette *codua_chat_colors(void) { return &palette; }
 
 xui_rect codua_chat_transcript_bounds(float width, float height)
 {
@@ -29,15 +43,15 @@ xui_rect codua_chat_transcript_bounds(float width, float height)
 bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
                       xui_select_fn select_chat, void *context)
 {
-    const xui_color foreground = {239, 246, 255, 255};
-    const xui_color secondary = {169, 188, 211, 255};
+    if (!xui_set_theme(ui, &palette.theme)) return false;
+    const xui_color foreground = palette.theme.button.text;
     const xui_rect unset = {0};
     xui_widget_id caption = xui_add_label(ui, XUI_ROOT, (xui_rect){margin, 8, history_width, 32},
         "历史会话", 19, foreground);
     xui_widget_id new_button = xui_add_button(ui, XUI_ROOT, (xui_rect){190, 9, 98, 30},
         "新对话", new_chat, context, NULL);
     view->heading = xui_add_label(ui, XUI_ROOT, unset, "新对话", 19, foreground);
-    view->activity = xui_add_label(ui, XUI_ROOT, unset, "", 14, secondary);
+    view->activity = xui_add_label(ui, XUI_ROOT, unset, "", 14, palette.secondary);
     view->history = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, select_chat, context, NULL);
     view->transcript = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, NULL, NULL, NULL);
     return caption != XUI_INVALID_WIDGET && new_button != XUI_INVALID_WIDGET &&

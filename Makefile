@@ -106,7 +106,7 @@ $(RENDER_LIB): $(OBJ_DIR)/d3d11_renderer.o | $(BIN_DIR)
 	$(AR) rcs $@ $<
 
 $(DEMO): $(OBJ_DIR)/win32.o $(OBJ_DIR)/win32_input.o $(CHAT_OBJECTS) $(RENDER_LIB) $(CORE_LIB)
-	$(CXX) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) $(LDLIBS)
+	$(CXX) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -ldwmapi $(LDLIBS)
 
 $(OBJ_DIR)/d3d11_c_test.o: tests/d3d11_c_test.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@

@@ -28,11 +28,17 @@ typedef struct {
     xui_widget_id heading, activity, history, transcript;
 } codua_chat_view;
 
+typedef struct {
+    xui_color background, field, outline, secondary, disabled;
+    xui_theme theme;
+} codua_chat_palette;
+
 /* App composition, separate from the reusable xui library. The host owns the
  * platform text controls and places them using the same logical coordinates. */
 bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
                       xui_select_fn select_chat, void *context);
 const codua_control_spec *codua_chat_controls(void);
+const codua_chat_palette *codua_chat_colors(void);
 xui_rect codua_chat_transcript_bounds(float width, float height);
 void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
                        xui_rect controls[CODUA_CONTROL_COUNT]);

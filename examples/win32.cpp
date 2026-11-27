@@ -6,6 +6,7 @@
 #include <commctrl.h>
 #include <d2d1.h>
 #include <d3d11.h>
+#include <dwmapi.h>
 #include <dxgi1_2.h>
 #include <shellapi.h>
 #include <windowsx.h>
@@ -67,6 +68,98 @@ struct Pixels {
 std::uint32_t rgb(xui::Color color)
 {
     return (color.r << 16) | (color.g << 8) | color.b;
+}
+
+COLORREF native_color(xui_color color)
+{
+    return RGB(color.r, color.g, color.b);
+}
+
+xui::Color chat_background()
+{
+    const auto color = codua_chat_colors()->background;
+    return {color.r, color.g, color.b, color.a};
+}
+
+void paint_control(HDC dc, const RECT& bounds, xui_color fill, xui_color outline)
+{
+    const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc, native_color(fill));
+    FillRect(dc, &bounds, brush);
+    SetDCBrushColor(dc, native_color(outline));
+    FrameRect(dc, &bounds, brush);
+}
+
+void paint_control_text(HDC dc, HWND control, RECT bounds, std::wstring_view text, xui_color color, UINT alignment)
+{
+    const auto font = reinterpret_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0));
+    const auto previous = font ? SelectObject(dc, font) : nullptr;
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, native_color(color));
+    DrawTextW(dc, text.data(), static_cast<int>(text.size()), &bounds,
+        alignment | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    if (previous) SelectObject(dc, previous);
+}
+
+std::wstring model_label(HWND combo, WPARAM index)
+{
+    const auto length = SendMessageW(combo, CB_GETLBTEXTLEN, index, 0);
+    if (length == CB_ERR) return {};
+    std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+    const auto copied = SendMessageW(combo, CB_GETLBTEXT, index, reinterpret_cast<LPARAM>(text.data()));
+    text.resize(copied == CB_ERR ? 0 : static_cast<size_t>(copied));
+    return text;
+}
+
+void paint_model_field(HWND combo, HDC dc, std::wstring_view label)
+{
+    const auto& colors = *codua_chat_colors();
+    const bool enabled = IsWindowEnabled(combo);
+    const bool focused = GetFocus() == combo;
+    const auto text = enabled ? colors.theme.tree.text : colors.disabled;
+    const UINT dpi = GetDpiForWindow(combo);
+    RECT bounds{};
+    GetClientRect(combo, &bounds);
+    paint_control(dc, bounds, enabled ? colors.field : colors.theme.tree.background,
+        focused ? colors.theme.tree.indicator : colors.outline);
+    const int center_x = bounds.right - MulDiv(12, dpi, 96);
+    const int center_y = bounds.bottom / 2;
+    const int half = MulDiv(4, dpi, 96);
+    const auto pen = SelectObject(dc, GetStockObject(DC_PEN));
+    SetDCPenColor(dc, native_color(text));
+    MoveToEx(dc, center_x - half, center_y - half / 2, nullptr);
+    LineTo(dc, center_x, center_y + half / 2);
+    LineTo(dc, center_x + half + 1, center_y - half / 2 - 1);
+    SelectObject(dc, pen);
+    bounds.left += MulDiv(8, dpi, 96);
+    bounds.right = center_x - 2 * half;
+    paint_control_text(dc, combo, bounds, label, text, DT_LEFT);
+}
+
+LRESULT CALLBACK model_field_proc(HWND combo, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR)
+{
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(combo, model_field_proc, id);
+    if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_PAINT || message == WM_PRINTCLIENT) {
+        try {
+            const auto label = model_label(combo, SendMessageW(combo, CB_GETCURSEL, 0, 0));
+            if (message == WM_PAINT) {
+                PAINTSTRUCT paint{};
+                paint_model_field(combo, BeginPaint(combo, &paint), label);
+                EndPaint(combo, &paint);
+            } else {
+                paint_model_field(combo, reinterpret_cast<HDC>(wparam), label);
+            }
+            return 0;
+        } catch (const std::bad_alloc&) {
+            return DefSubclassProc(combo, message, wparam, lparam);
+        }
+    }
+    const auto result = DefSubclassProc(combo, message, wparam, lparam);
+    if (message == CB_SETCURSEL || message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_ENABLE) {
+        InvalidateRect(combo, nullptr, FALSE);
+    }
+    return result;
 }
 
 std::wstring wide_text(std::string_view utf8)
@@ -132,7 +225,8 @@ struct ChatPacket {
 class Demo {
 public:
     explicit Demo(bool self_test, std::filesystem::path history_path = {}, bool chat_test = false)
-        : self_test_(self_test), chat_test_(chat_test), history_path_(std::move(history_path))
+        : self_test_(self_test), chat_test_(chat_test), history_path_(std::move(history_path)),
+          ui_(history_path_.empty() ? background : chat_background())
     {
         if (!history_path_.empty()) {
             history_stop_path_ = history_path_;
@@ -223,6 +317,7 @@ public:
         if (window_) {
             DestroyWindow(window_);
         }
+        if (field_brush_) DeleteObject(field_brush_);
         if (!history_wrap_path_.empty()) DeleteFileW(history_wrap_path_.c_str());
     }
 
@@ -244,6 +339,15 @@ public:
             size.right - size.left, size.bottom - size.top, nullptr, nullptr, instance, this) != nullptr,
             "CreateWindowExW failed");
         if (history) {
+            const auto& colors = *codua_chat_colors();
+            field_brush_ = CreateSolidBrush(native_color(colors.field));
+            verify(field_brush_ != nullptr, "Could not create the chat field brush");
+            const auto caption = native_color(colors.background);
+            const auto caption_text = native_color(colors.theme.tree.text);
+            const auto border = native_color(colors.outline);
+            DwmSetWindowAttribute(window_, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+            DwmSetWindowAttribute(window_, DWMWA_TEXT_COLOR, &caption_text, sizeof(caption_text));
+            DwmSetWindowAttribute(window_, DWMWA_BORDER_COLOR, &border, sizeof(border));
             const auto* specs = codua_chat_controls();
             for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
                 controls_[i] = create_control(instance, specs[i]);
@@ -378,6 +482,14 @@ public:
             "Chat rendering must preserve native child controls");
         verify(IsWindowEnabled(controls_[CODUA_EDITOR]) && IsWindowEnabled(controls_[CODUA_SEND]),
             "New chats must allow typing and sending before opening history");
+        const auto editor = controls_[CODUA_EDITOR];
+        const auto scrollbar_visible = [editor] { return (GetWindowLongW(editor, GWL_STYLE) & WS_VSCROLL) != 0; };
+        verify(!scrollbar_visible(), "An empty editor must hide the scrollbar");
+        SendMessageW(editor, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8"));
+        verify(scrollbar_visible(), "The editor must show its scrollbar when the text overflows");
+        SetWindowTextW(editor, L"");
+        sync_editor_scrollbar();
+        verify(!scrollbar_visible(), "Clearing the editor must hide the scrollbar");
         verify(codua_chat_history_session_count(history_.get()) && draw(), "History test needs a saved conversation");
         click({120, CODUA_HISTORY_TOP + 36});
         verify(*codua_chat_get_state(session_.get()).pending_id, "History window did not request a conversation");
@@ -426,6 +538,28 @@ private:
         switch (message) {
         case WM_ERASEBKGND:
             return 1;
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORLISTBOX:
+            if (field_brush_) {
+                const auto& colors = *codua_chat_colors();
+                const auto dc = reinterpret_cast<HDC>(wparam);
+                SetBkColor(dc, native_color(colors.field));
+                SetTextColor(dc, native_color(colors.theme.tree.text));
+                return reinterpret_cast<LRESULT>(field_brush_);
+            }
+            return DefWindowProcW(window_, message, wparam, lparam);
+        case WM_DRAWITEM:
+            if (field_brush_ && paint_chat_control(*reinterpret_cast<const DRAWITEMSTRUCT*>(lparam))) return TRUE;
+            return DefWindowProcW(window_, message, wparam, lparam);
+        case WM_MEASUREITEM: {
+            auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);
+            if (field_brush_ && item.CtlType == ODT_COMBOBOX) {
+                item.itemHeight = MulDiv(26, GetDpiForWindow(window_), 96);
+                return TRUE;
+            }
+            return DefWindowProcW(window_, message, wparam, lparam);
+        }
         case WM_CONTEXTMENU:
             if (reinterpret_cast<HWND>(wparam) == window_ && session_ &&
                 transcript_context_menu({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)})) return 0;
@@ -435,6 +569,10 @@ private:
             InvalidateRect(window_, nullptr, FALSE);
             return 0;
         case WM_COMMAND:
+            if (controls_[CODUA_MODELS] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_MODELS]) {
+                InvalidateRect(controls_[CODUA_MODELS], nullptr, FALSE);
+                return 0;
+            }
             if (controls_[CODUA_SEND] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEND] && HIWORD(wparam) == BN_CLICKED) {
                 const auto state = codua_chat_get_state(session_.get());
                 if (state.send == CODUA_CHAT_SEND_STOP) stop_prompt();
@@ -443,6 +581,10 @@ private:
             }
             if (controls_[CODUA_SEARCH] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEARCH] && HIWORD(wparam) == EN_CHANGE) {
                 refresh_history_tree();
+                return 0;
+            }
+            if (controls_[CODUA_EDITOR] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_EDITOR] && HIWORD(wparam) == EN_CHANGE) {
+                sync_editor_scrollbar();
                 return 0;
             }
             if (controls_[CODUA_ARCHIVE] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_ARCHIVE] && HIWORD(wparam) == BN_CLICKED) {
@@ -605,33 +747,68 @@ private:
         send_pointer(WM_LBUTTONUP, position);
     }
 
+    bool paint_chat_control(const DRAWITEMSTRUCT& item) const
+    {
+        if (item.CtlType != ODT_BUTTON && item.CtlType != ODT_COMBOBOX) return false;
+        const auto& colors = *codua_chat_colors();
+        const bool enabled = IsWindowEnabled(item.hwndItem) && !(item.itemState & ODS_DISABLED);
+        const bool focused = (item.itemState & ODS_FOCUS) != 0;
+        RECT label_bounds = item.rcItem;
+        const int saved = SaveDC(item.hDC);
+        if (item.CtlType == ODT_BUTTON) {
+            const auto& action = colors.theme.button;
+            const bool primary = item.hwndItem == controls_[CODUA_SEND] || item.hwndItem == controls_[CODUA_RENAME_SAVE];
+            const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+            const auto fill = !enabled ? colors.theme.tree.background :
+                primary ? (pressed ? action.pressed : action.normal) :
+                pressed ? colors.theme.tree.selected : colors.field;
+            paint_control(item.hDC, item.rcItem, fill,
+                focused ? colors.theme.tree.indicator : primary && enabled ? fill : colors.outline);
+            InflateRect(&label_bounds, -4, 0);
+            paint_control_text(item.hDC, item.hwndItem, label_bounds, control_text(item.hwndItem),
+                enabled ? (primary ? action.text : colors.theme.tree.text) : colors.disabled, DT_CENTER);
+        } else {
+            const bool field = (item.itemState & ODS_COMBOBOXEDIT) != 0;
+            const auto fill = !field && (item.itemState & ODS_SELECTED) ? colors.theme.tree.selected : colors.field;
+            paint_control(item.hDC, item.rcItem, fill, !field && focused ? colors.theme.tree.indicator : fill);
+            label_bounds.left += MulDiv(field ? 6 : 8, GetDpiForWindow(item.hwndItem), 96);
+            if (item.itemID != static_cast<UINT>(-1)) {
+                paint_control_text(item.hDC, item.hwndItem, label_bounds, model_label(item.hwndItem, item.itemID),
+                    enabled ? colors.theme.tree.text : colors.disabled, DT_LEFT);
+            }
+        }
+        if (saved) RestoreDC(item.hDC, saved);
+        return true;
+    }
+
     HWND create_control(HINSTANCE instance, const codua_control_spec& spec)
     {
         DWORD styles = WS_CHILD | WS_TABSTOP;
         if (spec.visible) styles |= WS_VISIBLE;
         const wchar_t* window_type = L"EDIT";
-        DWORD extended = 0;
         switch (spec.kind) {
         case CODUA_FIELD:
-            styles |= ES_AUTOHSCROLL;
-            extended = WS_EX_CLIENTEDGE;
+            styles |= WS_BORDER | ES_AUTOHSCROLL;
             break;
         case CODUA_MULTILINE:
-            styles |= WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL;
-            extended = WS_EX_CLIENTEDGE;
+            styles |= WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL;
             break;
         case CODUA_BUTTON:
             window_type = L"BUTTON";
+            styles |= BS_OWNERDRAW;
             break;
         case CODUA_CHOICES:
             window_type = L"COMBOBOX";
-            styles |= CBS_DROPDOWNLIST;
+            styles |= CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
             break;
         }
         const auto label = wide_text(spec.label);
-        const HWND control = CreateWindowExW(extended, window_type, label.c_str(), styles,
+        const HWND control = CreateWindowExW(0, window_type, label.c_str(), styles,
             0, 0, 0, 0, window_, nullptr, instance, nullptr);
         verify(control, "Could not create a chat control");
+        if (spec.kind == CODUA_CHOICES) {
+            verify(SetWindowSubclass(control, model_field_proc, 0, 0), "Could not style the model field");
+        }
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
         if (spec.text_limit) SendMessageW(control, EM_SETLIMITTEXT, spec.text_limit, 0);
         if (spec.placeholder) {
@@ -653,8 +830,36 @@ private:
         for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
             const auto& box = bounds[i];
             const float height = i == CODUA_MODELS ? 300 : box.height;
+            if (i == CODUA_MODELS) {
+                SendMessageW(controls_[i], CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), pixel(box.height) - 4);
+                SendMessageW(controls_[i], CB_SETITEMHEIGHT, 0, pixel(26));
+            } else if (i == CODUA_EDITOR || i == CODUA_SEARCH || i == CODUA_RENAME) {
+                const int pad = pixel(8);
+                SendMessageW(controls_[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(pad, pad));
+            }
             MoveWindow(controls_[i], pixel(box.x), pixel(box.y), pixel(box.width), pixel(height), TRUE);
         }
+        sync_editor_scrollbar();
+    }
+
+    void sync_editor_scrollbar() const
+    {
+        const auto editor = controls_[CODUA_EDITOR];
+        RECT text_bounds{};
+        SendMessageW(editor, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&text_bounds));
+        const auto dc = GetDC(editor);
+        if (!dc) return;
+        const auto font = GetWindowFont(editor);
+        const auto old_font = font ? SelectObject(dc, font) : nullptr;
+        TEXTMETRICW metrics{};
+        const bool measured = GetTextMetricsW(dc, &metrics);
+        if (old_font) SelectObject(dc, old_font);
+        ReleaseDC(editor, dc);
+        if (!measured || metrics.tmHeight <= 0) return;
+        const auto capacity = std::max(1L, (text_bounds.bottom - text_bounds.top) / metrics.tmHeight);
+        const bool overflow = SendMessageW(editor, EM_GETLINECOUNT, 0, 0) > capacity;
+        const bool visible = (GetWindowLongW(editor, GWL_STYLE) & WS_VSCROLL) != 0;
+        if (overflow != visible) ShowScrollBar(editor, SB_VERT, overflow);
     }
 
     static std::wstring control_text(HWND control)
@@ -816,7 +1021,10 @@ private:
         verify(codua_chat_receive(session_.get(), &reply, editor.c_str(),
             streaming ? 0 : selected_profile(), &editor_update) == CODUA_CHAT_CHANGED,
             "Could not apply the conversation update");
-        if (editor_update) SetWindowTextW(controls_[CODUA_EDITOR], wide_text(editor_update).c_str());
+        if (editor_update) {
+            SetWindowTextW(controls_[CODUA_EDITOR], wide_text(editor_update).c_str());
+            sync_editor_scrollbar();
+        }
 
         if (streaming) {
             last_stream_ = std::move(bytes);
@@ -1192,6 +1400,7 @@ private:
         nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
     HWND controls_[CODUA_CONTROL_COUNT]{};
+    HBRUSH field_brush_ = nullptr;
     std::exception_ptr chat_error_;
     bool archive_view_ = false;
     std::string last_stream_;
@@ -1207,7 +1416,7 @@ private:
     std::string selected_node_;
     xui::WidgetId counter_{};
     xui::WidgetId selection_{};
-    xui::Ui ui_{background};
+    xui::Ui ui_;
     std::unique_ptr<codua_chat_session, decltype(&codua_chat_session_destroy)> session_{
         nullptr, codua_chat_session_destroy};
     ComPtr<ID3D11Device> device_;
