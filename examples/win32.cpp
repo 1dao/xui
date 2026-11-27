@@ -120,16 +120,30 @@ std::wstring model_label(HWND combo, WPARAM index)
     return text;
 }
 
-void paint_model_field(HWND combo, HDC dc, std::wstring_view label, const codua_chat_palette& colors)
+void paint_model_field(HWND combo, HDC dc, std::wstring_view label, codua_chat_theme theme)
 {
+    const auto& colors = *codua_chat_colors(theme);
     const bool enabled = IsWindowEnabled(combo);
     const bool focused = GetFocus() == combo;
     const auto text = enabled ? colors.theme.tree.text : colors.disabled;
     const UINT dpi = GetDpiForWindow(combo);
     RECT bounds{};
     GetClientRect(combo, &bounds);
-    paint_control(dc, bounds, enabled ? colors.field : colors.sidebar,
-        focused ? colors.theme.tree.indicator : colors.outline);
+    const auto fill = enabled ? colors.field : colors.sidebar;
+    const auto outline = focused ? colors.theme.tree.indicator : colors.outline;
+    if (theme == CODUA_THEME_CLASSIC) {
+        paint_control(dc, bounds, colors.field, colors.field);
+        const auto brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+        const auto pen = SelectObject(dc, GetStockObject(DC_PEN));
+        SetDCBrushColor(dc, native_color(fill));
+        SetDCPenColor(dc, native_color(colors.outline));
+        const int diameter = MulDiv(12, dpi, 96);
+        RoundRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom, diameter, diameter);
+        SelectObject(dc, pen);
+        SelectObject(dc, brush);
+    } else {
+        paint_control(dc, bounds, fill, outline);
+    }
     const int center_x = bounds.right - MulDiv(12, dpi, 96);
     const int center_y = bounds.bottom / 2;
     const int half = MulDiv(4, dpi, 96);
@@ -144,11 +158,26 @@ void paint_model_field(HWND combo, HDC dc, std::wstring_view label, const codua_
     paint_control_text(dc, combo, bounds, label, text, DT_LEFT);
 }
 
+struct ModelListContext {
+    HWND combo;
+    const codua_chat_theme* theme;
+};
+
 LRESULT CALLBACK model_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM lparam,
                                  UINT_PTR id, DWORD_PTR context)
 {
-    const HWND combo = reinterpret_cast<HWND>(context);
+    const auto& model_list = *reinterpret_cast<const ModelListContext*>(context);
+    const HWND combo = model_list.combo;
     if (message == WM_NCDESTROY) RemoveWindowSubclass(list, model_list_proc, id);
+    const bool classic = *model_list.theme == CODUA_THEME_CLASSIC;
+    if (classic && message == WM_ERASEBKGND) {
+        RECT bounds{};
+        GetClientRect(list, &bounds);
+        const auto dc = reinterpret_cast<HDC>(wparam);
+        const auto field = codua_chat_colors(CODUA_THEME_CLASSIC)->field;
+        paint_control(dc, bounds, field, field);
+        return 1;
+    }
     if (message == WM_WINDOWPOSCHANGING) {
         auto& position = *reinterpret_cast<WINDOWPOS*>(lparam);
         if (position.flags & SWP_SHOWWINDOW) {
@@ -169,7 +198,38 @@ LRESULT CALLBACK model_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM 
             }
         }
     }
-    return DefSubclassProc(list, message, wparam, lparam);
+    const auto result = DefSubclassProc(list, message, wparam, lparam);
+    if (message != WM_WINDOWPOSCHANGED && message != WM_NCPAINT) return result;
+
+    if (!classic) return result;
+
+    if (message == WM_WINDOWPOSCHANGED) {
+        const auto& position = *reinterpret_cast<const WINDOWPOS*>(lparam);
+        if (position.flags & SWP_SHOWWINDOW) {
+            RECT bounds{};
+            if (GetWindowRect(list, &bounds)) {
+                const int diameter = MulDiv(12, GetDpiForWindow(combo), 96);
+                const auto region = CreateRoundRectRgn(0, 0, bounds.right - bounds.left,
+                    bounds.bottom - bounds.top, diameter, diameter);
+                if (region && !SetWindowRgn(list, region, TRUE)) DeleteObject(region);
+            }
+        } else if (position.flags & SWP_HIDEWINDOW) {
+            SetWindowRgn(list, nullptr, FALSE);
+        }
+    } else {
+        const auto region = CreateRectRgn(0, 0, 0, 0);
+        if (region && GetWindowRgn(list, region) != ERROR) {
+            if (const HDC dc = GetWindowDC(list)) {
+                const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+                SetDCBrushColor(dc, native_color(codua_chat_colors(CODUA_THEME_CLASSIC)->outline));
+                const int width = MulDiv(1, GetDpiForWindow(combo), 96);
+                FrameRgn(dc, region, brush, width, width);
+                ReleaseDC(list, dc);
+            }
+        }
+        if (region) DeleteObject(region);
+    }
+    return result;
 }
 
 LRESULT CALLBACK model_field_proc(HWND combo, UINT message, WPARAM wparam, LPARAM lparam,
@@ -180,13 +240,13 @@ LRESULT CALLBACK model_field_proc(HWND combo, UINT message, WPARAM wparam, LPARA
     if (message == WM_PAINT || message == WM_PRINTCLIENT) {
         try {
             const auto label = model_label(combo, SendMessageW(combo, CB_GETCURSEL, 0, 0));
-            const auto& colors = *codua_chat_colors(*reinterpret_cast<const codua_chat_theme*>(context));
+            const auto theme = *reinterpret_cast<const codua_chat_theme*>(context);
             if (message == WM_PAINT) {
                 PAINTSTRUCT paint{};
-                paint_model_field(combo, BeginPaint(combo, &paint), label, colors);
+                paint_model_field(combo, BeginPaint(combo, &paint), label, theme);
                 EndPaint(combo, &paint);
             } else {
-                paint_model_field(combo, reinterpret_cast<HDC>(wparam), label, colors);
+                paint_model_field(combo, reinterpret_cast<HDC>(wparam), label, theme);
             }
             return 0;
         } catch (const std::bad_alloc&) {
@@ -1446,8 +1506,9 @@ private:
                 "Could not style the model field");
             COMBOBOXINFO info{};
             info.cbSize = sizeof(info);
+            model_list_ = {control, &theme_};
             verify(GetComboBoxInfo(control, &info) &&
-                SetWindowSubclass(info.hwndList, model_list_proc, 0, reinterpret_cast<DWORD_PTR>(control)),
+                SetWindowSubclass(info.hwndList, model_list_proc, 0, reinterpret_cast<DWORD_PTR>(&model_list_)),
                 "Could not place the model list");
         }
         if (spec.kind == CODUA_FIELD || spec.kind == CODUA_MULTILINE) {
@@ -1618,8 +1679,13 @@ private:
         RECT client{}, field{}, popup{};
         const bool opened = SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) &&
             GetClientRect(window_, &client) && GetWindowRect(combo, &field) && GetWindowRect(info.hwndList, &popup);
+        const auto region = CreateRectRgn(0, 0, 0, 0);
+        const bool rounded = region && GetWindowRgn(info.hwndList, region) == COMPLEXREGION &&
+            !PtInRegion(region, 0, 0) && PtInRegion(region, (popup.right - popup.left) / 2, 0);
+        if (region) DeleteObject(region);
         MapWindowPoints(window_, nullptr, reinterpret_cast<POINT*>(&client), 2);
         SendMessageW(combo, CB_SHOWDROPDOWN, FALSE, 0);
+        verify(rounded, "The classic model list must clip its outer corners");
         verify(opened && popup.bottom == field.top && popup.top >= client.top && popup.bottom <= client.bottom,
             "The bottom model selector must open above the field within the chat window");
     }
@@ -2191,6 +2257,7 @@ private:
     codua_chat_view chat_{};
     HWND controls_[CODUA_CONTROL_COUNT]{};
     codua_chat_theme theme_ = CODUA_THEME_DARK;
+    ModelListContext model_list_{};
     bool welcome_visible_ = false;
     bool sidebar_visible_ = true;
     bool history_collapsed_ = false;
