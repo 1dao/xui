@@ -4,6 +4,7 @@
 
 static const float margin = 16;
 static const float history_width = 272;
+static const float search_radius = 6;
 
 static const codua_chat_palette palettes[CODUA_THEME_COUNT] = {
     [CODUA_THEME_DARK] = {
@@ -92,6 +93,7 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
         xui_set_color(ui, view->activity, palette->secondary) &&
         xui_set_color(ui, view->sidebar, palette->sidebar) &&
         xui_set_color(ui, view->search_frame, palette->outline) &&
+        xui_set_color(ui, view->search_fill, palette->sidebar) &&
         xui_set_color(ui, view->composer, palette->outline) &&
         xui_set_color(ui, view->composer_fill, palette->field) &&
         xui_set_color(ui, view->composer_hint, palette->secondary) &&
@@ -121,6 +123,7 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
     const xui_rect unset = {0};
     view->sidebar = xui_add_panel(ui, XUI_ROOT, unset, palette->sidebar);
     view->search_frame = xui_add_panel(ui, XUI_ROOT, unset, palette->outline);
+    view->search_fill = xui_add_panel(ui, view->search_frame, unset, palette->sidebar);
     view->title_bar = xui_add_panel(ui, XUI_ROOT, unset, (xui_color){228, 234, 233, 255});
     view->tab_rule = xui_add_panel(ui, XUI_ROOT, unset, (xui_color){224, 228, 228, 255});
     view->workspace_fill = xui_add_panel(ui, view->title_bar, unset, (xui_color){214, 223, 222, 255});
@@ -148,6 +151,10 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
         xui_set_label_alignment(ui, view->welcome, XUI_TEXT_CENTER) &&
         xui_set_label_alignment(ui, view->welcome_hint, XUI_TEXT_CENTER) &&
         xui_set_label_alignment(ui, view->composer_mode, XUI_TEXT_CENTER) &&
+        xui_set_corner_radius(ui, view->search_frame, search_radius) &&
+        xui_set_corner_radius(ui, view->search_fill, search_radius - 1) &&
+        xui_set_corner_radius(ui, view->composer, 17.0f) &&
+        xui_set_corner_radius(ui, view->composer_fill, 16.0f) &&
         xui_set_corner_radius(ui, view->composer_mode_fill, 12.0f) &&
         xui_set_corner_radius(ui, view->workspace_fill, 6.0f) &&
         codua_chat_apply_theme(view, ui, CODUA_THEME_DARK);
@@ -171,6 +178,8 @@ void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, flo
     xui_set_bounds(ui, view->sidebar, classic && sidebar ?
         (xui_rect){0, CODUA_CLASSIC_TABS, 300, fmaxf(0, height - CODUA_CLASSIC_TABS)} : unset);
     xui_set_bounds(ui, view->search_frame, search_frame);
+    xui_set_bounds(ui, view->search_fill, search_frame.width > 0 ?
+        (xui_rect){1, 1, search_frame.width - 2, search_frame.height - 2} : unset);
     xui_set_bounds(ui, view->title_bar, classic ? (xui_rect){0, 0, width, CODUA_CLASSIC_TITLE} : unset);
     xui_set_bounds(ui, view->tab_rule, classic ? (xui_rect){0, CODUA_CLASSIC_TABS - 1, width, 1} : unset);
     xui_set_bounds(ui, view->workspace_fill, (xui_rect){50, 8, 105, 22});
@@ -212,7 +221,8 @@ void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, flo
     if (classic) {
         boxes[CODUA_THEME] = unset;
         boxes[CODUA_SEARCH] = sidebar ?
-            (xui_rect){search_frame.x + 1, search_frame.y + 1, search_frame.width - 2, search_frame.height - 2} : unset;
+            (xui_rect){search_frame.x + search_radius, search_frame.y + 1,
+                search_frame.width - 2 * search_radius, search_frame.height - 2} : unset;
         boxes[CODUA_ARCHIVE] = sidebar ? (xui_rect){187, 116, 48, 27} : unset;
         boxes[CODUA_CLASSIC_COLLAPSE] = sidebar ? (xui_rect){239, 116, 49, 27} : unset;
         boxes[CODUA_CLASSIC_SIDEBAR] = (xui_rect){0, 0, 46, CODUA_CLASSIC_TITLE};

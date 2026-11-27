@@ -1481,7 +1481,7 @@ private:
                 SendMessageW(controls_[i], CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), pixel(box.height) - 4);
                 SendMessageW(controls_[i], CB_SETITEMHEIGHT, 0, pixel(26));
             } else if (i == CODUA_EDITOR || i == CODUA_SEARCH || i == CODUA_RENAME) {
-                const int pad = pixel(8);
+                const int pad = pixel(i == CODUA_SEARCH && theme_ == CODUA_THEME_CLASSIC ? 3.0f : 8.0f);
                 const int right = i == CODUA_EDITOR ? pixel(XUI_SCROLLBAR_GUTTER + 4) : pad;
                 SendMessageW(controls_[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(pad, right));
             }
