@@ -371,7 +371,7 @@ struct SettingsDialog {
             const int dpi = GetDpiForWindow(window);
             const auto pixel = [dpi](int n) { return MulDiv(n, dpi, 96); };
             form.font = CreateFontW(-pixel(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
             const auto add = [&](const wchar_t* kind, const wchar_t* value, DWORD style, int id,
                 int x, int y, int width, int height, DWORD edge = 0) {
                 const auto child = CreateWindowExW(edge, kind, value, WS_CHILD | WS_VISIBLE | style,
@@ -561,6 +561,7 @@ public:
             DestroyWindow(window_);
         }
         if (controls_font_) DeleteObject(controls_font_);
+        if (inspector_font_) DeleteObject(inspector_font_);
         if (field_brush_) DeleteObject(field_brush_);
         if (search_brush_) DeleteObject(search_brush_);
         if (!history_wrap_path_.empty()) DeleteFileW(history_wrap_path_.c_str());
@@ -2087,17 +2088,27 @@ private:
     {
         if (controls_font_ && controls_font_dpi_ == dpi) return true;
         // Match the Segoe UI face used by the DirectWrite renderer at 14 DIPs.
-        const HFONT font = CreateFontW(-MulDiv(14, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        const auto make_font = [dpi](DWORD quality) {
+            return CreateFontW(-MulDiv(14, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, quality, DEFAULT_PITCH, L"Segoe UI");
+        };
+        const HFONT font = make_font(CLEARTYPE_QUALITY);
         if (!font) return false;
+        // Use grayscale at the inspector so its text, like the DirectWrite history, has no RGB fringes.
+        const HFONT inspector_font = make_font(ANTIALIASED_QUALITY);
+        if (!inspector_font) {
+            DeleteObject(font);
+            return false;
+        }
         for (const auto control : controls_) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         for (const auto control : {inspector_title_, inspector_description_, inspector_action_, inspector_close_, inspector_tree_}) {
-            if (control) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+            if (control) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(inspector_font), TRUE);
         }
         TreeView_SetItemHeight(inspector_tree_, MulDiv(24, dpi, 96));
         if (const auto previous = std::exchange(controls_font_, font)) DeleteObject(previous);
+        if (const auto previous = std::exchange(inspector_font_, inspector_font)) DeleteObject(previous);
         controls_font_dpi_ = dpi;
         return true;
     }
@@ -2660,8 +2671,9 @@ private:
         const auto previous_theme = theme_;
         for (const auto theme : {CODUA_THEME_DARK, CODUA_THEME_LIGHT, CODUA_THEME_CLASSIC}) {
             apply_chat_theme(theme);
-            RECT area{}, row{};
-            verify(GetClientRect(inspector_tree_, &area) && TreeView_GetItemRect(inspector_tree_, child, &row, FALSE),
+            RECT area{}, row{}, label{};
+            verify(GetClientRect(inspector_tree_, &area) && TreeView_GetItemRect(inspector_tree_, child, &row, FALSE) &&
+                TreeView_GetItemRect(inspector_tree_, child, &label, TRUE),
                 "Could not read the inspector row bounds");
             const auto screen = GetDC(inspector_tree_);
             const auto surface = CreateCompatibleDC(screen);
@@ -2670,6 +2682,17 @@ private:
             SendMessageW(inspector_tree_, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(surface), PRF_CLIENT | PRF_ERASEBKGND);
             const auto selected = GetPixel(surface, area.right - 8, (row.top + row.bottom) / 2);
             const auto background = GetPixel(surface, area.right - 8, area.bottom - 8);
+            bool has_ink = false, has_color_fringes = false;
+            if (theme == CODUA_THEME_CLASSIC) {
+                for (LONG y = label.top; y < label.bottom; ++y) {
+                    for (LONG x = label.left; x < std::min(label.right, area.right); ++x) {
+                        const auto pixel = GetPixel(surface, x, y);
+                        has_ink |= GetRValue(pixel) < 160;
+                        has_color_fringes |= std::abs(GetRValue(pixel) - GetGValue(pixel)) > 4 ||
+                            std::abs(GetGValue(pixel) - GetBValue(pixel)) > 4;
+                    }
+                }
+            }
             SelectObject(surface, old);
             DeleteObject(bitmap);
             DeleteDC(surface);
@@ -2677,6 +2700,9 @@ private:
             const auto& colors = *codua_chat_colors(theme);
             verify(background == xui_win32_color(colors.sidebar) && selected == xui_win32_color(colors.theme.tree.selected),
                 "The inspector background and selected row must match the history palette");
+            if (theme == CODUA_THEME_CLASSIC) {
+                verify(has_ink && !has_color_fringes, "Inspector text must render without ClearType color fringes");
+            }
         }
         apply_chat_theme(previous_theme);
         SendMessageW(inspector_close_, BM_CLICK, 0, 0);
@@ -2705,6 +2731,11 @@ private:
                             metrics.lfHeight == -MulDiv(14, test_dpi, 96) && std::wstring_view(metrics.lfFaceName) == L"Segoe UI",
                             "The native control font must match the current DPI and UI face");
                     }
+                    const auto font = GetWindowFont(inspector_tree_);
+                    LOGFONTW metrics{};
+                    verify(font == inspector_font_ && GetObjectW(font, sizeof(metrics), &metrics) == sizeof(metrics) &&
+                        metrics.lfHeight == -MulDiv(14, test_dpi, 96) && metrics.lfQuality == ANTIALIASED_QUALITY,
+                        "The inspector font must keep grayscale antialiasing at each DPI");
                 }
                 layout_composer();
                 apply_chat_theme(CODUA_THEME_CLASSIC);
@@ -3134,6 +3165,7 @@ private:
     HBRUSH field_brush_ = nullptr;
     HBRUSH search_brush_ = nullptr;
     HFONT controls_font_ = nullptr;
+    HFONT inspector_font_ = nullptr;
     UINT controls_font_dpi_ = 0;
     std::exception_ptr chat_error_;
     bool archive_view_ = false;
