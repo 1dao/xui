@@ -46,6 +46,20 @@ static xui_key key_code(WPARAM key)
     }
 }
 
+bool xui_win32_key_event(UINT message, WPARAM wparam, LPARAM lparam, xui_input_event *event)
+{
+    const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+    if (!down && message != WM_KEYUP && message != WM_SYSKEYUP) return false;
+    const xui_key code = key_code(wparam);
+    if (code == XUI_KEY_UNKNOWN) return false;
+    *event = (xui_input_event){
+        .type = down ? XUI_INPUT_KEY_DOWN : XUI_INPUT_KEY_UP,
+        .modifiers = modifiers(),
+        .data.key = {code, down && (lparam & (1L << 30)) != 0},
+    };
+    return true;
+}
+
 static bool dispatch_text(xui_win32_input *input, UINT message, WPARAM value,
                           xui_win32_input_sink sink, void *context)
 {
@@ -128,10 +142,7 @@ bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, 
         event.type = XUI_INPUT_FOCUS_LOST;
         break;
     case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP:
-        event.type = (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) ? XUI_INPUT_KEY_DOWN : XUI_INPUT_KEY_UP;
-        event.data.key.code = key_code(wparam);
-        if (event.data.key.code == XUI_KEY_UNKNOWN) return false;
-        event.data.key.repeat = event.type == XUI_INPUT_KEY_DOWN && (lparam & (1L << 30)) != 0;
+        if (!xui_win32_key_event(message, wparam, lparam, &event)) return false;
         break;
     case WM_UNICHAR: case WM_CHAR:
         if (message == WM_UNICHAR && wparam == UNICODE_NOCHAR) {

@@ -611,6 +611,7 @@ public:
         MSG message{};
         BOOL result;
         while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
+            if (dispatch_chat_shortcut(message)) continue;
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
@@ -706,6 +707,31 @@ public:
     }
 
 private:
+    bool dispatch_chat_shortcut(const MSG& message)
+    {
+        if (!session_ || message.message != WM_KEYDOWN || !message.hwnd ||
+            message.hwnd == ime_editor_ || (message.hwnd != window_ && !IsChild(window_, message.hwnd))) return false;
+        xui_input_event event{};
+        if (!xui_win32_key_event(message.message, message.wParam, message.lParam, &event)) return false;
+        const auto state = codua_chat_get_state(session_.get());
+        const bool handled = xui_dispatch_button_shortcut(&send_action_, &event, state.send == CODUA_CHAT_SEND_READY);
+        if (auto error = std::exchange(chat_error_, {})) std::rethrow_exception(error);
+        return handled;
+    }
+
+    static LRESULT CALLBACK chat_edit_proc(HWND control, UINT message, WPARAM wparam, LPARAM lparam,
+                                          UINT_PTR id, DWORD_PTR context)
+    {
+        auto& app = *reinterpret_cast<Demo*>(context);
+        if (message == WM_IME_STARTCOMPOSITION) {
+            app.ime_editor_ = control;
+        } else if (message == WM_IME_ENDCOMPOSITION || message == WM_KILLFOCUS || message == WM_NCDESTROY) {
+            if (app.ime_editor_ == control) app.ime_editor_ = nullptr;
+        }
+        if (message == WM_NCDESTROY) RemoveWindowSubclass(control, chat_edit_proc, id);
+        return DefSubclassProc(control, message, wparam, lparam);
+    }
+
     static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
     {
         if (message == WM_NCCREATE) {
@@ -797,7 +823,8 @@ private:
             if (controls_[CODUA_SEND] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEND] && HIWORD(wparam) == BN_CLICKED) {
                 const auto state = codua_chat_get_state(session_.get());
                 if (state.send == CODUA_CHAT_SEND_STOP) stop_prompt();
-                else if (state.send == CODUA_CHAT_SEND_READY) send_prompt();
+                else if (state.send == CODUA_CHAT_SEND_READY) xui_invoke_button_action(&send_action_);
+                if (auto error = std::exchange(chat_error_, {})) std::rethrow_exception(error);
                 return 0;
             }
             if (controls_[CODUA_SEARCH] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEARCH] && HIWORD(wparam) == EN_CHANGE) {
@@ -1063,6 +1090,10 @@ private:
         if (spec.kind == CODUA_CHOICES) {
             verify(SetWindowSubclass(control, model_field_proc, 0, 0), "Could not style the model field");
         }
+        if (spec.kind == CODUA_FIELD || spec.kind == CODUA_MULTILINE) {
+            verify(SetWindowSubclass(control, chat_edit_proc, 0, reinterpret_cast<DWORD_PTR>(this)),
+                "Could not track IME composition");
+        }
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
         if (spec.text_limit) SendMessageW(control, EM_SETLIMITTEXT, spec.text_limit, 0);
         if (spec.placeholder) {
@@ -1258,7 +1289,12 @@ private:
             last_stream_ = std::move(bytes);
             InvalidateRect(window_, nullptr, FALSE);
             if (chat_test_ && !test_stream_seen_ && last_stream_.find("模拟流式片段") != std::string::npos) {
-                stop_prompt();
+                verify(test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter must be consumed while generating");
+                verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP &&
+                    !std::filesystem::exists(history_cancel_path_), "Ctrl+Enter must not stop generation");
+                SendMessageW(controls_[CODUA_SEND], BM_CLICK, 0, 0);
+                verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOPPING,
+                    "The Stop button must still stop generation");
                 test_stream_seen_ = true;
             }
             return true;
@@ -1330,6 +1366,19 @@ private:
             "The copy shortcut did not return the selected transcript text");
     }
 
+    bool test_editor_shortcut(unsigned modifiers, WPARAM key = VK_RETURN, LPARAM flags = 0)
+    {
+        BYTE original[256]{}, keys[256]{};
+        verify(GetKeyboardState(original), "Could not read the test keyboard state");
+        if (modifiers & XUI_MOD_CONTROL) keys[VK_CONTROL] = 0x80;
+        if (modifiers & XUI_MOD_SHIFT) keys[VK_SHIFT] = 0x80;
+        verify(SetKeyboardState(keys), "Could not set the test keyboard state");
+        const MSG message{controls_[CODUA_EDITOR], WM_KEYDOWN, key, flags, 0, {}};
+        const bool handled = dispatch_chat_shortcut(message);
+        verify(SetKeyboardState(original), "Could not restore the test keyboard state");
+        return handled;
+    }
+
     void verify_history_preview(const codua_chat_reply& reply)
     {
         if (chat_test_) {
@@ -1340,8 +1389,21 @@ private:
                 ++test_chat_stage_;
                 verify_transcript_copy(reply);
                 verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
-                SetWindowTextW(controls_[CODUA_EDITOR], L"继续聊天测试");
-                SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_SEND]));
+                const HWND editor = controls_[CODUA_EDITOR];
+                SetWindowTextW(editor, L"");
+                verify(!test_editor_shortcut(0), "Plain Enter must pass through to the editor");
+                SendMessageW(editor, WM_CHAR, L'\r', 0);
+                verify(control_text(editor) == L"\r\n", "Plain Enter must insert a newline");
+                SetWindowTextW(editor, L"继续聊天测试");
+                verify(!test_editor_shortcut(XUI_MOD_CONTROL | XUI_MOD_SHIFT), "Shortcut modifiers must match exactly");
+                SendMessageW(editor, WM_IME_STARTCOMPOSITION, 0, 0);
+                verify(!test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter must reach the IME during composition");
+                SendMessageW(editor, WM_IME_ENDCOMPOSITION, 0, 0);
+                verify(!test_editor_shortcut(XUI_MOD_CONTROL, VK_PROCESSKEY), "IME-owned keys must pass through");
+                verify(test_editor_shortcut(XUI_MOD_CONTROL, VK_RETURN, 1L << 30) &&
+                    codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_READY,
+                    "Holding Enter must not send a message");
+                verify(test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter was not recognized");
                 verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP, "Composer did not submit the message");
                 return;
             }
@@ -1351,7 +1413,9 @@ private:
                 SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_ARCHIVE]));
                 SetWindowTextW(controls_[CODUA_SEARCH], L"");
                 SetWindowTextW(controls_[CODUA_EDITOR], L"新增会话测试");
-                send_prompt();
+                SendMessageW(controls_[CODUA_SEND], BM_CLICK, 0, 0);
+                verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP,
+                    "Clicking Send must submit the message");
                 return;
             }
             const unsigned flags = codua_chat_history_flags(history_.get(), state.current_id);
@@ -1628,6 +1692,13 @@ private:
         nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
     HWND controls_[CODUA_CONTROL_COUNT]{};
+    HWND ime_editor_ = nullptr;
+    const xui_button_action send_action_{XUI_KEY_ENTER, XUI_MOD_CONTROL, [](void* context) noexcept {
+        auto& app = *static_cast<Demo*>(context);
+        try {
+            app.send_prompt();
+        } catch (...) { app.chat_error_ = std::current_exception(); }
+    }, this};
     EditorScrollbar editor_scrollbar_;
     HBRUSH field_brush_ = nullptr;
     std::exception_ptr chat_error_;

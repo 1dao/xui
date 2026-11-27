@@ -15,6 +15,10 @@ typedef struct {
 
 typedef unsigned (*xui_win32_input_sink)(void *context, const xui_input_event *event);
 
+/* Decode a key message before TranslateMessage. IME-owned VK_PROCESSKEY
+ * messages have no xui key and stay in the normal Win32 message path. */
+bool xui_win32_key_event(UINT message, WPARAM wparam, LPARAM lparam, xui_input_event *event);
+
 /* Call from the host window procedure. Native text controls keep their own
  * messages. A false result lets the host handle the original message. */
 bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, WPARAM wparam, LPARAM lparam,

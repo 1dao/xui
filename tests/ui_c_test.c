@@ -67,6 +67,31 @@ static void click(void *context)
     ++((fixture *)context)->clicks;
 }
 
+static void test_button_shortcut(void)
+{
+    fixture test = {0};
+    const xui_button_action action = {XUI_KEY_ENTER, XUI_MOD_CONTROL, click, &test};
+    xui_input_event event = {.type = XUI_INPUT_KEY_DOWN, .data.key = {XUI_KEY_ENTER, false}};
+
+    CHECK(!xui_dispatch_button_shortcut(&action, &event, true));
+    event.modifiers = XUI_MOD_CONTROL | XUI_MOD_SHIFT;
+    CHECK(!xui_dispatch_button_shortcut(&action, &event, true));
+    event.modifiers = XUI_MOD_CONTROL;
+    event.type = XUI_INPUT_KEY_UP;
+    CHECK(!xui_dispatch_button_shortcut(&action, &event, true));
+    event.type = XUI_INPUT_KEY_DOWN;
+    event.data.key.code = XUI_KEY_SPACE;
+    CHECK(!xui_dispatch_button_shortcut(&action, &event, true));
+    event.data.key.code = XUI_KEY_ENTER;
+    CHECK(xui_dispatch_button_shortcut(&action, &event, false) && test.clicks == 0);
+    event.data.key.repeat = true;
+    CHECK(xui_dispatch_button_shortcut(&action, &event, true) && test.clicks == 0);
+    event.data.key.repeat = false;
+    CHECK(xui_dispatch_button_shortcut(&action, &event, true) && test.clicks == 1);
+    xui_invoke_button_action(&action);
+    CHECK(test.clicks == 2);
+}
+
 static void select_node(void *context, const char *id, const char *label)
 {
     fixture *test = context;
@@ -398,6 +423,7 @@ int main(void)
     CHECK(xui_pointer_up(test.ui, (xui_point){8, 64}));
     CHECK(test.clicks == 1);
     xui_destroy(test.ui);
+    test_button_shortcut();
     test_input();
     test_pointer_capture();
     test_scrollbar();

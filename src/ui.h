@@ -177,6 +177,19 @@ typedef struct {
     } data;
 } xui_input_event;
 
+typedef struct {
+    xui_key key;
+    unsigned modifiers;
+    xui_click_fn invoke;
+    void *context;
+} xui_button_action;
+
+void xui_invoke_button_action(const xui_button_action *action);
+/* Call before translating native text input. An exact key-down match is
+ * consumed even when disabled or repeated, but only an enabled first press
+ * invokes the action. Hosts should leave IME composition keys to the editor. */
+bool xui_dispatch_button_shortcut(const xui_button_action *action, const xui_input_event *event, bool enabled);
+
 typedef bool (*xui_input_fn)(void *context, const xui_input_event *event);
 
 /* Handlers get key and text events for the focused widget, plus move, button

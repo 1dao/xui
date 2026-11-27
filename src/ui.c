@@ -1236,6 +1236,20 @@ static unsigned pointer_button_input(xui_ui *ui, const xui_input_event *event)
     return moved || previous != ui->focused ? XUI_INPUT_REDRAW : 0;
 }
 
+void xui_invoke_button_action(const xui_button_action *action)
+{
+    if (action && action->invoke) action->invoke(action->context);
+}
+
+bool xui_dispatch_button_shortcut(const xui_button_action *action, const xui_input_event *event, bool enabled)
+{
+    if (!action || !action->invoke || !event || action->key == XUI_KEY_UNKNOWN ||
+        event->type != XUI_INPUT_KEY_DOWN || event->data.key.code != action->key ||
+        event->modifiers != action->modifiers) return false;
+    if (enabled && !event->data.key.repeat) xui_invoke_button_action(action);
+    return true;
+}
+
 static unsigned keyboard_input(xui_ui *ui, const xui_input_event *event)
 {
     xui_widget_id id = ui->focused;
