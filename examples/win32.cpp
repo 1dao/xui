@@ -1,6 +1,7 @@
 #include "d3d11_renderer.h"
 #include "chat_history.h"
 #include "ui.hpp"
+#include "win32_controls.h"
 #include "win32_input.h"
 
 #include <commctrl.h>
@@ -33,6 +34,7 @@ using Microsoft::WRL::ComPtr;
 constexpr wchar_t window_class[] = L"xui.demo";
 constexpr wchar_t settings_key[] = L"Software\\Codua\\xui";
 constexpr wchar_t theme_value[] = L"Theme";
+constexpr int popup_radius = 6;
 constexpr xui::Color background{20, 27, 39};
 constexpr xui::Color foreground{239, 246, 255};
 constexpr xui::Color secondary{169, 188, 211};
@@ -76,11 +78,6 @@ std::uint32_t rgb(xui::Color color)
     return (color.r << 16) | (color.g << 8) | color.b;
 }
 
-COLORREF native_color(xui_color color)
-{
-    return RGB(color.r, color.g, color.b);
-}
-
 codua_chat_theme load_chat_theme()
 {
     DWORD theme = CODUA_THEME_DARK;
@@ -90,35 +87,9 @@ codua_chat_theme load_chat_theme()
     return CODUA_THEME_CLASSIC;
 }
 
-void paint_control(HDC dc, const RECT& bounds, xui_color fill, xui_color outline)
-{
-    const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-    SetDCBrushColor(dc, native_color(fill));
-    FillRect(dc, &bounds, brush);
-    SetDCBrushColor(dc, native_color(outline));
-    FrameRect(dc, &bounds, brush);
-}
-
-void paint_rounded_control(HDC dc, const RECT& bounds, int diameter, xui_color fill, xui_color outline)
-{
-    const auto brush = SelectObject(dc, GetStockObject(DC_BRUSH));
-    const auto pen = SelectObject(dc, GetStockObject(DC_PEN));
-    SetDCBrushColor(dc, native_color(fill));
-    SetDCPenColor(dc, native_color(outline));
-    RoundRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom, diameter, diameter);
-    SelectObject(dc, pen);
-    SelectObject(dc, brush);
-}
-
 void paint_control_text(HDC dc, HWND control, RECT bounds, std::wstring_view text, xui_color color, UINT alignment)
 {
-    const auto font = reinterpret_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0));
-    const auto previous = font ? SelectObject(dc, font) : nullptr;
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, native_color(color));
-    DrawTextW(dc, text.data(), static_cast<int>(text.size()), &bounds,
-        alignment | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-    if (previous) SelectObject(dc, previous);
+    xui_win32_paint_control_text(dc, control, bounds, text.data(), static_cast<int>(text.size()), color, alignment);
 }
 
 std::wstring model_label(HWND combo, WPARAM index)
@@ -140,17 +111,12 @@ void paint_model_field(HWND combo, HDC dc, std::wstring_view label, codua_chat_t
     RECT bounds{};
     GetClientRect(combo, &bounds);
     const auto fill = enabled ? colors.field : colors.sidebar;
-    paint_control(dc, bounds, colors.field, colors.field);
-    paint_rounded_control(dc, bounds, MulDiv(12, dpi, 96), fill, colors.outline);
+    xui_win32_paint_rect(dc, bounds, colors.field, colors.field);
+    xui_win32_paint_rounded_rect(dc, bounds, MulDiv(12, dpi, 96), fill, colors.outline);
     const int center_x = bounds.right - MulDiv(12, dpi, 96);
     const int center_y = bounds.bottom / 2;
     const int half = MulDiv(4, dpi, 96);
-    const auto pen = SelectObject(dc, GetStockObject(DC_PEN));
-    SetDCPenColor(dc, native_color(text));
-    MoveToEx(dc, center_x - half, center_y - half / 2, nullptr);
-    LineTo(dc, center_x, center_y + half / 2);
-    LineTo(dc, center_x + half + 1, center_y - half / 2 - 1);
-    SelectObject(dc, pen);
+    xui_win32_paint_chevron(dc, {center_x, center_y}, half, false, text);
     bounds.left += MulDiv(8, dpi, 96);
     bounds.right = center_x - 2 * half;
     paint_control_text(dc, combo, bounds, label, text, DT_LEFT);
@@ -162,80 +128,14 @@ struct ModelListContext {
     const codua_chat_theme* theme;
 };
 
-HRGN rounded_popup_region(int width, int height, int inset, UINT dpi)
-{
-    const int diameter = MulDiv(12, dpi, 96) - 2 * inset;
-    // GDI's rounded region otherwise stops a pixel before the right and bottom window edges.
-    return CreateRoundRectRgn(inset, inset, width - inset + 1, height - inset + 1, diameter, diameter);
-}
-
-bool round_popup(HWND popup, UINT dpi)
-{
-    RECT bounds{};
-    if (!GetWindowRect(popup, &bounds)) return false;
-    const auto region = rounded_popup_region(bounds.right - bounds.left, bounds.bottom - bounds.top, 0, dpi);
-    if (!region) return false;
-    if (SetWindowRgn(popup, region, TRUE)) return true;
-    DeleteObject(region);
-    return false;
-}
-
-void clip_model_list_row(HWND list, HDC dc, UINT dpi)
-{
-    RECT popup{};
-    POINT client{};
-    if (!IsWindowVisible(list) || !GetWindowRect(list, &popup) || !ClientToScreen(list, &client)) return;
-    const auto inside = rounded_popup_region(popup.right - popup.left, popup.bottom - popup.top,
-        MulDiv(1, dpi, 96), dpi);
-    if (!inside) return;
-    OffsetRgn(inside, popup.left - client.x, popup.top - client.y);
-    ExtSelectClipRgn(dc, inside, RGN_AND);
-    DeleteObject(inside);
-}
-
-void paint_popup_outline(HWND popup, HDC dc, UINT dpi, const codua_chat_palette& colors)
-{
-    RECT bounds{};
-    if (!GetWindowRect(popup, &bounds)) return;
-    const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
-    const int border = MulDiv(1, dpi, 96);
-    if (width <= 2 * border || height <= 2 * border) return;
-
-    const auto outer = rounded_popup_region(width, height, 0, dpi);
-    const auto inner = rounded_popup_region(width, height, border, dpi);
-    const auto background = CreateSolidBrush(native_color(colors.field));
-    const auto brush = CreateSolidBrush(native_color(colors.outline));
-    const int rim = MulDiv(3, dpi, 96);
-    if (outer && background) FrameRgn(dc, outer, background, rim, rim);
-    if (outer && inner && brush && CombineRgn(outer, outer, inner, RGN_DIFF) != ERROR) {
-        FillRgn(dc, outer, brush);
-    }
-    if (outer) DeleteObject(outer);
-    if (inner) DeleteObject(inner);
-    if (background) DeleteObject(background);
-    if (brush) DeleteObject(brush);
-}
-
-void repaint_popup_outline(HWND popup, UINT message, WPARAM wparam, LPARAM lparam,
-                           UINT dpi, const codua_chat_palette& colors)
-{
-    if (message == WM_NCPAINT || message == WM_PAINT) {
-        if (const HDC dc = GetWindowDC(popup)) {
-            paint_popup_outline(popup, dc, dpi, colors);
-            ReleaseDC(popup, dc);
-        }
-    } else if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
-        paint_popup_outline(popup, reinterpret_cast<HDC>(wparam), dpi, colors);
-    }
-}
-
 LRESULT CALLBACK theme_menu_proc(HWND popup, UINT message, WPARAM wparam, LPARAM lparam,
                                  UINT_PTR id, DWORD_PTR context)
 {
     if (message == WM_NCDESTROY) RemoveWindowSubclass(popup, theme_menu_proc, id);
     const auto result = DefSubclassProc(popup, message, wparam, lparam);
     const auto& colors = *codua_chat_colors(*reinterpret_cast<const codua_chat_theme*>(context));
-    repaint_popup_outline(popup, message, wparam, lparam, GetDpiForWindow(popup), colors);
+    xui_win32_repaint_popup_outline(popup, message, wparam, lparam, GetDpiForWindow(popup),
+        {popup_radius, colors.field, colors.outline});
     return result;
 }
 
@@ -250,39 +150,23 @@ LRESULT CALLBACK model_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM 
         RECT bounds{};
         GetClientRect(list, &bounds);
         const auto dc = reinterpret_cast<HDC>(wparam);
-        paint_control(dc, bounds, colors.field, colors.field);
+        xui_win32_paint_rect(dc, bounds, colors.field, colors.field);
         return 1;
     }
     if (message == WM_WINDOWPOSCHANGING) {
-        auto& position = *reinterpret_cast<WINDOWPOS*>(lparam);
-        if (position.flags & SWP_SHOWWINDOW) {
-            RECT field{}, client{}, popup{};
-            const HWND window = GetParent(combo);
-            if (GetWindowRect(combo, &field) && GetClientRect(window, &client) && GetWindowRect(list, &popup)) {
-                MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&client), 2);
-                const LONG height = position.flags & SWP_NOSIZE ? popup.bottom - popup.top : position.cy;
-                const LONG below = client.bottom - field.bottom;
-                const LONG above = field.top - client.top;
-                if (height > below && above > below) {
-                    position.cy = std::min(height, above);
-                    position.y = field.top - position.cy;
-                    if (position.flags & SWP_NOSIZE) position.cx = popup.right - popup.left;
-                    if (position.flags & SWP_NOMOVE) position.x = popup.left;
-                    position.flags &= ~(SWP_NOMOVE | SWP_NOSIZE);
-                }
-            }
-        }
+        xui_win32_fit_dropdown(list, combo, GetParent(combo), reinterpret_cast<WINDOWPOS*>(lparam));
     }
     const auto result = DefSubclassProc(list, message, wparam, lparam);
     if (message == WM_WINDOWPOSCHANGED) {
         const auto& position = *reinterpret_cast<const WINDOWPOS*>(lparam);
         if (position.flags & SWP_SHOWWINDOW) {
-            round_popup(list, GetDpiForWindow(combo));
+            xui_win32_round_popup(list, GetDpiForWindow(combo), popup_radius);
         } else if (position.flags & SWP_HIDEWINDOW) {
             SetWindowRgn(list, nullptr, FALSE);
         }
     }
-    repaint_popup_outline(list, message, wparam, lparam, GetDpiForWindow(combo), colors);
+    xui_win32_repaint_popup_outline(list, message, wparam, lparam, GetDpiForWindow(combo),
+        {popup_radius, colors.field, colors.outline});
     return result;
 }
 
@@ -313,206 +197,6 @@ LRESULT CALLBACK model_field_proc(HWND combo, UINT message, WPARAM wparam, LPARA
     }
     return result;
 }
-
-class EditorScrollbar {
-public:
-    void attach(HWND editor, HINSTANCE instance, const codua_chat_theme& theme)
-    {
-        editor_ = editor;
-        theme_ = &theme;
-        bar_ = CreateWindowExW(0, L"STATIC", nullptr, WS_CHILD | SS_NOTIFY,
-            0, 0, 0, 0, editor_, nullptr, instance, nullptr);
-        verify(bar_ != nullptr, "Could not create the composer scrollbar");
-        const auto context = reinterpret_cast<DWORD_PTR>(this);
-        verify(SetWindowSubclass(bar_, bar_proc, 0, context) && SetWindowSubclass(editor_, editor_proc, 0, context),
-            "Could not attach the composer scrollbar");
-    }
-
-    void layout()
-    {
-        if (!bar_) return;
-        dpi_ = GetDpiForWindow(editor_);
-        RECT area{};
-        GetClientRect(editor_, &area);
-        const int width = std::max(0L, area.right - 2);
-        const int gutter = std::min(width, MulDiv(XUI_SCROLLBAR_GUTTER, dpi_, 96));
-        MoveWindow(bar_, 1 + width - gutter, 1, gutter, std::max(0L, area.bottom - 2), TRUE);
-
-        SendMessageW(editor_, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&area));
-        if (const auto dc = GetDC(editor_)) {
-            const auto font = GetWindowFont(editor_);
-            const auto old = font ? SelectObject(dc, font) : nullptr;
-            TEXTMETRICW metrics{};
-            if (GetTextMetricsW(dc, &metrics) && metrics.tmHeight > 0) {
-                page_ = std::max(1L, (area.bottom - area.top) / metrics.tmHeight);
-            }
-            if (old) SelectObject(dc, old);
-            ReleaseDC(editor_, dc);
-        }
-        sync();
-    }
-
-    void sync()
-    {
-        if (!bar_) return;
-        const int count = Edit_GetLineCount(editor_);
-        const int first = Edit_GetFirstVisibleLine(editor_);
-        const bool visible = (GetWindowLongW(bar_, GWL_STYLE) & WS_VISIBLE) != 0;
-        const bool overflow = count > page_;
-        if (count != count_ || first != first_) InvalidateRect(bar_, nullptr, FALSE);
-        count_ = count;
-        first_ = first;
-        if (visible != overflow) {
-            if (!overflow && GetCapture() == bar_) ReleaseCapture();
-            ShowWindow(bar_, overflow ? SW_SHOWNA : SW_HIDE);
-        }
-    }
-
-    HWND window() const { return bar_; }
-
-private:
-    float scale() const { return dpi_ / 96.0f; }
-    int limit() const { return std::max(0, count_ - page_); }
-
-    xui_rect thumb(RECT area) const
-    {
-        const float factor = scale();
-        return xui_vertical_scrollbar_thumb({0, 0, area.right / factor, area.bottom / factor},
-            static_cast<float>(count_), static_cast<float>(page_), static_cast<float>(first_));
-    }
-
-    void paint(HDC dc) const
-    {
-        RECT area{};
-        GetClientRect(bar_, &area);
-        const auto& colors = *codua_chat_colors(*theme_);
-        const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-        SetDCBrushColor(dc, native_color(colors.field));
-        FillRect(dc, &area, brush);
-
-        const auto slider = thumb(area);
-        if (slider.height <= 0) return;
-        const float factor = scale();
-        const RECT pixels{std::lround(slider.x * factor), std::lround(slider.y * factor),
-            std::lround((slider.x + slider.width) * factor), std::lround((slider.y + slider.height) * factor)};
-        SetDCBrushColor(dc, native_color(IsWindowEnabled(editor_) ? colors.theme.tree.indicator : colors.disabled));
-        FillRect(dc, &pixels, brush);
-    }
-
-    void scroll_to(int line)
-    {
-        const int delta = std::clamp(line, 0, limit()) - first_;
-        if (delta) SendMessageW(editor_, EM_LINESCROLL, 0, delta);
-    }
-
-    void wheel(WPARAM wparam)
-    {
-        if (!limit()) return;
-        wheel_delta_ += GET_WHEEL_DELTA_WPARAM(wparam);
-        const int steps = wheel_delta_ / WHEEL_DELTA;
-        wheel_delta_ %= WHEEL_DELTA;
-        if (!steps) return;
-        UINT lines = 3;
-        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
-        const int distance = lines == WHEEL_PAGESCROLL ? page_ : static_cast<int>(std::min(lines, static_cast<UINT>(page_)));
-        scroll_to(first_ - steps * distance);
-    }
-
-    void track(int y)
-    {
-        RECT area{};
-        GetClientRect(bar_, &area);
-        const auto slider = thumb(area);
-        const float travel = area.bottom / scale() - slider.height;
-        if (travel > 0) {
-            const float fraction = (y / scale() - std::min(grab_, slider.height)) / travel;
-            scroll_to(std::lround(std::clamp(fraction, 0.0f, 1.0f) * limit()));
-        }
-    }
-
-    static LRESULT CALLBACK editor_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR context)
-    {
-        auto& scrollbar = *reinterpret_cast<EditorScrollbar*>(context);
-        if (message == WM_NCDESTROY) RemoveWindowSubclass(window, editor_proc, id);
-        if (message == WM_MOUSEWHEEL) {
-            RECT bounds{};
-            GetWindowRect(window, &bounds);
-            if (PtInRect(&bounds, {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)})) {
-                scrollbar.wheel(wparam);
-                return 0;
-            }
-            return DefWindowProcW(window, message, wparam, lparam);
-        }
-        const auto result = DefSubclassProc(window, message, wparam, lparam);
-        switch (message) {
-        case WM_PAINT: case WM_KEYDOWN: case WM_SETTEXT: case EM_LINESCROLL: case EM_SCROLLCARET:
-            scrollbar.sync();
-            break;
-        case WM_ENABLE:
-            if (scrollbar.bar_) InvalidateRect(scrollbar.bar_, nullptr, FALSE);
-            break;
-        }
-        return result;
-    }
-
-    static LRESULT CALLBACK bar_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR context)
-    {
-        auto& scrollbar = *reinterpret_cast<EditorScrollbar*>(context);
-        switch (message) {
-        case WM_PAINT: {
-            PAINTSTRUCT state{};
-            scrollbar.paint(BeginPaint(window, &state));
-            EndPaint(window, &state);
-            return 0;
-        }
-        case WM_PRINTCLIENT:
-            scrollbar.paint(reinterpret_cast<HDC>(wparam));
-            return 0;
-        case WM_ERASEBKGND:
-            return 1;
-        case WM_LBUTTONDOWN: {
-            RECT area{};
-            GetClientRect(window, &area);
-            const auto slider = scrollbar.thumb(area);
-            const float y = GET_Y_LPARAM(lparam) / scrollbar.scale();
-            if (y >= slider.y && y < slider.y + slider.height) {
-                scrollbar.grab_ = y - slider.y;
-                SetCapture(window);
-            } else {
-                scrollbar.scroll_to(scrollbar.first_ + (y < slider.y ? -scrollbar.page_ : scrollbar.page_));
-            }
-            return 0;
-        }
-        case WM_MOUSEMOVE:
-            if (GetCapture() == window) scrollbar.track(GET_Y_LPARAM(lparam));
-            return 0;
-        case WM_LBUTTONUP:
-            if (GetCapture() == window) {
-                scrollbar.track(GET_Y_LPARAM(lparam));
-                ReleaseCapture();
-            }
-            return 0;
-        case WM_CANCELMODE:
-            if (GetCapture() == window) ReleaseCapture();
-            return 0;
-        case WM_MOUSEWHEEL:
-            scrollbar.wheel(wparam);
-            return 0;
-        case WM_NCDESTROY:
-            scrollbar.bar_ = nullptr;
-            RemoveWindowSubclass(window, bar_proc, id);
-            break;
-        }
-        return DefSubclassProc(window, message, wparam, lparam);
-    }
-
-    HWND editor_ = nullptr;
-    HWND bar_ = nullptr;
-    const codua_chat_theme* theme_ = nullptr;
-    UINT dpi_ = 96;
-    int page_ = 1, count_ = 1, first_ = 0, wheel_delta_ = 0;
-    float grab_ = 0;
-};
 
 std::wstring wide_text(std::string_view utf8)
 {
@@ -710,8 +394,12 @@ public:
             for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
                 controls_[i] = create_control(instance, static_cast<codua_chat_control>(i), specs[i]);
             }
-            create_actions_tooltip(instance);
-            editor_scrollbar_.attach(controls_[CODUA_EDITOR], instance, theme_);
+            verify(xui_win32_create_tooltip(window_, controls_[CODUA_ACTIONS], instance, L"会话操作") != nullptr,
+                "Could not create the conversation actions tooltip");
+            const auto& colors = *codua_chat_colors(theme_);
+            editor_scrollbar_.reset(xui_win32_edit_scrollbar_create(controls_[CODUA_EDITOR], instance,
+                {colors.field, colors.theme.tree.indicator, colors.disabled}));
+            verify(editor_scrollbar_ != nullptr, "Could not create the composer scrollbar");
             const size_t profiles = codua_chat_history_profile_count(history_.get());
             for (size_t i = 0; i < profiles; ++i) {
                 const auto name = wide_text(codua_chat_history_profile(history_.get(), i));
@@ -846,7 +534,7 @@ public:
         verify(IsWindowEnabled(controls_[CODUA_EDITOR]) && IsWindowEnabled(controls_[CODUA_SEND]),
             "New chats must allow typing and sending before opening history");
         const auto editor = controls_[CODUA_EDITOR];
-        const auto bar = editor_scrollbar_.window();
+        const auto bar = xui_win32_edit_scrollbar_window(editor_scrollbar_.get());
         const auto scrollbar_visible = [bar] { return (GetWindowLongW(bar, GWL_STYLE) & WS_VISIBLE) != 0; };
         verify(!scrollbar_visible(), "An empty editor must hide the scrollbar");
         std::wstring long_draft;
@@ -1043,7 +731,7 @@ private:
                     GetClassNameW(popup, name, static_cast<int>(std::size(name))) &&
                     std::wstring_view(name) == L"#32768" &&
                     SetWindowSubclass(popup, theme_menu_proc, 0, reinterpret_cast<DWORD_PTR>(&theme_))) {
-                    if (round_popup(popup, GetDpiForWindow(popup))) {
+                    if (xui_win32_round_popup(popup, GetDpiForWindow(popup), popup_radius)) {
                         theme_menu_window_ = popup;
                         if (test_theme_menu_) {
                             RECT bounds{};
@@ -1071,8 +759,8 @@ private:
                 const auto& colors = *codua_chat_colors(theme_);
                 const auto dc = reinterpret_cast<HDC>(wparam);
                 const bool search = controls_[CODUA_SEARCH] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEARCH];
-                SetBkColor(dc, native_color(search ? colors.sidebar : colors.field));
-                SetTextColor(dc, native_color(colors.theme.tree.text));
+                SetBkColor(dc, xui_win32_color(search ? colors.sidebar : colors.field));
+                SetTextColor(dc, xui_win32_color(colors.theme.tree.text));
                 return reinterpret_cast<LRESULT>(search ? search_brush_ : field_brush_);
             }
             return DefWindowProcW(window_, message, wparam, lparam);
@@ -1134,7 +822,7 @@ private:
                 return 0;
             }
             if (controls_[CODUA_EDITOR] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_EDITOR] && HIWORD(wparam) == EN_CHANGE) {
-                editor_scrollbar_.sync();
+                xui_win32_edit_scrollbar_sync(editor_scrollbar_.get());
                 return 0;
             }
             if (controls_[CODUA_ARCHIVE] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_ARCHIVE] && HIWORD(wparam) == BN_CLICKED) {
@@ -1467,25 +1155,25 @@ private:
             actions_button ? colors.background : colors.field;
         const bool round_history = history_toggle && (archive_view_ || pressed || focused);
         const auto fill = pressed && !capsule && !history_toggle && !actions_button ? colors.theme.tree.selected : base;
-        paint_control(item.hDC, item.rcItem, fill, fill);
+        xui_win32_paint_rect(item.hDC, item.rcItem, fill, fill);
         RECT text = item.rcItem;
         const UINT dpi = GetDpiForWindow(button);
         if (capsule) {
             const auto surface = button == controls_[CODUA_SEND] && enabled ? colors.send :
                 pressed ? colors.theme.tree.selected : colors.theme.tree.hover;
-            paint_rounded_control(item.hDC, text, MulDiv(18, dpi, 96), surface,
+            xui_win32_paint_rounded_rect(item.hDC, text, MulDiv(18, dpi, 96), surface,
                 active_tab && focused ? colors.theme.tree.indicator : surface);
         } else if (round_history) {
             const auto surface = archive_view_ || pressed ? colors.theme.tree.selected : base;
-            paint_rounded_control(item.hDC, text, MulDiv(12, dpi, 96), surface,
+            xui_win32_paint_rounded_rect(item.hDC, text, MulDiv(12, dpi, 96), surface,
                 focused ? colors.theme.tree.indicator : surface);
         } else if (actions_button) {
             const auto surface = pressed ? colors.theme.tree.selected : colors.field;
-            paint_rounded_control(item.hDC, text, MulDiv(12, dpi, 96), surface, colors.outline);
+            xui_win32_paint_rounded_rect(item.hDC, text, MulDiv(12, dpi, 96), surface, colors.outline);
             if (focused) {
                 RECT focus = text;
                 InflateRect(&focus, -MulDiv(4, dpi, 96), -MulDiv(3, dpi, 96));
-                paint_rounded_control(item.hDC, focus, MulDiv(8, dpi, 96), surface, colors.theme.tree.indicator);
+                xui_win32_paint_rounded_rect(item.hDC, focus, MulDiv(8, dpi, 96), surface, colors.theme.tree.indicator);
             }
         }
         if (active_tab) {
@@ -1493,32 +1181,20 @@ private:
             line.left += MulDiv(6, dpi, 96);
             line.right -= MulDiv(6, dpi, 96);
             line.top = line.bottom - MulDiv(2, dpi, 96);
-            paint_control(item.hDC, line, colors.heading, colors.heading);
+            xui_win32_paint_rect(item.hDC, line, colors.heading, colors.heading);
             text.left += MulDiv(18, dpi, 96);
         }
         const auto ink = button == controls_[CODUA_SEND] && enabled ? colors.send_text : colors.heading;
         if (sidebar_icon || menu_icon || actions_button) {
-            const int x = (text.left + text.right) / 2, y = (text.top + text.bottom) / 2;
+            const POINT center{(text.left + text.right) / 2, (text.top + text.bottom) / 2};
             const int width = MulDiv(sidebar_icon ? 16 : actions_button ? 2 : 3, dpi, 96);
             const int height = MulDiv(sidebar_icon || actions_button ? 2 : 3, dpi, 96);
             const int step = MulDiv(actions_button ? 5 : 6, dpi, 96);
-            const int left = x - width / 2;
-            const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-            SetDCBrushColor(item.hDC, native_color(enabled ? ink : colors.disabled));
-            for (int i = -1; i <= 1; ++i) {
-                const int top = y + i * step - height / 2;
-                const RECT mark{left, top, left + width, top + height};
-                FillRect(item.hDC, &mark, brush);
-            }
+            xui_win32_paint_three_marks(item.hDC, center, width, height, step, enabled ? ink : colors.disabled);
         } else if (button == controls_[CODUA_SEND] && control_text(button) == L"⬆") {
-            const int x = (text.left + text.right) / 2, y = (text.top + text.bottom) / 2;
-            const int size = MulDiv(5, dpi, 96);
-            const auto pen = SelectObject(item.hDC, GetStockObject(DC_PEN));
-            SetDCPenColor(item.hDC, native_color(enabled ? ink : colors.disabled));
-            MoveToEx(item.hDC, x - size, y + size / 2, nullptr);
-            LineTo(item.hDC, x, y - size / 2);
-            LineTo(item.hDC, x + size + 1, y + size / 2 + 1);
-            SelectObject(item.hDC, pen);
+            const POINT center{(text.left + text.right) / 2, (text.top + text.bottom) / 2};
+            xui_win32_paint_chevron(item.hDC, center, MulDiv(5, dpi, 96), true,
+                enabled ? ink : colors.disabled);
         } else {
             paint_control_text(item.hDC, button, text, control_text(button), enabled ? ink : colors.disabled,
                 active_tab ? DT_LEFT : DT_CENTER);
@@ -1536,20 +1212,20 @@ private:
         RECT label = item.rcItem;
         const auto dpi = GetDpiForWindow(window_);
         if (theme_menu_open_) {
-            paint_control(item.hDC, item.rcItem, colors.field, colors.field);
+            xui_win32_paint_rect(item.hDC, item.rcItem, colors.field, colors.field);
             if (item.itemState & (ODS_SELECTED | ODS_CHECKED)) {
                 RECT highlight = item.rcItem;
                 InflateRect(&highlight, -MulDiv(4, dpi, 96), -MulDiv(2, dpi, 96));
                 const auto surface = item.itemState & ODS_SELECTED ? fill : colors.theme.tree.hover;
-                paint_rounded_control(item.hDC, highlight, MulDiv(12, dpi, 96), surface, surface);
+                xui_win32_paint_rounded_rect(item.hDC, highlight, MulDiv(12, dpi, 96), surface, surface);
             }
         } else {
-            paint_control(item.hDC, item.rcItem, fill, fill);
+            xui_win32_paint_rect(item.hDC, item.rcItem, fill, fill);
         }
         if (classic_menu_) {
             RECT line = item.rcItem;
             line.right = line.left + MulDiv(3, dpi, 96);
-            paint_control(item.hDC, line, colors.heading, colors.heading);
+            xui_win32_paint_rect(item.hDC, line, colors.heading, colors.heading);
         }
         label.left += MulDiv(22, dpi, 96);
         label.right -= MulDiv(12, dpi, 96);
@@ -1585,7 +1261,7 @@ private:
             const auto fill = !enabled ? colors.sidebar :
                 primary ? (pressed ? action.pressed : action.normal) :
                 pressed ? colors.theme.tree.selected : starter ? colors.theme.tree.hover : colors.field;
-            paint_control(item.hDC, item.rcItem, fill,
+            xui_win32_paint_rect(item.hDC, item.rcItem, fill,
                 focused ? colors.theme.tree.indicator : primary && enabled ? fill : colors.outline);
             InflateRect(&label_bounds, -4, 0);
             paint_control_text(item.hDC, item.hwndItem, label_bounds, control_text(item.hwndItem),
@@ -1597,15 +1273,15 @@ private:
             const auto outline = !field && focused ? colors.theme.tree.indicator : fill;
             const auto dpi = GetDpiForWindow(item.hwndItem);
             if (saved && !field) {
-                clip_model_list_row(model_list_.list, item.hDC, dpi);
+                xui_win32_clip_popup_client(model_list_.list, item.hDC, dpi, popup_radius);
             }
             if (selected) {
-                paint_control(item.hDC, item.rcItem, colors.field, colors.field);
+                xui_win32_paint_rect(item.hDC, item.rcItem, colors.field, colors.field);
                 RECT highlight = item.rcItem;
                 InflateRect(&highlight, -MulDiv(3, dpi, 96), -MulDiv(2, dpi, 96));
-                paint_rounded_control(item.hDC, highlight, MulDiv(12, dpi, 96), fill, outline);
+                xui_win32_paint_rounded_rect(item.hDC, highlight, MulDiv(12, dpi, 96), fill, outline);
             } else {
-                paint_control(item.hDC, item.rcItem, fill, outline);
+                xui_win32_paint_rect(item.hDC, item.rcItem, fill, outline);
             }
             label_bounds.left += MulDiv(field ? 6 : 8, dpi, 96);
             if (item.itemID != static_cast<UINT>(-1)) {
@@ -1615,25 +1291,6 @@ private:
         }
         if (saved) RestoreDC(item.hDC, saved);
         return true;
-    }
-
-    void create_actions_tooltip(HINSTANCE instance)
-    {
-        INITCOMMONCONTROLSEX common{sizeof(common), ICC_BAR_CLASSES};
-        verify(InitCommonControlsEx(&common), "Could not initialize tooltips");
-        actions_tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
-            WS_POPUP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
-            window_, nullptr, instance, nullptr);
-        verify(actions_tooltip_ != nullptr, "Could not create the conversation actions tooltip");
-        static wchar_t label[] = L"会话操作";
-        TOOLINFOW tool{};
-        tool.cbSize = TTTOOLINFOW_V2_SIZE;
-        tool.hwnd = window_;
-        tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
-        tool.uId = reinterpret_cast<UINT_PTR>(controls_[CODUA_ACTIONS]);
-        tool.lpszText = label;
-        verify(SendMessageW(actions_tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool)),
-            "Could not register the conversation actions tooltip");
     }
 
     HWND create_control(HINSTANCE instance, codua_chat_control id, const codua_control_spec& spec)
@@ -1712,7 +1369,7 @@ private:
                 ShowWindow(controls_[i], box.width > 0 ? SW_SHOWNA : SW_HIDE);
             }
         }
-        editor_scrollbar_.layout();
+        xui_win32_edit_scrollbar_layout(editor_scrollbar_.get());
     }
 
     static std::wstring control_text(HWND control)
@@ -1759,9 +1416,9 @@ private:
     void apply_chat_theme(codua_chat_theme theme)
     {
         const auto& colors = *codua_chat_colors(theme);
-        const HBRUSH brush = CreateSolidBrush(native_color(colors.field));
+        const HBRUSH brush = CreateSolidBrush(xui_win32_color(colors.field));
         verify(brush != nullptr, "Could not create the chat field brush");
-        const HBRUSH search_brush = CreateSolidBrush(native_color(colors.sidebar));
+        const HBRUSH search_brush = CreateSolidBrush(xui_win32_color(colors.sidebar));
         if (!search_brush || !codua_chat_apply_theme(&chat_, ui_.native_handle(), theme)) {
             DeleteObject(brush);
             if (search_brush) DeleteObject(search_brush);
@@ -1772,9 +1429,11 @@ private:
         field_brush_ = brush;
         search_brush_ = search_brush;
         theme_ = theme;
-        const auto caption = native_color(colors.background);
-        const auto caption_text = native_color(colors.theme.tree.text);
-        const auto border = native_color(colors.outline);
+        xui_win32_edit_scrollbar_set_colors(editor_scrollbar_.get(),
+            {colors.field, colors.theme.tree.indicator, colors.disabled});
+        const auto caption = xui_win32_color(colors.background);
+        const auto caption_text = xui_win32_color(colors.theme.tree.text);
+        const auto border = xui_win32_color(colors.outline);
         DwmSetWindowAttribute(window_, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
         DwmSetWindowAttribute(window_, DWMWA_TEXT_COLOR, &caption_text, sizeof(caption_text));
         DwmSetWindowAttribute(window_, DWMWA_BORDER_COLOR, &border, sizeof(border));
@@ -1800,8 +1459,8 @@ private:
             const auto fill = GetBkColor(dc);
             ReleaseDC(edit, dc);
             LOGBRUSH info{};
-            verify(GetObjectW(brush, sizeof(info), &info) && info.lbColor == native_color(expected) &&
-                fill == native_color(expected) && text == native_color(colors.theme.tree.text),
+            verify(GetObjectW(brush, sizeof(info), &info) && info.lbColor == xui_win32_color(expected) &&
+                fill == xui_win32_color(expected) && text == xui_win32_color(colors.theme.tree.text),
                 "Native edit must use the selected theme");
         };
         check_field(controls_[CODUA_EDITOR], colors.field);
@@ -1870,19 +1529,19 @@ private:
         const int dot_size = MulDiv(2, dpi, 96);
         bool has_dots = true;
         for (int i = -1; i <= 1; ++i) {
-            has_dots &= GetPixel(dc, width / 2, height / 2 + i * step) == native_color(colors.heading);
+            has_dots &= GetPixel(dc, width / 2, height / 2 + i * step) == xui_win32_color(colors.heading);
         }
-        has_dots &= GetPixel(dc, width / 2, height / 2 + step / 2) == native_color(colors.field);
-        has_dots &= GetPixel(dc, width / 2 + dot_size - dot_size / 2, height / 2) == native_color(colors.field);
+        has_dots &= GetPixel(dc, width / 2, height / 2 + step / 2) == xui_win32_color(colors.field);
+        has_dots &= GetPixel(dc, width / 2 + dot_size - dot_size / 2, height / 2) == xui_win32_color(colors.field);
         SelectObject(dc, previous);
         DeleteObject(bitmap);
         DeleteDC(dc);
-        verify(painted && corner == native_color(colors.field) && center == native_color(colors.theme.tree.selected),
+        verify(painted && corner == xui_win32_color(colors.field) && center == xui_win32_color(colors.theme.tree.selected),
             "The selected model must have a rounded highlight");
-        verify(tab_painted && tab_corner == native_color(colors.field),
+        verify(tab_painted && tab_corner == xui_win32_color(colors.field),
             "The pressed and focused tab must keep its corners clear");
-        verify(history_painted && history_corner == native_color(colors.sidebar) &&
-            history_fill == native_color(colors.theme.tree.selected),
+        verify(history_painted && history_corner == xui_win32_color(colors.sidebar) &&
+            history_fill == xui_win32_color(colors.theme.tree.selected),
             "The history toggle must use a rounded highlight");
         verify(actions_painted && has_dots && control_text(controls_[CODUA_ACTIONS]) == L"会话操作",
             "The conversation actions button must show three dots and retain its label");
@@ -1909,7 +1568,7 @@ private:
         verify(dc && bitmap, "Could not create the popup drawing surface");
         const auto previous = SelectObject(dc, bitmap);
         SendMessageW(popup, WM_PRINT, reinterpret_cast<WPARAM>(dc), PRF_NONCLIENT | PRF_CLIENT | PRF_ERASEBKGND);
-        const auto outline = native_color(codua_chat_colors(theme_)->outline);
+        const auto outline = xui_win32_color(codua_chat_colors(theme_)->outline);
         const int corner = MulDiv(6, GetDpiForWindow(popup), 96);
         bool continuous = true;
         for (int x = corner; x < width - corner; ++x) {
@@ -2498,7 +2157,6 @@ private:
         nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
     HWND controls_[CODUA_CONTROL_COUNT]{};
-    HWND actions_tooltip_ = nullptr;
     codua_chat_theme theme_ = CODUA_THEME_DARK;
     ModelListContext model_list_{};
     bool welcome_visible_ = false;
@@ -2516,7 +2174,8 @@ private:
             app.send_prompt();
         } catch (...) { app.chat_error_ = std::current_exception(); }
     }, this};
-    EditorScrollbar editor_scrollbar_;
+    std::unique_ptr<xui_win32_edit_scrollbar, decltype(&xui_win32_edit_scrollbar_destroy)> editor_scrollbar_{
+        nullptr, xui_win32_edit_scrollbar_destroy};
     HBRUSH field_brush_ = nullptr;
     HBRUSH search_brush_ = nullptr;
     std::exception_ptr chat_error_;
