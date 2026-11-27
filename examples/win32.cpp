@@ -39,6 +39,7 @@ constexpr wchar_t settings_key[] = L"Software\\Codua\\xui";
 constexpr wchar_t theme_value[] = L"Theme";
 constexpr int popup_radius = 6;
 constexpr xui::Color background{20, 27, 39};
+constexpr UINT focus_composer_message = WM_APP + 1;
 constexpr xui::Color foreground{239, 246, 255};
 constexpr xui::Color secondary{169, 188, 211};
 constexpr xui::ButtonStyle button_style{};
@@ -981,6 +982,9 @@ private:
                 return 0;
             }
             if (controls_[CODUA_SEND] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_SEND] && HIWORD(wparam) == BN_CLICKED) {
+        case focus_composer_message:
+            if (IsWindowEnabled(controls_[CODUA_EDITOR])) SetFocus(controls_[CODUA_EDITOR]);
+            return 0;
                 const auto state = codua_chat_get_state(session_.get());
                 if (state.send == CODUA_CHAT_SEND_STOP) stop_prompt();
                 else if (state.send == CODUA_CHAT_SEND_READY) xui_invoke_button_action(&send_action_);
@@ -1355,7 +1359,7 @@ private:
         InvalidateRect(inspector_tree_, nullptr, TRUE);
     }
 
-    void activate_inspector_item(HTREEITEM item)
+    void activate_inspector_item(HTREEITEM item, bool mouse = false)
     {
         TVITEMW selected{};
         selected.mask = TVIF_PARAM;
@@ -1427,9 +1431,12 @@ private:
             const auto cursor = GetMessagePos();
             TVHITTESTINFO hit{};
             hit.pt = {GET_X_LPARAM(cursor), GET_Y_LPARAM(cursor)};
+        // The tree control still processes the mouse click after NM_CLICK returns.
+        if (mouse) PostMessageW(window_, focus_composer_message, 0, 0);
+        else SetFocus(editor);
             ScreenToClient(inspector_tree_, &hit.pt);
             TreeView_HitTest(inspector_tree_, &hit);
-            if (hit.flags & (TVHT_ONITEM | TVHT_ONITEMRIGHT)) activate_inspector_item(hit.hItem);
+            if (hit.flags & (TVHT_ONITEM | TVHT_ONITEMRIGHT)) activate_inspector_item(hit.hItem, true);
         } else if (notification.code == TVN_KEYDOWN) {
             const auto& event = reinterpret_cast<const NMTVKEYDOWN&>(notification);
             if (event.wVKey == VK_RETURN) activate_inspector_item(TreeView_GetSelection(inspector_tree_));
@@ -1451,7 +1458,6 @@ private:
         const auto relative = std::filesystem::path(filename).lexically_relative(workspace_root_);
         const auto quoted = L"@\"" + (relative.empty() ? std::wstring(filename) : relative.wstring()) + L"\" ";
         const HWND editor = controls_[CODUA_EDITOR];
-        SetFocus(editor);
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(quoted.c_str()));
     }
 
@@ -2566,6 +2572,13 @@ private:
                 verify(test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter was not recognized");
                 verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP, "Composer did not submit the message");
                 return;
+        SetFocus(inspector_tree_);
+        activate_inspector_item(child, true);
+        MSG deferred{};
+        verify(PeekMessageW(&deferred, window_, focus_composer_message, focus_composer_message, PM_REMOVE),
+            "Mouse activation must defer editor focus until the tree handles the click");
+        DispatchMessageW(&deferred);
+        verify(GetFocus() == editor, "Clicking a workspace file must return keyboard focus to the editor");
             }
             if (test_chat_stage_ == 6) {
                 ++test_chat_stage_;
