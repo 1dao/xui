@@ -39,6 +39,7 @@ typedef struct {
     xui_color color;
     char *text;
     float text_size;
+    xui_text_alignment text_alignment;
     xui_widget_id parent, first_child, last_child, next, previous;
     xui_button_style button_style;
     xui_tree_style tree_style;
@@ -361,6 +362,14 @@ bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color)
     widget *value = &ui->widgets[id];
     if (value->kind != PANEL && value->kind != LABEL) return false;
     value->color = color;
+    return true;
+}
+
+bool xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment alignment)
+{
+    if (!ui || id >= ui->count || ui->widgets[id].kind != LABEL ||
+        (alignment != XUI_TEXT_LEADING && alignment != XUI_TEXT_CENTER)) return false;
+    ui->widgets[id].text_alignment = alignment;
     return true;
 }
 
@@ -780,7 +789,7 @@ static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *
         renderer->fill_rectangle(context, bounds, value->color);
         break;
     case LABEL:
-        renderer->draw_text(context, bounds, value->text, value->text_size, value->color, XUI_TEXT_LEADING);
+        renderer->draw_text(context, bounds, value->text, value->text_size, value->color, value->text_alignment);
         break;
     case BUTTON: {
         const xui_button_style *style = value->use_theme ? &ui->theme.button : &value->button_style;

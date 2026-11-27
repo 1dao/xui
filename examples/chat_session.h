@@ -32,6 +32,7 @@ typedef struct {
     const char *send_label;
     bool editor_enabled;
     bool models_enabled;
+    bool has_transcript;
     codua_chat_send_state send;
 } codua_chat_state;
 

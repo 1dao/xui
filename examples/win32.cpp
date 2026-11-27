@@ -126,7 +126,7 @@ void paint_model_field(HWND combo, HDC dc, std::wstring_view label, const codua_
     const UINT dpi = GetDpiForWindow(combo);
     RECT bounds{};
     GetClientRect(combo, &bounds);
-    paint_control(dc, bounds, enabled ? colors.field : colors.theme.tree.background,
+    paint_control(dc, bounds, enabled ? colors.field : colors.sidebar,
         focused ? colors.theme.tree.indicator : colors.outline);
     const int center_x = bounds.right - MulDiv(12, dpi, 96);
     const int center_y = bounds.bottom / 2;
@@ -710,6 +710,17 @@ public:
             "Switching themes must preserve the composer text, selection and scroll");
         SetWindowTextW(editor, L"");
         verify(!scrollbar_visible(), "Clearing the editor must hide the scrollbar");
+        apply_chat_theme(CODUA_THEME_CLASSIC);
+        verify_chat_theme(CODUA_THEME_CLASSIC);
+        verify(welcome_visible_ && (GetWindowLongW(controls_[CODUA_START_PROJECT], GWL_STYLE) & WS_VISIBLE) &&
+            !(GetWindowLongW(editor, GWL_STYLE) & WS_BORDER), "Classic layout must show the openers and a borderless editor");
+        SendMessageW(controls_[CODUA_START_PROJECT], BM_CLICK, 0, 0);
+        verify(control_text(editor) == L"请介绍当前项目的结构、主要模块和运行方式。" &&
+            !*codua_chat_get_state(session_.get()).pending_id, "The starter must fill the draft without sending");
+        apply_chat_theme(CODUA_THEME_DARK);
+        verify(!welcome_visible_ && !(GetWindowLongW(controls_[CODUA_START_PROJECT], GWL_STYLE) & WS_VISIBLE) &&
+            (GetWindowLongW(editor, GWL_STYLE) & WS_BORDER), "Switching away must restore the original composer");
+        SetWindowTextW(editor, L"");
         verify(codua_chat_history_session_count(history_.get()) && draw(), "History test needs a saved conversation");
         click({120, CODUA_HISTORY_TOP + 36});
         verify(*codua_chat_get_state(session_.get()).pending_id, "History window did not request a conversation");
@@ -826,6 +837,13 @@ private:
             InvalidateRect(window_, nullptr, FALSE);
             return 0;
         case WM_COMMAND:
+            if (HIWORD(wparam) == BN_CLICKED && controls_[CODUA_START_PROJECT] && welcome_visible_) {
+                for (int id = CODUA_START_PROJECT; id <= CODUA_START_DEBUG; ++id) {
+                    if (reinterpret_cast<HWND>(lparam) != controls_[id]) continue;
+                    insert_starter(id);
+                    return 0;
+                }
+            }
             if (controls_[CODUA_THEME] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_THEME] && HIWORD(wparam) == BN_CLICKED) {
                 choose_chat_theme();
                 return 0;
@@ -961,7 +979,7 @@ private:
         RECT client{};
         if (!GetClientRect(window_, &client)) return false;
         const float scale = window_dpi() / 96.0f;
-        const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale);
+        const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale, theme_);
         if (screen.x == -1 && screen.y == -1) {
             if (xui_focused_widget(ui_.native_handle()) != chat_.transcript) return false;
             screen = {std::lround(bounds.x * scale), std::lround(bounds.y * scale)};
@@ -1064,9 +1082,11 @@ private:
             const auto& action = colors.theme.button;
             const bool primary = item.hwndItem == controls_[CODUA_SEND] || item.hwndItem == controls_[CODUA_RENAME_SAVE];
             const bool pressed = (item.itemState & ODS_SELECTED) != 0;
-            const auto fill = !enabled ? colors.theme.tree.background :
+            const bool starter = item.hwndItem == controls_[CODUA_START_PROJECT] ||
+                item.hwndItem == controls_[CODUA_START_FEATURE] || item.hwndItem == controls_[CODUA_START_DEBUG];
+            const auto fill = !enabled ? colors.sidebar :
                 primary ? (pressed ? action.pressed : action.normal) :
-                pressed ? colors.theme.tree.selected : colors.field;
+                pressed ? colors.theme.tree.selected : starter ? colors.theme.tree.hover : colors.field;
             paint_control(item.hDC, item.rcItem, fill,
                 focused ? colors.theme.tree.indicator : primary && enabled ? fill : colors.outline);
             InflateRect(&label_bounds, -4, 0);
@@ -1096,7 +1116,8 @@ private:
             styles |= WS_BORDER | ES_AUTOHSCROLL;
             break;
         case CODUA_MULTILINE:
-            styles |= WS_BORDER | WS_CLIPCHILDREN | ES_MULTILINE | ES_AUTOVSCROLL;
+            styles |= WS_CLIPCHILDREN | ES_MULTILINE | ES_AUTOVSCROLL;
+            if (theme_ != CODUA_THEME_CLASSIC) styles |= WS_BORDER;
             break;
         case CODUA_BUTTON:
             window_type = L"BUTTON";
@@ -1135,7 +1156,9 @@ private:
         GetClientRect(window_, &client);
         const float scale = window_dpi() / 96.0f;
         xui_rect bounds[CODUA_CONTROL_COUNT]{};
-        codua_chat_layout(&chat_, ui_.native_handle(), client.right / scale, client.bottom / scale, bounds);
+        welcome_visible_ = show_welcome();
+        codua_chat_layout(&chat_, ui_.native_handle(), client.right / scale, client.bottom / scale, bounds,
+            theme_, welcome_visible_);
         const auto pixel = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
         for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
             const auto& box = bounds[i];
@@ -1149,6 +1172,9 @@ private:
                 SendMessageW(controls_[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(pad, right));
             }
             MoveWindow(controls_[i], pixel(box.x), pixel(box.y), pixel(box.width), pixel(height), TRUE);
+            if (i >= CODUA_START_PROJECT && i <= CODUA_START_DEBUG) {
+                ShowWindow(controls_[i], box.width > 0 ? SW_SHOWNA : SW_HIDE);
+            }
         }
         editor_scrollbar_.layout();
     }
@@ -1206,6 +1232,16 @@ private:
         if (field_brush_) DeleteObject(field_brush_);
         field_brush_ = brush;
         theme_ = theme;
+        if (const HWND editor = controls_[CODUA_EDITOR]) {
+            const auto style = GetWindowLongPtrW(editor, GWL_STYLE);
+            const auto updated = theme == CODUA_THEME_CLASSIC ? style & ~static_cast<LONG_PTR>(WS_BORDER) : style | WS_BORDER;
+            if (style != updated) {
+                SetWindowLongPtrW(editor, GWL_STYLE, updated);
+                SetWindowPos(editor, nullptr, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+            layout_composer();
+        }
         const auto caption = native_color(colors.background);
         const auto caption_text = native_color(colors.theme.tree.text);
         const auto border = native_color(colors.outline);
@@ -1222,8 +1258,9 @@ private:
         const auto matches = [&frame](xui::Point point, xui_color expected) {
             return frame.rgb_at(point) == rgb({expected.r, expected.g, expected.b});
         };
-        verify(matches({4, 4}, colors.background) &&
-            matches({CODUA_CONVERSATION_X + 2, CODUA_TRANSCRIPT_TOP + 2}, colors.theme.tree.background),
+        const bool classic = theme == CODUA_THEME_CLASSIC;
+        verify(matches({4, 4}, classic ? colors.sidebar : colors.background) &&
+            matches({322, CODUA_TRANSCRIPT_TOP + 2}, classic ? colors.background : colors.theme.tree.background),
             "xui background and transcript must use the selected theme");
 
         const HWND editor = controls_[CODUA_EDITOR];
@@ -1244,7 +1281,7 @@ private:
     {
         RECT bounds{};
         GetWindowRect(controls_[CODUA_THEME], &bounds);
-        const UINT chosen = show_chat_menu({bounds.left, bounds.bottom}, {L"深色", L"浅色"},
+        const UINT chosen = show_chat_menu({bounds.left, bounds.bottom}, {L"深色", L"浅色", L"经典浅色"},
             TPM_LEFTALIGN, static_cast<UINT>(theme_) + 1);
         if (!chosen) return;
         const auto theme = static_cast<codua_chat_theme>(chosen - 1);
@@ -1312,7 +1349,31 @@ private:
         EnableWindow(controls_[CODUA_MODELS], state.models_enabled);
         EnableWindow(controls_[CODUA_ACTIONS], !*state.pending_id &&
             codua_chat_history_flags(history_.get(), state.current_id) != 0);
+        if (welcome_visible_ != show_welcome()) layout_composer();
         InvalidateRect(window_, nullptr, FALSE);
+    }
+
+    bool show_welcome() const
+    {
+        if (theme_ != CODUA_THEME_CLASSIC) return false;
+        const auto state = codua_chat_get_state(session_.get());
+        return !state.has_transcript && !*state.pending_id && state.send == CODUA_CHAT_SEND_READY &&
+            std::string_view(state.current_id) == "new";
+    }
+
+    void insert_starter(int id)
+    {
+        const wchar_t* const prompts[] = {
+            L"请介绍当前项目的结构、主要模块和运行方式。",
+            L"我想实现一个新功能。请先查看现有实现，再和我一起明确需求。",
+            L"请根据下面的现象和日志，帮我定位问题：",
+        };
+        const HWND editor = controls_[CODUA_EDITOR];
+        const int length = GetWindowTextLengthW(editor);
+        const auto prompt = std::wstring(length ? L"\r\n\r\n" : L"") + prompts[id - CODUA_START_PROJECT];
+        SetFocus(editor);
+        SendMessageW(editor, EM_SETSEL, length, length);
+        SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(prompt.c_str()));
     }
 
     void chat_request(codua_chat_action action, const char* value = nullptr)
@@ -1410,7 +1471,7 @@ private:
         RECT client{};
         verify(GetClientRect(window_, &client), "Read transcript test viewport");
         const float scale = window_dpi() / 96.0f;
-        const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale);
+        const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale, theme_);
         const auto style = xui_get_theme(ui_.native_handle()).tree;
         const auto layout = xui_d3d11_wrapped_text_layout(renderer_.get());
         const auto& geometry = layout.geometry;
@@ -1471,6 +1532,8 @@ private:
             const auto state = codua_chat_get_state(session_.get());
             if (test_chat_stage_ == 0) {
                 ++test_chat_stage_;
+                apply_chat_theme(CODUA_THEME_CLASSIC);
+                verify(!welcome_visible_, "The classic layout must display existing conversations");
                 verify_transcript_copy(reply);
                 verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
                 const HWND editor = controls_[CODUA_EDITOR];
@@ -1508,6 +1571,7 @@ private:
                 verify(test_stream_seen_ && kind == CODUA_CHAT_SENT && status.find("已停止") != std::string_view::npos,
                     "The streamed turn did not stop and finish correctly");
                 verify(control_text(controls_[CODUA_EDITOR]).empty(), "The streamed turn did not clear the composer");
+                apply_chat_theme(CODUA_THEME_DARK);
                 show_rename(true);
                 SetWindowTextW(controls_[CODUA_RENAME], L"重命名后的离线会话");
                 SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_RENAME_SAVE]));
@@ -1777,6 +1841,7 @@ private:
     codua_chat_view chat_{};
     HWND controls_[CODUA_CONTROL_COUNT]{};
     codua_chat_theme theme_ = CODUA_THEME_DARK;
+    bool welcome_visible_ = false;
     HWND ime_editor_ = nullptr;
     const xui_button_action send_action_{XUI_KEY_ENTER, XUI_MOD_CONTROL, [](void* context) noexcept {
         auto& app = *static_cast<Demo*>(context);
