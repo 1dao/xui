@@ -264,6 +264,23 @@ static void test_stream_scroll(void)
     puts("PASS transcript follows only at the end");
 }
 
+static void record_classic_frames(void *context, xui_rect rect, xui_color color)
+{
+    const xui_color border = codua_chat_colors(CODUA_THEME_CLASSIC)->outline;
+    if (color.r != border.r || color.g != border.g || color.b != border.b || color.a != border.a) return;
+    unsigned *frames = context;
+    if (rect.x == 12 && rect.y == 116 && rect.width == 169 && rect.height == 27) *frames |= 1;
+    if (rect.x == 320 && rect.y == 721 && rect.width == 860 && rect.height == 142) *frames |= 2;
+}
+
+static void ignore_rounded_frame(void *context, xui_rect rect, float radius, xui_color color)
+{
+    (void)context;
+    (void)rect;
+    (void)radius;
+    (void)color;
+}
+
 static void test_classic_layout(void)
 {
     xui_ui *ui = xui_create((xui_color){0});
@@ -273,10 +290,16 @@ static void test_classic_layout(void)
     CHECK(codua_chat_apply_theme(&view, ui, CODUA_THEME_CLASSIC));
     codua_chat_layout(&view, ui, 1200, 876, controls, CODUA_THEME_CLASSIC, true, true);
     CHECK(controls[CODUA_CLASSIC_TAB].x == 6 && controls[CODUA_CLASSIC_TAB].y == 41);
-    CHECK(controls[CODUA_SEARCH].x == 12 && controls[CODUA_SEARCH].y == 116);
+    CHECK(controls[CODUA_SEARCH].x == 13 && controls[CODUA_SEARCH].y == 117 &&
+        controls[CODUA_SEARCH].width == 167 && controls[CODUA_SEARCH].height == 25);
     CHECK(controls[CODUA_EDITOR].x == 332 && controls[CODUA_EDITOR].y == 736);
     CHECK(controls[CODUA_SEND].x == 1136 && controls[CODUA_SEND].y == 815);
     CHECK(controls[CODUA_START_PROJECT].y > 349 && controls[CODUA_START_PROJECT].y < 351);
+    unsigned frames = 0;
+    const xui_renderer renderer = {&frames, clip, record_classic_frames, draw_history_text,
+        NULL, NULL, ignore_rounded_frame};
+    xui_draw(ui, &renderer);
+    CHECK(frames == 3);
     codua_chat_layout(&view, ui, 1200, 876, controls, CODUA_THEME_CLASSIC, false, false);
     CHECK(controls[CODUA_EDITOR].x == 32 && controls[CODUA_SEARCH].width == 0);
     CHECK(controls[CODUA_START_PROJECT].width == 0);

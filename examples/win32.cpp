@@ -595,7 +595,7 @@ public:
                 "Could not set the workspace name");
             const auto* specs = codua_chat_controls();
             for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
-                controls_[i] = create_control(instance, specs[i]);
+                controls_[i] = create_control(instance, static_cast<codua_chat_control>(i), specs[i]);
             }
             editor_scrollbar_.attach(controls_[CODUA_EDITOR], instance, theme_);
             const size_t profiles = codua_chat_history_profile_count(history_.get());
@@ -774,12 +774,16 @@ public:
         verify(!history_collapsed_, "The history disclosure button must expand the groups");
         verify(welcome_visible_ && (GetWindowLongW(controls_[CODUA_START_PROJECT], GWL_STYLE) & WS_VISIBLE) &&
             !(GetWindowLongW(editor, GWL_STYLE) & WS_BORDER), "Classic layout must show the openers and a borderless editor");
+        verify(!(GetWindowLongW(controls_[CODUA_SEARCH], GWL_STYLE) & WS_BORDER),
+            "Classic search must let xui draw the frame");
         SendMessageW(controls_[CODUA_START_PROJECT], BM_CLICK, 0, 0);
         verify(control_text(editor) == L"请介绍当前项目的结构、主要模块和运行方式。" &&
             !*codua_chat_get_state(session_.get()).pending_id, "The starter must fill the draft without sending");
         apply_chat_theme(CODUA_THEME_DARK);
         verify(!welcome_visible_ && !(GetWindowLongW(controls_[CODUA_START_PROJECT], GWL_STYLE) & WS_VISIBLE) &&
             (GetWindowLongW(editor, GWL_STYLE) & WS_BORDER), "Switching away must restore the original composer");
+        verify(GetWindowLongW(controls_[CODUA_SEARCH], GWL_STYLE) & WS_BORDER,
+            "Switching away must restore the native search border");
         SetWindowTextW(editor, L"");
         verify(codua_chat_history_session_count(history_.get()) && draw(), "History test needs a saved conversation");
         if (chat_test_) {
@@ -1410,14 +1414,15 @@ private:
         return true;
     }
 
-    HWND create_control(HINSTANCE instance, const codua_control_spec& spec)
+    HWND create_control(HINSTANCE instance, codua_chat_control id, const codua_control_spec& spec)
     {
         DWORD styles = WS_CHILD | WS_TABSTOP;
         if (spec.visible) styles |= WS_VISIBLE;
         const wchar_t* window_type = L"EDIT";
         switch (spec.kind) {
         case CODUA_FIELD:
-            styles |= WS_BORDER | ES_AUTOHSCROLL;
+            styles |= ES_AUTOHSCROLL;
+            if (theme_ != CODUA_THEME_CLASSIC || id != CODUA_SEARCH) styles |= WS_BORDER;
             break;
         case CODUA_MULTILINE:
             styles |= WS_CLIPCHILDREN | ES_MULTILINE | ES_AUTOVSCROLL;
@@ -1551,12 +1556,14 @@ private:
             SetWindowPos(window_, nullptr, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
-        if (const HWND editor = controls_[CODUA_EDITOR]) {
-            const auto style = GetWindowLongPtrW(editor, GWL_STYLE);
-            const auto updated = theme == CODUA_THEME_CLASSIC ? style & ~static_cast<LONG_PTR>(WS_BORDER) : style | WS_BORDER;
-            if (style != updated) {
-                SetWindowLongPtrW(editor, GWL_STYLE, updated);
-                SetWindowPos(editor, nullptr, 0, 0, 0, 0,
+        if (controls_[CODUA_EDITOR]) {
+            for (const HWND edit : {controls_[CODUA_EDITOR], controls_[CODUA_SEARCH]}) {
+                const auto style = GetWindowLongPtrW(edit, GWL_STYLE);
+                const auto updated = theme == CODUA_THEME_CLASSIC ?
+                    style & ~static_cast<LONG_PTR>(WS_BORDER) : style | WS_BORDER;
+                if (style == updated) continue;
+                SetWindowLongPtrW(edit, GWL_STYLE, updated);
+                SetWindowPos(edit, nullptr, 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
             layout_composer();
@@ -1584,7 +1591,6 @@ private:
             matches({322, classic ? 142.0f : CODUA_TRANSCRIPT_TOP + 2.0f},
                 classic ? colors.background : colors.theme.tree.background),
             "xui background and transcript must use the selected theme");
-
         const auto check_field = [&](HWND edit, xui_color expected) {
             const HDC dc = GetDC(edit);
             verify(dc != nullptr, "Could not inspect the edit colors");
