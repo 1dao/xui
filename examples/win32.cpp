@@ -19,8 +19,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 
 namespace {
 
@@ -756,11 +758,23 @@ private:
                 return reinterpret_cast<LRESULT>(field_brush_);
             }
             return DefWindowProcW(window_, message, wparam, lparam);
-        case WM_DRAWITEM:
-            if (field_brush_ && paint_chat_control(*reinterpret_cast<const DRAWITEMSTRUCT*>(lparam))) return TRUE;
+        case WM_DRAWITEM: {
+            const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lparam);
+            if (field_brush_ && item.CtlType == ODT_MENU && item.itemData) {
+                paint_chat_menu_item(item);
+                return TRUE;
+            }
+            if (field_brush_ && paint_chat_control(item)) return TRUE;
             return DefWindowProcW(window_, message, wparam, lparam);
+        }
         case WM_MEASUREITEM: {
             auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);
+            if (field_brush_ && item.CtlType == ODT_MENU && item.itemData) {
+                const auto dpi = GetDpiForWindow(window_);
+                item.itemWidth = MulDiv(112, dpi, 96);
+                item.itemHeight = MulDiv(28, dpi, 96);
+                return TRUE;
+            }
             if (field_brush_ && item.CtlType == ODT_COMBOBOX) {
                 item.itemHeight = MulDiv(26, GetDpiForWindow(window_), 96);
                 return TRUE;
@@ -920,12 +934,7 @@ private:
             }
         }
         if (!xui_tree_copy_text(ui_.native_handle(), chat_.transcript, nullptr, 0)) return true;
-        HMENU menu = CreatePopupMenu();
-        if (!menu) return true;
-        AppendMenuW(menu, MF_STRING, 1, L"复制");
-        const auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, screen.x, screen.y,
-            0, window_, nullptr);
-        DestroyMenu(menu);
+        const auto command = show_chat_menu(screen, {L"复制"});
         if (command == 1) copy_transcript();
         return true;
     }
@@ -952,6 +961,44 @@ private:
     {
         send_pointer(WM_LBUTTONDOWN, position);
         send_pointer(WM_LBUTTONUP, position);
+    }
+
+    UINT show_chat_menu(POINT screen, std::initializer_list<const wchar_t*> labels, UINT alignment = TPM_LEFTALIGN)
+    {
+        const std::unique_ptr<std::remove_pointer_t<HMENU>, decltype(&DestroyMenu)> menu(CreatePopupMenu(), DestroyMenu);
+        if (!menu) return 0;
+        MENUINFO info{};
+        info.cbSize = sizeof(info);
+        info.fMask = MIM_BACKGROUND;
+        info.hbrBack = field_brush_;
+        SetMenuInfo(menu.get(), &info);
+
+        UINT index = 0;
+        for (const auto label : labels) {
+            MENUITEMINFOW entry{};
+            entry.cbSize = sizeof(entry);
+            entry.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING;
+            entry.fType = MFT_OWNERDRAW;
+            entry.wID = index + 1;
+            entry.dwItemData = reinterpret_cast<ULONG_PTR>(label);
+            entry.dwTypeData = const_cast<wchar_t*>(label);
+            if (!InsertMenuItemW(menu.get(), index++, TRUE, &entry)) return 0;
+        }
+        return TrackPopupMenu(menu.get(), alignment | TPM_RETURNCMD, screen.x, screen.y, 0, window_, nullptr);
+    }
+
+    void paint_chat_menu_item(const DRAWITEMSTRUCT& item) const
+    {
+        const auto& colors = *codua_chat_colors();
+        const auto fill = item.itemState & ODS_SELECTED ? colors.theme.tree.selected : colors.field;
+        const auto text = item.itemState & (ODS_DISABLED | ODS_GRAYED) ? colors.disabled : colors.theme.tree.text;
+        const int saved = SaveDC(item.hDC);
+        paint_control(item.hDC, item.rcItem, fill, fill);
+        RECT label = item.rcItem;
+        InflateRect(&label, -MulDiv(12, GetDpiForWindow(window_), 96), 0);
+        paint_control_text(item.hDC, controls_[CODUA_ACTIONS], label,
+            reinterpret_cast<const wchar_t*>(item.itemData), text, DT_LEFT);
+        if (saved) RestoreDC(item.hDC, saved);
     }
 
     bool paint_chat_control(const DRAWITEMSTRUCT& item) const
@@ -1096,16 +1143,12 @@ private:
         const auto state = codua_chat_get_state(session_.get());
         const unsigned flags = codua_chat_history_flags(history_.get(), state.current_id);
         if (*state.pending_id || !flags) return;
-        HMENU menu = CreatePopupMenu();
-        if (!menu) return;
-        AppendMenuW(menu, MF_STRING, 1, flags & CODUA_HISTORY_PINNED ? L"取消置顶" : L"置顶");
-        AppendMenuW(menu, MF_STRING, 2, flags & CODUA_HISTORY_ARCHIVED ? L"移回历史" : L"归档");
-        AppendMenuW(menu, MF_STRING, 3, L"重命名");
         RECT bounds{};
         GetWindowRect(controls_[CODUA_ACTIONS], &bounds);
-        const auto chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, bounds.left, bounds.bottom,
-            0, window_, nullptr);
-        DestroyMenu(menu);
+        const auto chosen = show_chat_menu({bounds.right, bounds.bottom}, {
+            flags & CODUA_HISTORY_PINNED ? L"取消置顶" : L"置顶",
+            flags & CODUA_HISTORY_ARCHIVED ? L"移回历史" : L"归档",
+            L"重命名"}, TPM_RIGHTALIGN);
         if (chosen == 3) show_rename(true);
         else if (chosen) chat_request(chosen == 1 ? CODUA_CHAT_PIN : CODUA_CHAT_ARCHIVE);
     }
