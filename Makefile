@@ -111,7 +111,7 @@ $(WIN32_LIB): $(WIN32_OBJECTS) | $(BIN_DIR)
 	$(AR) rcs $@ $^
 
 $(DEMO): $(OBJ_DIR)/win32.o $(CHAT_OBJECTS) $(WIN32_LIB) $(RENDER_LIB) $(CORE_LIB)
-	$(CXX) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -lcomdlg32 -ldwmapi -ladvapi32 $(LDLIBS)
+	$(CXX) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -lcomdlg32 -ldwmapi -ladvapi32 -lwinhttp $(LDLIBS)
 
 $(OBJ_DIR)/d3d11_c_test.o: tests/d3d11_c_test.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@

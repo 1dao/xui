@@ -81,7 +81,7 @@ lib /nologo /OUT:"bin\xui%SUFFIX%.lib" "%OBJDIR%\ui.obj" || goto failed
 lib /nologo /OUT:"bin\xui_d3d11%SUFFIX%.lib" "%OBJDIR%\d3d11_renderer.obj" || goto failed
 lib /nologo /OUT:"bin\xui_win32%SUFFIX%.lib" "%OBJDIR%\win32_input.obj" "%OBJDIR%\win32_controls.obj" || goto failed
 set CHAT_OBJECTS="%OBJDIR%\chat_view.obj" "%OBJDIR%\chat_session.obj" "%OBJDIR%\chat_protocol.obj" "%OBJDIR%\chat_history.obj"
-link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib gdi32.lib comctl32.lib comdlg32.lib dwmapi.lib advapi32.lib || goto failed
+link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib gdi32.lib comctl32.lib comdlg32.lib dwmapi.lib advapi32.lib winhttp.lib || goto failed
 
 echo [INFO] Output: %CD%\bin\xui_demo%SUFFIX%.exe
 if "%RUN_TEST%"=="1" (

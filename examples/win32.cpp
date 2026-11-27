@@ -11,6 +11,7 @@
 #include <dwmapi.h>
 #include <dxgi1_2.h>
 #include <shellapi.h>
+#include <winhttp.h>
 #include <windowsx.h>
 #include <wrl/client.h>
 
@@ -260,12 +261,152 @@ struct ChatPacket {
     ~ChatPacket() { codua_chat_packet_dispose(&value); }
 };
 
+using SettingsFields = std::vector<std::wstring>;
+
+SettingsFields settings_request(INTERNET_PORT port, const std::wstring& route, const SettingsFields& fields)
+{
+    using Handle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
+    const Handle session(WinHttpOpen(L"Codua xui", WINHTTP_ACCESS_TYPE_NO_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0), WinHttpCloseHandle);
+    if (!session || !WinHttpSetTimeouts(session.get(), 1500, 1500, 1500, 1500)) return {};
+    const Handle connection(WinHttpConnect(session.get(), L"127.0.0.1", port, 0), WinHttpCloseHandle);
+    if (!connection) return {};
+    const Handle request(WinHttpOpenRequest(connection.get(), L"POST", route.c_str(), nullptr,
+        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0), WinHttpCloseHandle);
+    if (!request) return {};
+    DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+    if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled))) return {};
+    std::string body;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        if (i) body.push_back('\0');
+        body += utf8_text(fields[i]);
+    }
+    const auto size = static_cast<DWORD>(body.size());
+    if (!WinHttpSendRequest(request.get(), L"Content-Type: application/octet-stream\r\nX-Codua-Xui: 1",
+            static_cast<DWORD>(-1), body.data(), size, size, 0) ||
+        !WinHttpReceiveResponse(request.get(), nullptr)) return {};
+    DWORD status = 0, status_size = sizeof(status);
+    if (!WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX) || status != 200) return {};
+    std::string response;
+    char buffer[16384];
+    DWORD read = 0;
+    do {
+        if (!WinHttpReadData(request.get(), buffer, sizeof(buffer), &read) ||
+            response.size() + read > 16 * 1024 * 1024) return {};
+        response.append(buffer, read);
+    } while (read);
+    SettingsFields reply;
+    size_t begin = 0;
+    for (size_t i = 0; i <= response.size(); ++i) {
+        if (i == response.size() || response[i] == '\0') {
+            reply.push_back(wide_text(std::string_view(response).substr(begin, i - begin)));
+            begin = i + 1;
+        }
+    }
+    return reply;
+}
+
+struct SettingsDialog {
+    struct Field {
+        const wchar_t* label;
+        std::wstring value;
+        DWORD style = ES_AUTOHSCROLL;
+        int height = 24;
+        HWND control = nullptr;
+    };
+    const wchar_t* title;
+    std::vector<Field> fields;
+    const wchar_t* alternate = nullptr;
+    const wchar_t* accept = L"保存";
+    const wchar_t* apply = nullptr;
+
+    INT_PTR show(HWND parent)
+    {
+        struct alignas(DWORD) {
+            DLGTEMPLATE dialog;
+            WORD menu, window_class, title;
+        } layout{};
+        layout.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
+        layout.dialog.cx = 315;
+        int height = 54;
+        for (const auto& field : fields) height += field.height + 8;
+        layout.dialog.cy = static_cast<short>(height / 2 + 10);
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &layout.dialog, parent, message,
+            reinterpret_cast<LPARAM>(this));
+    }
+
+    static INT_PTR CALLBACK message(HWND window, UINT code, WPARAM wparam, LPARAM lparam)
+    {
+        if (code == WM_INITDIALOG) {
+            auto& form = *reinterpret_cast<SettingsDialog*>(lparam);
+            SetWindowLongPtrW(window, DWLP_USER, lparam);
+            SetWindowTextW(window, form.title);
+            const int dpi = GetDpiForWindow(window);
+            const auto pixel = [dpi](int n) { return MulDiv(n, dpi, 96); };
+            const auto add = [&](const wchar_t* kind, const wchar_t* value, DWORD style, int id,
+                int x, int y, int width, int height, DWORD edge = 0) {
+                const auto child = CreateWindowExW(edge, kind, value, WS_CHILD | WS_VISIBLE | style,
+                    pixel(x), pixel(y), pixel(width), pixel(height), window,
+                    reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+                const auto font = GetStockObject(DEFAULT_GUI_FONT);
+                SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+                return child;
+            };
+            int y = 14, id = 100;
+            for (auto& field : form.fields) {
+                add(L"STATIC", field.label, SS_CENTERIMAGE, 0, 14, y, 120, 24);
+                field.control = add(L"EDIT", field.value.c_str(), WS_TABSTOP | field.style, id++,
+                    136, y, 348, field.height, WS_EX_CLIENTEDGE);
+                if (!(field.style & ES_READONLY)) SendMessageW(field.control, EM_SETLIMITTEXT, 16384, 0);
+                y += field.height + 8;
+            }
+            if (form.alternate) add(L"BUTTON", form.alternate, WS_TABSTOP, IDRETRY, 14, y, 110, 28);
+            if (form.apply) add(L"BUTTON", form.apply, WS_TABSTOP, IDYES, 136, y, 120, 28);
+            add(L"BUTTON", form.accept, WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK, 310, y, 82, 28);
+            add(L"BUTTON", L"取消", WS_TABSTOP, IDCANCEL, 402, y, 82, 28);
+            RECT bounds{0, 0, pixel(498), pixel(y + 42)}, parent{};
+            AdjustWindowRectExForDpi(&bounds, GetWindowLongW(window, GWL_STYLE), FALSE,
+                GetWindowLongW(window, GWL_EXSTYLE), dpi);
+            GetWindowRect(GetParent(window), &parent);
+            const auto width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+            SetWindowPos(window, nullptr, parent.left + (parent.right - parent.left - width) / 2,
+                parent.top + (parent.bottom - parent.top - height) / 2, width, height, SWP_NOZORDER);
+            return TRUE;
+        }
+        if (code == WM_CLOSE) { EndDialog(window, IDCANCEL); return TRUE; }
+        if (code != WM_COMMAND || (LOWORD(wparam) != IDOK && LOWORD(wparam) != IDCANCEL &&
+                LOWORD(wparam) != IDRETRY && LOWORD(wparam) != IDYES)) return FALSE;
+        auto& form = *reinterpret_cast<SettingsDialog*>(GetWindowLongPtrW(window, DWLP_USER));
+        if (LOWORD(wparam) == IDOK) {
+            try {
+                for (auto& field : form.fields) {
+                    const int length = GetWindowTextLengthW(field.control);
+                    field.value.resize(length + 1);
+                    field.value.resize(GetWindowTextW(field.control, field.value.data(), length + 1));
+                }
+            } catch (...) { EndDialog(window, -1); return TRUE; }
+        }
+        EndDialog(window, LOWORD(wparam));
+        return TRUE;
+    }
+};
+
 class Demo {
+    enum class Inspector { closed, workspace, models };
+
 public:
-    explicit Demo(bool self_test, std::filesystem::path history_path = {}, bool chat_test = false)
-        : self_test_(self_test), chat_test_(chat_test), history_path_(std::move(history_path)), ui_(background)
+    explicit Demo(bool self_test, std::filesystem::path history_path = {}, bool chat_test = false, INTERNET_PORT settings_port = 0)
+        : self_test_(self_test), chat_test_(chat_test), history_path_(std::move(history_path)),
+          settings_port_(settings_port), ui_(background)
     {
         if (!history_path_.empty()) {
+            if (settings_port_) {
+                const auto filename = history_path_.stem().wstring();
+                constexpr std::wstring_view prefix = L"xui-history-";
+                verify(filename.find(prefix) == 0, "Invalid xui settings route");
+                settings_route_ = L"/xui/" + filename.substr(prefix.size());
+            }
             history_stop_path_ = history_path_;
             history_stop_path_ += L".stop";
             history_selection_path_ = history_path_;
@@ -822,7 +963,7 @@ private:
             return DefWindowProcW(window_, message, wparam, lparam);
         case WM_COMMAND:
             if (inspector_refresh_ && reinterpret_cast<HWND>(lparam) == inspector_refresh_ && HIWORD(wparam) == BN_CLICKED) {
-                refresh_workspace();
+                refresh_inspector();
                 return 0;
             }
             if (session_ && HIWORD(wparam) == BN_CLICKED &&
@@ -1117,11 +1258,11 @@ private:
         TreeView_SetLineColor(workspace_tree_, xui_win32_color(colors.secondary));
     }
 
-    float inspector_width() const { return workspace_visible_ ? 274.0f : 0.0f; }
+    float inspector_width() const { return inspector_ != Inspector::closed ? 274.0f : 0.0f; }
 
     bool history_visible(float width) const
     {
-        return sidebar_visible_ && (!workspace_visible_ || width - inspector_width() >= 800.0f);
+        return sidebar_visible_ && (inspector_ == Inspector::closed || width - inspector_width() >= 800.0f);
     }
 
     void layout_workspace(const RECT& client, float scale)
@@ -1136,7 +1277,7 @@ private:
         MoveWindow(workspace_tree_, left + pixel(8), top + pixel(70), pixel(258),
             std::max(0, static_cast<int>(client.bottom) - top - pixel(78)), TRUE);
         for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, workspace_tree_}) {
-            ShowWindow(control, workspace_visible_ ? SW_SHOWNA : SW_HIDE);
+            ShowWindow(control, inspector_ != Inspector::closed ? SW_SHOWNA : SW_HIDE);
         }
     }
 
@@ -1150,7 +1291,7 @@ private:
         workspace_root_ = std::move(root);
         const auto name = workspace_root_.filename().empty() ? workspace_root_.wstring() : workspace_root_.filename().wstring();
         verify(xui_set_text(ui_.native_handle(), chat_.workspace, utf8_text(name).c_str()), "Could not set the workspace name");
-        if (workspace_visible_) refresh_workspace();
+        if (inspector_ == Inspector::workspace) refresh_workspace();
     }
 
     bool add_workspace_children(HTREEITEM parent, const std::filesystem::path& relative)
@@ -1217,7 +1358,13 @@ private:
         selected.mask = TVIF_PARAM;
         selected.hItem = item;
         if (!item || !SendMessageW(workspace_tree_, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&selected)) || !selected.lParam) return;
-        const auto& entry = workspace_entries_[static_cast<size_t>(selected.lParam - 1)];
+        const auto index = static_cast<size_t>(selected.lParam - 1);
+        if (inspector_ == Inspector::models) {
+            if (index == 0) edit_model({});
+            else if (index <= model_keys_.size()) edit_model(model_keys_[index - 1]);
+            return;
+        }
+        const auto& entry = workspace_entries_[index];
         if (entry.directory) {
             if (entry.expandable) {
                 const auto state = TreeView_GetItemState(workspace_tree_, item, TVIS_EXPANDED);
@@ -1270,7 +1417,8 @@ private:
             else if (event.action == TVE_COLLAPSE) expanded.erase(relative);
         } else if (notification.code == NM_CLICK) {
             const auto cursor = GetMessagePos();
-            TVHITTESTINFO hit{{GET_X_LPARAM(cursor), GET_Y_LPARAM(cursor)}};
+            TVHITTESTINFO hit{};
+            hit.pt = {GET_X_LPARAM(cursor), GET_Y_LPARAM(cursor)};
             ScreenToClient(workspace_tree_, &hit.pt);
             TreeView_HitTest(workspace_tree_, &hit);
             if (hit.flags & (TVHT_ONITEM | TVHT_ONITEMRIGHT)) activate_workspace_item(hit.hItem);
@@ -1299,6 +1447,107 @@ private:
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(quoted.c_str()));
     }
 
+    void toggle_inspector(Inspector panel)
+    {
+        inspector_ = inspector_ == panel ? Inspector::closed : panel;
+        layout_composer();
+        if (inspector_ != Inspector::closed) refresh_inspector();
+        InvalidateRect(window_, nullptr, FALSE);
+    }
+
+    HTREEITEM add_inspector_item(const std::wstring& label, LPARAM data = 0, HTREEITEM parent = TVI_ROOT)
+    {
+        TVINSERTSTRUCTW insert{};
+        insert.hParent = parent;
+        insert.hInsertAfter = TVI_LAST;
+        insert.item.mask = TVIF_TEXT | TVIF_PARAM;
+        insert.item.pszText = const_cast<wchar_t*>(label.c_str());
+        insert.item.lParam = data;
+        return reinterpret_cast<HTREEITEM>(
+            SendMessageW(workspace_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&insert)));
+    }
+
+    SettingsFields query_settings(const SettingsFields& fields)
+    {
+        auto result = settings_request(settings_port_, settings_route_, fields);
+        if (result.empty() || result[0] != L"ok") {
+            const auto summary = result.size() > 1 ? result[1].c_str() : L"无法连接 xui 设置服务。";
+            MessageBoxW(window_, summary, L"Codua", MB_OK | MB_ICONWARNING);
+            return {};
+        }
+        return result;
+    }
+
+    void refresh_inspector()
+    {
+        if (inspector_ == Inspector::workspace) {
+            SetWindowTextW(inspector_title_, L"工作区文件");
+            refresh_workspace();
+        } else if (inspector_ == Inspector::models) {
+            SetWindowTextW(inspector_title_, L"模型设置");
+            SetWindowTextW(inspector_description_, L"选择模型查看或修改配置");
+            show_model_catalog(query_settings({L"models", active_model_key()}), false);
+        }
+    }
+
+    std::wstring active_model_key() const
+    {
+        const auto selected = selected_profile();
+        return selected > 0 && selected <= model_keys_.size() ? model_keys_[selected - 1] : L"";
+    }
+
+    void show_model_catalog(const SettingsFields& rows, bool update_combo)
+    {
+        if (rows.size() < 2 || rows.size() % 2) return;
+        TreeView_DeleteAllItems(workspace_tree_);
+        add_inspector_item(L"+ 添加模型", 1);
+        const auto combo = controls_[CODUA_MODELS];
+        if (update_combo) SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        model_keys_.clear();
+        for (size_t i = 2; i < rows.size(); i += 2) {
+            model_keys_.push_back(rows[i + 1]);
+            add_inspector_item(rows[i], static_cast<LPARAM>(model_keys_.size() + 1));
+            if (update_combo) SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(rows[i].c_str()));
+        }
+        if (update_combo) {
+            SendMessageW(combo, CB_SETCURSEL, std::max(0L, std::wcstol(rows[1].c_str(), nullptr, 10) - 1), 0);
+            sync_model_tab();
+        }
+    }
+
+    void edit_model(const std::wstring& key)
+    {
+        const auto current = key.empty() ? SettingsFields(11) : query_settings({L"model-read", key});
+        if (current.size() != 11) return;
+        const bool remove = current[8] == L"delete", restore = current[8] == L"restore";
+        const auto details = key.empty() ? L"" : current[7] + L" · " + current[5] + L" " + current[6];
+        const auto proxy_hint = current[9].empty() ? L"代理" : L"代理（空则保留）";
+        SettingsDialog form{key.empty() ? L"添加模型" : L"模型配置", {
+            {L"显示名称", current[1]}, {L"服务地址", current[2]}, {L"模型名称", current[3]},
+            {L"协议（空则自动）", current[4]}, {current[10] == L"1" ? L"Token（已设置）" : L"Token", L"", ES_PASSWORD | ES_AUTOHSCROLL},
+            {proxy_hint, L""}, {L"来源 / 鉴权", details, ES_READONLY | ES_AUTOHSCROLL}}};
+        form.alternate = remove ? L"删除模型" : restore ? L"恢复配置文件" : nullptr;
+        if (!key.empty()) form.apply = L"在当前会话使用";
+        const auto result = form.show(window_);
+        if (result == IDYES) {
+            const auto found = std::find(model_keys_.begin(), model_keys_.end(), key);
+            if (found != model_keys_.end() && IsWindowEnabled(controls_[CODUA_MODELS])) {
+                SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, found - model_keys_.begin(), 0);
+                sync_model_tab();
+            }
+        } else if (result == IDRETRY &&
+                MessageBoxW(window_, remove ? L"删除此模型配置？" : L"清除对此模型的覆盖设置？",
+                    L"模型设置", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+            show_model_catalog(query_settings({remove ? L"model-delete" : L"model-restore", key,
+                L"", L"", L"", L"", L"", L"", active_model_key()}), true);
+        } else if (result == IDOK) {
+            SettingsFields fields{key.empty() ? L"model-add" : L"model-save", key};
+            for (size_t i = 0; i < 6; ++i) fields.push_back(form.fields[i].value);
+            fields.push_back(active_model_key());
+            show_model_catalog(query_settings(fields), true);
+        }
+    }
+
     void expand_classic_history()
     {
         history_collapsed_ = !history_collapsed_;
@@ -1318,13 +1567,9 @@ private:
             {L"工作区文件", L"模型设置", L"工具与 MCP", L"API 请求记录", L"外观设置"}, TPM_RIGHTALIGN, 0, 1u << 3);
         classic_menu_ = false;
         if (command == 1) {
-            workspace_visible_ = !workspace_visible_;
-            if (workspace_visible_) refresh_workspace();
-            layout_composer();
-            InvalidateRect(window_, nullptr, FALSE);
+            toggle_inspector(Inspector::workspace);
         } else if (command == 2) {
-            SetFocus(controls_[CODUA_MODELS]);
-            SendMessageW(controls_[CODUA_MODELS], CB_SHOWDROPDOWN, TRUE, 0);
+            toggle_inspector(Inspector::models);
         } else if (command == 3) {
             const auto settings = workspace_root_ / L".mcp.json";
             if (std::filesystem::is_regular_file(settings)) {
@@ -2114,7 +2359,7 @@ private:
             std::filesystem::path file, folder;
             ~Cleanup() { std::error_code error; std::filesystem::remove(file, error); std::filesystem::remove(folder, error); }
         } cleanup{file, folder};
-        workspace_visible_ = true;
+        inspector_ = Inspector::workspace;
         layout_composer();
         refresh_workspace();
         const auto root = TreeView_GetRoot(workspace_tree_);
@@ -2140,7 +2385,7 @@ private:
         verify(control_text(editor) == L"查阅 @\"工作区测试/测试 文件.txt\" " && GetFocus() == editor,
             "The workspace reference must append to the input and focus it");
         SetWindowTextW(editor, L"");
-        workspace_visible_ = false;
+        inspector_ = Inspector::closed;
         layout_composer();
     }
 
@@ -2168,6 +2413,22 @@ private:
                 verify(!welcome_visible_, "The classic layout must display existing conversations");
                 verify_transcript_copy(reply);
                 verify_workspace();
+                const auto catalog = settings_request(settings_port_, settings_route_, {L"models", L"2"});
+                verify(catalog.size() == 6 && catalog[0] == L"ok" && catalog[1] == L"2" && catalog[4] == L"离线模型",
+                    "The settings catalog must retain model order and selection");
+                const auto profile = settings_request(settings_port_, settings_route_, {L"model-read", L"2"});
+                verify(profile.size() == 11 && profile[3] == L"second" && profile[10] == L"1" &&
+                    std::find(profile.begin(), profile.end(), L"offline") == profile.end(),
+                    "Model inspection must indicate credential status without returning the token");
+                const auto added = settings_request(settings_port_, settings_route_, {L"model-add", L"", L"测试模型",
+                    L"http://127.0.0.1/v1", L"fixture", L"openai", L"test-only-key", L"", L"2"});
+                verify(added.size() == 8 && added[1] == L"3" && added[6] == L"测试模型", "Could not add a local model");
+                const auto edited = settings_request(settings_port_, settings_route_, {L"model-save", added[7], L"改名",
+                    L"http://127.0.0.1/v1", L"fixture", L"openai", L"", L"", L"2"});
+                verify(edited.size() == 8 && edited[1] == L"2" && edited[6] == L"改名", "Could not edit the local model");
+                const auto deleted = settings_request(settings_port_, settings_route_, {L"model-delete", added[7],
+                    L"", L"", L"", L"", L"", L"", L"2"});
+                verify(deleted == catalog, "Deleting the local model must preserve the active selection");
                 verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
                 const HWND editor = controls_[CODUA_EDITOR];
                 SetWindowTextW(editor, L"");
@@ -2470,6 +2731,8 @@ private:
     std::filesystem::path history_stream_path_;
     std::filesystem::path history_cancel_path_;
     std::filesystem::path history_wrap_path_;
+    INTERNET_PORT settings_port_ = 0;
+    std::wstring settings_route_;
     std::unique_ptr<codua_chat_history, decltype(&codua_chat_history_destroy)> history_{
         nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
@@ -2478,7 +2741,8 @@ private:
     ModelListContext model_list_{};
     bool welcome_visible_ = false;
     bool sidebar_visible_ = true;
-    bool workspace_visible_ = false;
+    Inspector inspector_ = Inspector::closed;
+    SettingsFields model_keys_;
     HWND inspector_title_ = nullptr;
     HWND inspector_description_ = nullptr;
     HWND inspector_refresh_ = nullptr;
@@ -2548,10 +2812,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     const bool history_test = option == L"--history-self-test" || chat_test;
     const bool history = option == L"--history" || history_test;
     try {
-        verify(args && (history ? count == 3 && *args.get()[2] : count == (self_test ? 2 : 1)),
+        verify(args && (history ? (count == 3 || count == 4) && *args.get()[2] : count == (self_test ? 2 : 1)),
             "Invalid xui command line");
+        INTERNET_PORT port = 0;
+        if (history && count == 4) {
+            wchar_t* end = nullptr;
+            const auto parsed = std::wcstoul(args.get()[3], &end, 10);
+            verify(parsed > 0 && parsed <= 65535 && end && !*end, "Invalid xui settings port");
+            port = static_cast<INTERNET_PORT>(parsed);
+        }
         Demo app(self_test || history_test, history ? std::filesystem::path(args.get()[2]) : std::filesystem::path{},
-            chat_test);
+            chat_test, port);
         app.initialize(instance);
         if (self_test) {
             app.run_self_test();
