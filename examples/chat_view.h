@@ -7,12 +7,12 @@
 extern "C" {
 #endif
 
-enum { CODUA_HISTORY_TOP = 82, CODUA_TRANSCRIPT_TOP = 72, CODUA_CONVERSATION_X = 304,
-    CODUA_CLASSIC_TITLE = 38, CODUA_CLASSIC_TABS = 78, CODUA_CLASSIC_HISTORY = 152 };
+enum { CODUA_HISTORY_TOP = 152, CODUA_TRANSCRIPT_TOP = 140, CODUA_CONVERSATION_X = 320,
+    CODUA_TITLE_HEIGHT = 38, CODUA_TABS_BOTTOM = 78 };
 
 typedef enum {
     CODUA_EDITOR, CODUA_SEND, CODUA_MODELS, CODUA_SEARCH, CODUA_ARCHIVE, CODUA_ACTIONS,
-    CODUA_RENAME, CODUA_RENAME_SAVE, CODUA_RENAME_CANCEL, CODUA_THEME,
+    CODUA_RENAME, CODUA_RENAME_SAVE, CODUA_RENAME_CANCEL,
     CODUA_START_PROJECT, CODUA_START_FEATURE, CODUA_START_DEBUG,
     CODUA_CLASSIC_SIDEBAR, CODUA_CLASSIC_MENU, CODUA_CLASSIC_MINIMIZE, CODUA_CLASSIC_MAXIMIZE,
     CODUA_CLASSIC_CLOSE, CODUA_CLASSIC_TAB, CODUA_CLASSIC_NEW_TAB, CODUA_CLASSIC_COLLAPSE, CODUA_CLASSIC_ATTACH,
@@ -42,7 +42,11 @@ typedef enum {
 
 typedef struct {
     xui_color background, sidebar, field, outline, heading, secondary, disabled;
-    xui_theme theme;
+    xui_color title, title_badge, tab_rule, mode_badge, send, send_text;
+    struct {
+        struct { xui_color normal, hover, pressed, text; } button;
+        struct { xui_color hover, selected, text, indicator; } tree;
+    } theme;
 } codua_chat_palette;
 
 /* App composition, separate from the reusable xui library. The host owns the
@@ -52,9 +56,9 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
 const codua_control_spec *codua_chat_controls(void);
 const codua_chat_palette *codua_chat_colors(codua_chat_theme theme);
 bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_theme theme);
-xui_rect codua_chat_transcript_bounds(float width, float height, codua_chat_theme theme, bool sidebar);
+xui_rect codua_chat_transcript_bounds(float width, float height, bool sidebar);
 void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
-                       xui_rect controls[CODUA_CONTROL_COUNT], codua_chat_theme theme, bool empty, bool sidebar);
+                       xui_rect controls[CODUA_CONTROL_COUNT], bool empty, bool sidebar);
 
 #ifdef __cplusplus
 }
