@@ -287,6 +287,7 @@ static void record_classic_frames(void *context, xui_rect rect, float radius, xu
     unsigned *frames = context;
     if (rect.x == 12 && rect.y == 116 && rect.width == 169 && rect.height == 27 && radius == 6) *frames |= 1;
     if (rect.x == 320 && rect.y == 721 && rect.width == 860 && rect.height == 142 && radius == 17) *frames |= 2;
+    if (rect.x == 20 && rect.y == 140 && rect.width == 1160 && rect.height == 562 && radius == 17) *frames |= 4;
 }
 
 static void test_classic_layout(void)
@@ -311,6 +312,9 @@ static void test_classic_layout(void)
     CHECK(controls[CODUA_EDITOR].x == 32 && controls[CODUA_SEARCH].width == 0);
     CHECK(controls[CODUA_START_PROJECT].width == 0);
     CHECK(codua_chat_transcript_bounds(1200, 876, false).x == 20);
+    frames = 0;
+    xui_draw(ui, &renderer);
+    CHECK(frames == 4);
     xui_destroy(ui);
 }
 

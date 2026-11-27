@@ -32,6 +32,7 @@ typedef struct {
 typedef struct {
     xui_widget_id caption, new_chat, heading, activity, history, transcript;
     xui_widget_id sidebar, search_frame, search_fill, composer, composer_fill, composer_hint, welcome, welcome_hint;
+    xui_widget_id transcript_frame, transcript_fill;
     xui_widget_id title_bar, tab_rule, workspace, workspace_fill, readiness, composer_mode, composer_mode_fill;
 } codua_chat_view;
 
@@ -57,6 +58,7 @@ const codua_control_spec *codua_chat_controls(void);
 const codua_chat_palette *codua_chat_colors(codua_chat_theme theme);
 bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_theme theme);
 xui_rect codua_chat_transcript_bounds(float width, float height, bool sidebar);
+xui_rect codua_chat_transcript_content_bounds(float width, float height, bool sidebar);
 void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
                        xui_rect controls[CODUA_CONTROL_COUNT], bool empty, bool sidebar);
 

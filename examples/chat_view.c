@@ -102,6 +102,8 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
         xui_set_color(ui, view->sidebar, palette->sidebar) &&
         xui_set_color(ui, view->search_frame, palette->outline) &&
         xui_set_color(ui, view->search_fill, palette->sidebar) &&
+        xui_set_color(ui, view->transcript_frame, palette->outline) &&
+        xui_set_color(ui, view->transcript_fill, palette->background) &&
         xui_set_color(ui, view->composer, palette->outline) &&
         xui_set_color(ui, view->composer_fill, palette->field) &&
         xui_set_color(ui, view->composer_hint, palette->secondary) &&
@@ -121,6 +123,12 @@ xui_rect codua_chat_transcript_bounds(float width, float height, bool sidebar)
     const float x = sidebar ? (float)CODUA_CONVERSATION_X : 20.0f;
     return (xui_rect){x, CODUA_TRANSCRIPT_TOP, fmaxf(0, width - 20 - x),
         fmaxf(0, height - margin - 142 - CODUA_TRANSCRIPT_TOP - margin)};
+}
+
+xui_rect codua_chat_transcript_content_bounds(float width, float height, bool sidebar)
+{
+    const xui_rect outer = codua_chat_transcript_bounds(width, height, sidebar);
+    return (xui_rect){outer.x + 4, outer.y + 4, fmaxf(0, outer.width - 8), fmaxf(0, outer.height - 8)};
 }
 
 bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
@@ -147,6 +155,8 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
     view->heading = xui_add_label(ui, XUI_ROOT, unset, "新对话", 19, palette->heading);
     view->activity = xui_add_label(ui, XUI_ROOT, unset, "", 14, palette->secondary);
     view->history = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, select_chat, context, NULL);
+    view->transcript_frame = xui_add_panel(ui, XUI_ROOT, unset, palette->outline);
+    view->transcript_fill = xui_add_panel(ui, view->transcript_frame, unset, palette->background);
     view->transcript = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, NULL, NULL, NULL);
     view->welcome = xui_add_label(ui, XUI_ROOT, unset, "从一个想法开始", 26, palette->heading);
     view->welcome_hint = xui_add_label(ui, XUI_ROOT, unset, "读懂项目、修改代码，或一起解决一个问题。",
@@ -159,6 +169,9 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
         xui_set_label_alignment(ui, view->composer_mode, XUI_TEXT_CENTER) &&
         xui_tree_show_folders(ui, view->history, true) &&
         xui_set_corner_radius(ui, view->history, 7.0f) &&
+        xui_set_corner_radius(ui, view->transcript, 7.0f) &&
+        xui_set_corner_radius(ui, view->transcript_frame, 17.0f) &&
+        xui_set_corner_radius(ui, view->transcript_fill, 16.0f) &&
         xui_set_corner_radius(ui, view->new_chat, 9.0f) &&
         xui_set_corner_radius(ui, view->search_frame, search_radius) &&
         xui_set_corner_radius(ui, view->search_fill, search_radius - 1) &&
@@ -204,7 +217,10 @@ void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, flo
     xui_set_bounds(ui, view->new_chat, sidebar ? (xui_rect){188, 84, 100, 28} : unset);
     xui_set_bounds(ui, view->heading, empty ? unset : (xui_rect){x, 84, fmaxf(0, chat_width - 94), 32});
     xui_set_bounds(ui, view->activity, (xui_rect){x, 115, fmaxf(0, chat_width - 96), 24});
-    xui_set_bounds(ui, view->transcript, empty ? unset : transcript);
+    xui_set_bounds(ui, view->transcript_frame, empty ? unset : transcript);
+    xui_set_bounds(ui, view->transcript_fill, empty ? unset :
+        (xui_rect){1, 1, fmaxf(0, transcript.width - 2), fmaxf(0, transcript.height - 2)});
+    xui_set_bounds(ui, view->transcript, empty ? unset : codua_chat_transcript_content_bounds(width, height, sidebar));
     xui_set_bounds(ui, view->welcome, show_welcome ? (xui_rect){x, welcome_top, chat_width, 40} : unset);
     xui_set_bounds(ui, view->welcome_hint, show_welcome ?
         (xui_rect){x, welcome_top + 40, chat_width, 30} : unset);

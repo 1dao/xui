@@ -162,11 +162,22 @@ struct ModelListContext {
     const codua_chat_theme* theme;
 };
 
-HRGN model_list_region(int width, int height, int inset, UINT dpi)
+HRGN rounded_popup_region(int width, int height, int inset, UINT dpi)
 {
     const int diameter = MulDiv(12, dpi, 96) - 2 * inset;
     // GDI's rounded region otherwise stops a pixel before the right and bottom window edges.
     return CreateRoundRectRgn(inset, inset, width - inset + 1, height - inset + 1, diameter, diameter);
+}
+
+bool round_popup(HWND popup, UINT dpi)
+{
+    RECT bounds{};
+    if (!GetWindowRect(popup, &bounds)) return false;
+    const auto region = rounded_popup_region(bounds.right - bounds.left, bounds.bottom - bounds.top, 0, dpi);
+    if (!region) return false;
+    if (SetWindowRgn(popup, region, TRUE)) return true;
+    DeleteObject(region);
+    return false;
 }
 
 void clip_model_list_row(HWND list, HDC dc, UINT dpi)
@@ -174,7 +185,7 @@ void clip_model_list_row(HWND list, HDC dc, UINT dpi)
     RECT popup{};
     POINT client{};
     if (!IsWindowVisible(list) || !GetWindowRect(list, &popup) || !ClientToScreen(list, &client)) return;
-    const auto inside = model_list_region(popup.right - popup.left, popup.bottom - popup.top,
+    const auto inside = rounded_popup_region(popup.right - popup.left, popup.bottom - popup.top,
         MulDiv(1, dpi, 96), dpi);
     if (!inside) return;
     OffsetRgn(inside, popup.left - client.x, popup.top - client.y);
@@ -182,16 +193,16 @@ void clip_model_list_row(HWND list, HDC dc, UINT dpi)
     DeleteObject(inside);
 }
 
-void paint_model_list_outline(HWND list, HDC dc, UINT dpi, const codua_chat_palette& colors)
+void paint_popup_outline(HWND popup, HDC dc, UINT dpi, const codua_chat_palette& colors)
 {
     RECT bounds{};
-    if (!GetWindowRect(list, &bounds)) return;
+    if (!GetWindowRect(popup, &bounds)) return;
     const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
     const int border = MulDiv(1, dpi, 96);
     if (width <= 2 * border || height <= 2 * border) return;
 
-    const auto outer = model_list_region(width, height, 0, dpi);
-    const auto inner = model_list_region(width, height, border, dpi);
+    const auto outer = rounded_popup_region(width, height, 0, dpi);
+    const auto inner = rounded_popup_region(width, height, border, dpi);
     const auto background = CreateSolidBrush(native_color(colors.field));
     const auto brush = CreateSolidBrush(native_color(colors.outline));
     const int rim = MulDiv(3, dpi, 96);
@@ -203,6 +214,29 @@ void paint_model_list_outline(HWND list, HDC dc, UINT dpi, const codua_chat_pale
     if (inner) DeleteObject(inner);
     if (background) DeleteObject(background);
     if (brush) DeleteObject(brush);
+}
+
+void repaint_popup_outline(HWND popup, UINT message, WPARAM wparam, LPARAM lparam,
+                           UINT dpi, const codua_chat_palette& colors)
+{
+    if (message == WM_NCPAINT || message == WM_PAINT) {
+        if (const HDC dc = GetWindowDC(popup)) {
+            paint_popup_outline(popup, dc, dpi, colors);
+            ReleaseDC(popup, dc);
+        }
+    } else if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
+        paint_popup_outline(popup, reinterpret_cast<HDC>(wparam), dpi, colors);
+    }
+}
+
+LRESULT CALLBACK theme_menu_proc(HWND popup, UINT message, WPARAM wparam, LPARAM lparam,
+                                 UINT_PTR id, DWORD_PTR context)
+{
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(popup, theme_menu_proc, id);
+    const auto result = DefSubclassProc(popup, message, wparam, lparam);
+    const auto& colors = *codua_chat_colors(*reinterpret_cast<const codua_chat_theme*>(context));
+    repaint_popup_outline(popup, message, wparam, lparam, GetDpiForWindow(popup), colors);
+    return result;
 }
 
 LRESULT CALLBACK model_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM lparam,
@@ -243,23 +277,12 @@ LRESULT CALLBACK model_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM 
     if (message == WM_WINDOWPOSCHANGED) {
         const auto& position = *reinterpret_cast<const WINDOWPOS*>(lparam);
         if (position.flags & SWP_SHOWWINDOW) {
-            RECT bounds{};
-            if (GetWindowRect(list, &bounds)) {
-                const auto region = model_list_region(bounds.right - bounds.left, bounds.bottom - bounds.top,
-                    0, GetDpiForWindow(combo));
-                if (region && !SetWindowRgn(list, region, TRUE)) DeleteObject(region);
-            }
+            round_popup(list, GetDpiForWindow(combo));
         } else if (position.flags & SWP_HIDEWINDOW) {
             SetWindowRgn(list, nullptr, FALSE);
         }
-    } else if (message == WM_NCPAINT || message == WM_PAINT) {
-        if (const HDC dc = GetWindowDC(list)) {
-            paint_model_list_outline(list, dc, GetDpiForWindow(combo), colors);
-            ReleaseDC(list, dc);
-        }
-    } else if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
-        paint_model_list_outline(list, reinterpret_cast<HDC>(wparam), GetDpiForWindow(combo), colors);
     }
+    repaint_popup_outline(list, message, wparam, lparam, GetDpiForWindow(combo), colors);
     return result;
 }
 
@@ -863,6 +886,12 @@ public:
                 apply_chat_theme(theme);
                 verify_model_list_placement();
             }
+            test_theme_menu_ = true;
+            verify(SetTimer(window_, 2, 600, nullptr) != 0, "Could not time the theme menu test");
+            choose_chat_theme();
+            KillTimer(window_, 2);
+            test_theme_menu_ = false;
+            verify(theme_menu_verified_, "The theme chooser must open with a rounded outline");
         }
         verify(control_text(controls_[CODUA_CLASSIC_TAB]) == model_label(controls_[CODUA_MODELS],
             SendMessageW(controls_[CODUA_MODELS], CB_GETCURSEL, 0, 0)), "The active tab must display the selected model");
@@ -1004,6 +1033,33 @@ private:
         case WM_NCHITTEST:
             if (session_) return classic_hit_test(lparam);
             return DefWindowProcW(window_, message, wparam, lparam);
+        case WM_ENTERIDLE:
+            if (wparam == MSGF_MENU && theme_menu_open_ && !theme_menu_window_) {
+                const HWND popup = reinterpret_cast<HWND>(lparam);
+                wchar_t name[12]{};
+                if (GetWindowThreadProcessId(popup, nullptr) == GetCurrentThreadId() &&
+                    GetClassNameW(popup, name, static_cast<int>(std::size(name))) &&
+                    std::wstring_view(name) == L"#32768" &&
+                    SetWindowSubclass(popup, theme_menu_proc, 0, reinterpret_cast<DWORD_PTR>(&theme_))) {
+                    if (round_popup(popup, GetDpiForWindow(popup))) {
+                        theme_menu_window_ = popup;
+                        if (test_theme_menu_) {
+                            RECT bounds{};
+                            verify(GetWindowRect(popup, &bounds), "Could not inspect the theme menu");
+                            const auto region = CreateRectRgn(0, 0, 0, 0);
+                            theme_menu_verified_ = region && GetWindowRgn(popup, region) == COMPLEXREGION &&
+                                !PtInRegion(region, 0, 0) &&
+                                PtInRegion(region, (bounds.right - bounds.left) / 2, 0);
+                            if (region) DeleteObject(region);
+                            EndMenu();
+                        }
+                    } else {
+                        RemoveWindowSubclass(popup, theme_menu_proc, 0);
+                    }
+                }
+                return 0;
+            }
+            return DefWindowProcW(window_, message, wparam, lparam);
         case WM_ERASEBKGND:
             return 1;
         case WM_CTLCOLOREDIT:
@@ -1127,6 +1183,10 @@ private:
             return 0;
         }
         case WM_TIMER:
+            if (wparam == 2 && test_theme_menu_) {
+                EndMenu();
+                return 0;
+            }
             if (!history_path_.empty()) {
                 if (GetFileAttributesW(history_path_.c_str()) == INVALID_FILE_ATTRIBUTES
                     || GetFileAttributesW(history_stop_path_.c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -1258,7 +1318,14 @@ private:
             entry.dwTypeData = const_cast<wchar_t*>(label);
             if (!InsertMenuItemW(menu.get(), index++, TRUE, &entry)) return 0;
         }
-        return TrackPopupMenu(menu.get(), alignment | TPM_RETURNCMD, screen.x, screen.y, 0, window_, nullptr);
+        theme_menu_open_ = checked != 0;
+        const UINT chosen = TrackPopupMenu(menu.get(), alignment | TPM_RETURNCMD, screen.x, screen.y, 0, window_, nullptr);
+        theme_menu_open_ = false;
+        if (const auto popup = std::exchange(theme_menu_window_, nullptr); IsWindow(popup)) {
+            RemoveWindowSubclass(popup, theme_menu_proc, 0);
+            SetWindowRgn(popup, nullptr, FALSE);
+        }
+        return chosen;
     }
 
     LRESULT classic_hit_test(LPARAM position) const
@@ -1383,6 +1450,7 @@ private:
         const bool menu_icon = button == controls_[CODUA_CLASSIC_MENU];
         const bool active_tab = button == controls_[CODUA_CLASSIC_TAB];
         const bool history_toggle = button == controls_[CODUA_ARCHIVE];
+        const bool actions_button = button == controls_[CODUA_ACTIONS];
         const bool capsule = active_tab || button == controls_[CODUA_SEND] ||
             button == controls_[CODUA_START_PROJECT] || button == controls_[CODUA_START_FEATURE] ||
             button == controls_[CODUA_START_DEBUG];
@@ -1390,12 +1458,13 @@ private:
             button == controls_[CODUA_CLASSIC_MINIMIZE] || button == controls_[CODUA_CLASSIC_MAXIMIZE] ||
             button == controls_[CODUA_CLASSIC_CLOSE];
         const bool in_sidebar = history_toggle || button == controls_[CODUA_CLASSIC_COLLAPSE];
-        if (!capsule && !in_title && !in_sidebar && button != controls_[CODUA_CLASSIC_NEW_TAB] &&
+        if (!capsule && !in_title && !in_sidebar && !actions_button && button != controls_[CODUA_CLASSIC_NEW_TAB] &&
             button != controls_[CODUA_CLASSIC_ATTACH]) return false;
 
-        const xui_color base = in_title ? colors.title : in_sidebar ? colors.sidebar : colors.field;
+        const xui_color base = in_title ? colors.title : in_sidebar ? colors.sidebar :
+            actions_button ? colors.background : colors.field;
         const bool round_history = history_toggle && (archive_view_ || pressed || focused);
-        const auto fill = pressed && !capsule && !history_toggle ? colors.theme.tree.selected : base;
+        const auto fill = pressed && !capsule && !history_toggle && !actions_button ? colors.theme.tree.selected : base;
         paint_control(item.hDC, item.rcItem, fill, fill);
         RECT text = item.rcItem;
         const UINT dpi = GetDpiForWindow(button);
@@ -1408,6 +1477,14 @@ private:
             const auto surface = archive_view_ || pressed ? colors.theme.tree.selected : base;
             paint_rounded_control(item.hDC, text, MulDiv(12, dpi, 96), surface,
                 focused ? colors.theme.tree.indicator : surface);
+        } else if (actions_button) {
+            const auto surface = pressed ? colors.theme.tree.selected : colors.field;
+            paint_rounded_control(item.hDC, text, MulDiv(12, dpi, 96), surface, colors.outline);
+            if (focused) {
+                RECT focus = text;
+                InflateRect(&focus, -MulDiv(4, dpi, 96), -MulDiv(3, dpi, 96));
+                paint_rounded_control(item.hDC, focus, MulDiv(8, dpi, 96), surface, colors.theme.tree.indicator);
+            }
         }
         if (active_tab) {
             RECT line = item.rcItem;
@@ -1444,7 +1521,7 @@ private:
             paint_control_text(item.hDC, button, text, control_text(button), enabled ? ink : colors.disabled,
                 active_tab ? DT_LEFT : DT_CENTER);
         }
-        if (focused && !active_tab && !history_toggle) DrawFocusRect(item.hDC, &item.rcItem);
+        if (focused && !active_tab && !history_toggle && !actions_button) DrawFocusRect(item.hDC, &item.rcItem);
         return true;
     }
 
@@ -1454,9 +1531,19 @@ private:
         const auto fill = item.itemState & ODS_SELECTED ? colors.theme.tree.selected : colors.field;
         const auto text = item.itemState & (ODS_DISABLED | ODS_GRAYED) ? colors.disabled : colors.theme.tree.text;
         const int saved = SaveDC(item.hDC);
-        paint_control(item.hDC, item.rcItem, fill, fill);
         RECT label = item.rcItem;
         const auto dpi = GetDpiForWindow(window_);
+        if (theme_menu_open_) {
+            paint_control(item.hDC, item.rcItem, colors.field, colors.field);
+            if (item.itemState & (ODS_SELECTED | ODS_CHECKED)) {
+                RECT highlight = item.rcItem;
+                InflateRect(&highlight, -MulDiv(4, dpi, 96), -MulDiv(2, dpi, 96));
+                const auto surface = item.itemState & ODS_SELECTED ? fill : colors.theme.tree.hover;
+                paint_rounded_control(item.hDC, highlight, MulDiv(12, dpi, 96), surface, surface);
+            }
+        } else {
+            paint_control(item.hDC, item.rcItem, fill, fill);
+        }
         if (classic_menu_) {
             RECT line = item.rcItem;
             line.right = line.left + MulDiv(3, dpi, 96);
@@ -1769,22 +1856,27 @@ private:
 
     void verify_model_list_outline(HWND list, const RECT& popup)
     {
-        const int width = popup.right - popup.left, height = popup.bottom - popup.top;
         RECT list_client{}, last_row{};
         const auto last_item = SendMessageW(list, LB_GETCOUNT, 0, 0) - 1;
         verify(last_item >= 0 && GetClientRect(list, &list_client) &&
             SendMessageW(list, LB_GETITEMRECT, last_item, reinterpret_cast<LPARAM>(&last_row)) != LB_ERR &&
             last_row.bottom <= list_client.bottom, "The frame must leave room for the model rows");
-        const HDC screen = GetDC(list);
-        verify(screen != nullptr, "Could not inspect the model list outline");
+        verify_popup_outline(list, popup);
+    }
+
+    void verify_popup_outline(HWND popup, const RECT& bounds)
+    {
+        const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+        const HDC screen = GetDC(popup);
+        verify(screen != nullptr, "Could not inspect the popup outline");
         const HDC dc = CreateCompatibleDC(screen);
         const HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
-        ReleaseDC(list, screen);
-        verify(dc && bitmap, "Could not create the model list drawing surface");
+        ReleaseDC(popup, screen);
+        verify(dc && bitmap, "Could not create the popup drawing surface");
         const auto previous = SelectObject(dc, bitmap);
-        SendMessageW(list, WM_PRINT, reinterpret_cast<WPARAM>(dc), PRF_NONCLIENT | PRF_CLIENT | PRF_ERASEBKGND);
+        SendMessageW(popup, WM_PRINT, reinterpret_cast<WPARAM>(dc), PRF_NONCLIENT | PRF_CLIENT | PRF_ERASEBKGND);
         const auto outline = native_color(codua_chat_colors(theme_)->outline);
-        const int corner = MulDiv(6, GetDpiForWindow(list), 96);
+        const int corner = MulDiv(6, GetDpiForWindow(popup), 96);
         bool continuous = true;
         for (int x = corner; x < width - corner; ++x) {
             continuous &= GetPixel(dc, x, 0) == outline && GetPixel(dc, x, height - 1) == outline;
@@ -1795,7 +1887,7 @@ private:
         SelectObject(dc, previous);
         DeleteObject(bitmap);
         DeleteDC(dc);
-        verify(continuous, "The model list outline must stay continuous on all four edges");
+        verify(continuous, "The popup outline must stay continuous on all four edges");
     }
 
     void choose_chat_theme()
@@ -1994,7 +2086,7 @@ private:
         RECT client{};
         verify(GetClientRect(window_, &client), "Read transcript test viewport");
         const float scale = window_dpi() / 96.0f;
-        const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale, sidebar_visible_);
+        const auto bounds = codua_chat_transcript_content_bounds(client.right / scale, client.bottom / scale, sidebar_visible_);
         const auto style = xui_get_theme(ui_.native_handle()).tree;
         const auto layout = xui_d3d11_wrapped_text_layout(renderer_.get());
         const auto& geometry = layout.geometry;
@@ -2146,6 +2238,7 @@ private:
             verify(text_pixels > 20, "Conversation text was not rendered");
         }
         std::puts("XUI_PREVIEW_READY");
+        std::fflush(stdout);
         PostMessageW(window_, WM_CLOSE, 0, 0);
     }
 
@@ -2369,6 +2462,10 @@ private:
     bool sidebar_visible_ = true;
     bool history_collapsed_ = false;
     bool classic_menu_ = false;
+    bool theme_menu_open_ = false;
+    bool test_theme_menu_ = false;
+    bool theme_menu_verified_ = false;
+    HWND theme_menu_window_ = nullptr;
     HWND ime_editor_ = nullptr;
     const xui_button_action send_action_{XUI_KEY_ENTER, XUI_MOD_CONTROL, [](void* context) noexcept {
         auto& app = *static_cast<Demo*>(context);
