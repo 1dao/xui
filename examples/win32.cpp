@@ -445,6 +445,9 @@ public:
         xui_d3d11_renderer* renderer = nullptr;
         check(xui_d3d11_create(dxgi_device.Get(), &renderer), "Initialize Direct2D and DirectWrite");
         renderer_.reset(renderer);
+        if (history) {
+            check(xui_d3d11_set_han_fallback(renderer, L"Noto Sans SC"), "Set the chat's Chinese font fallback");
+        }
         if (session_) {
             const auto layout = xui_d3d11_wrapped_text_layout(renderer_.get());
             verify(xui_tree_set_text_layout(ui_.native_handle(), chat_.transcript, &layout),

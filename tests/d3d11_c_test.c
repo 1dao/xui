@@ -85,6 +85,18 @@ int main(void)
     xui_point extent;
     OK(xui_d3d11_measure_text(renderer, "界面 C", 16, &extent));
     CHECK(extent.x > 0 && extent.y > 0);
+    xui_point latin, han;
+    OK(xui_d3d11_measure_text(renderer, "Windows history", 16, &latin));
+    OK(xui_d3d11_measure_text(renderer, "历史会话字体", 16, &han));
+    CHECK(xui_d3d11_set_han_fallback(renderer, L"xui test missing font family") == S_FALSE);
+    const HRESULT fallback = xui_d3d11_set_han_fallback(renderer, L"Noto Sans SC");
+    OK(fallback);
+    xui_point updated;
+    OK(xui_d3d11_measure_text(renderer, "Windows history", 16, &updated));
+    CHECK(updated.x == latin.x && updated.y == latin.y);
+    OK(xui_d3d11_measure_text(renderer, "历史会话字体", 16, &updated));
+    CHECK(updated.x > 0 && updated.y > 0);
+    if (fallback == S_FALSE) CHECK(updated.x == han.x && updated.y == han.y);
     const xui_text_geometry geometry = xui_d3d11_text_geometry(renderer);
     const char mixed[] = "A中😀Z";
     const xui_rect line = {12, 8, 180, 32};

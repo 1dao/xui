@@ -14,6 +14,8 @@ typedef struct xui_d3d11_renderer xui_d3d11_renderer;
  * chain and presentation. Unbind before resizing or replacing the surface. */
 HRESULT xui_d3d11_create(IDXGIDevice *device, xui_d3d11_renderer **out);
 void xui_d3d11_destroy(xui_d3d11_renderer *renderer);
+/* Configure before creating text layouts. S_FALSE means the family is unavailable. */
+HRESULT xui_d3d11_set_han_fallback(xui_d3d11_renderer *renderer, const wchar_t *family);
 HRESULT xui_d3d11_bind_target(xui_d3d11_renderer *renderer, IDXGISurface *surface, float dpi);
 void xui_d3d11_unbind_target(xui_d3d11_renderer *renderer);
 HRESULT xui_d3d11_draw(xui_d3d11_renderer *renderer, const xui_ui *ui);

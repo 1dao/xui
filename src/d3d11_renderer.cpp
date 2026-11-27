@@ -52,6 +52,7 @@ struct xui_d3d11_renderer {
     ComPtr<ID2D1DeviceContext> context;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<IDWriteFactory> text_factory;
+    ComPtr<IDWriteFontFallback> han_fallback;
     std::map<std::pair<float, xui_text_alignment>, ComPtr<IDWriteTextFormat>> formats;
     bool has_target = false;
     bool clip_active = false;
@@ -112,6 +113,43 @@ HRESULT xui_d3d11_create(IDXGIDevice* device, xui_d3d11_renderer** out)
     } catch (...) {
         return E_FAIL;
     }
+}
+
+HRESULT xui_d3d11_set_han_fallback(xui_d3d11_renderer* renderer, const wchar_t* family)
+{
+    if (!renderer || !family || !*family) return E_INVALIDARG;
+    ComPtr<IDWriteFactory2> factory;
+    if (FAILED(renderer->text_factory.As(&factory))) return S_FALSE;
+    ComPtr<IDWriteFontCollection> fonts;
+    auto status = factory->GetSystemFontCollection(fonts.GetAddressOf());
+    if (FAILED(status)) return status;
+    UINT32 index = 0;
+    BOOL found = FALSE;
+    status = fonts->FindFamilyName(family, &index, &found);
+    if (FAILED(status)) return status;
+    if (!found) return S_FALSE;
+
+    ComPtr<IDWriteFontFallback> system;
+    status = factory->GetSystemFontFallback(system.GetAddressOf());
+    if (FAILED(status)) return status;
+    ComPtr<IDWriteFontFallbackBuilder> builder;
+    status = factory->CreateFontFallbackBuilder(builder.GetAddressOf());
+    if (FAILED(status)) return status;
+    constexpr DWRITE_UNICODE_RANGE han[] = {
+        {0x3400, 0x4dbf}, {0x4e00, 0x9fff}, {0xf900, 0xfaff}, {0x20000, 0x2fa1f}, {0x30000, 0x323af},
+    };
+    // Prefer the installed Han face and retain Windows fallback for missing glyphs.
+    status = builder->AddMapping(han, ARRAYSIZE(han), &family, 1, fonts.Get(), nullptr, nullptr, 1.0f);
+    if (FAILED(status)) return status;
+    status = builder->AddMappings(system.Get());
+    if (FAILED(status)) return status;
+    ComPtr<IDWriteFontFallback> fallback;
+    status = builder->CreateFontFallback(fallback.GetAddressOf());
+    if (SUCCEEDED(status)) {
+        renderer->han_fallback = std::move(fallback);
+        renderer->formats.clear();
+    }
+    return status;
 }
 
 void xui_d3d11_destroy(xui_d3d11_renderer* renderer)
@@ -216,6 +254,13 @@ HRESULT xui_d3d11_renderer::format(float size, xui_text_alignment alignment, IDW
         const auto status = text_factory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"zh-CN", created.GetAddressOf());
         if (FAILED(status)) return status;
+        if (han_fallback) {
+            ComPtr<IDWriteTextFormat1> format1;
+            auto fallback_status = created.As(&format1);
+            if (FAILED(fallback_status)) return fallback_status;
+            fallback_status = format1->SetFontFallback(han_fallback.Get());
+            if (FAILED(fallback_status)) return fallback_status;
+        }
         created->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         created->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         created->SetTextAlignment(alignment == XUI_TEXT_CENTER
