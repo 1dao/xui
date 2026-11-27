@@ -46,6 +46,7 @@ typedef struct {
     float corner_radius;
     xui_text_alignment text_alignment;
     xui_widget_id parent, first_child, last_child, next, previous;
+    xui_widget_id paint_focus_target;
     xui_button_style button_style;
     xui_tree_style tree_style;
     bool use_theme;
@@ -388,6 +389,14 @@ bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color)
     widget *value = &ui->widgets[id];
     if (value->kind != PANEL && value->kind != LABEL) return false;
     value->color = color;
+    return true;
+}
+
+bool xui_set_panel_focus_target(xui_ui *ui, xui_widget_id panel, xui_widget_id target)
+{
+    if (!ui || panel >= ui->count || ui->widgets[panel].kind != PANEL ||
+        (target != XUI_INVALID_WIDGET && (target == XUI_ROOT || target >= ui->count))) return false;
+    ui->widgets[panel].paint_focus_target = target == XUI_INVALID_WIDGET ? XUI_ROOT : target;
     return true;
 }
 
@@ -912,7 +921,9 @@ static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *
     renderer->set_clip(context, clip);
     switch (value->kind) {
     case PANEL:
-        fill_widget(renderer, bounds, value->corner_radius, value->color);
+        if (value->paint_focus_target == XUI_ROOT || value->paint_focus_target == ui->focused) {
+            fill_widget(renderer, bounds, value->corner_radius, value->color);
+        }
         break;
     case LABEL:
         renderer->draw_text(context, bounds, value->text, value->text_size, value->color, value->text_alignment);

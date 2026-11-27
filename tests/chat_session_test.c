@@ -322,7 +322,15 @@ static void test_classic_layout(void)
     CHECK(codua_chat_transcript_bounds(1200, 876, false).x == 20);
     frames = 0;
     xui_draw(ui, &renderer);
+    CHECK(frames == 0);
+    CHECK(xui_focus(ui, view.transcript));
+    xui_draw(ui, &renderer);
     CHECK(frames == 4);
+    const xui_input_event focus_lost = {.type = XUI_INPUT_FOCUS_LOST};
+    CHECK(xui_dispatch_input(ui, &focus_lost) & XUI_INPUT_REDRAW);
+    frames = 0;
+    xui_draw(ui, &renderer);
+    CHECK(frames == 0);
     xui_destroy(ui);
 }
 

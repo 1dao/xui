@@ -182,6 +182,7 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
         xui_set_corner_radius(ui, view->transcript, 7.0f) &&
         xui_set_corner_radius(ui, view->transcript_frame, 17.0f) &&
         xui_set_corner_radius(ui, view->transcript_fill, 16.0f) &&
+        xui_set_panel_focus_target(ui, view->transcript_frame, view->transcript) &&
         xui_set_corner_radius(ui, view->new_chat, 9.0f) &&
         xui_set_corner_radius(ui, view->search_frame, search_radius) &&
         xui_set_corner_radius(ui, view->search_fill, search_radius - 1) &&

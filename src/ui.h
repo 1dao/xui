@@ -122,6 +122,9 @@ bool xui_set_image(xui_ui *ui, xui_widget_id id, xui_texture texture, xui_rect s
 bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text);
 /* Updates a panel fill (including XUI_ROOT) or a label's text color. */
 bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color);
+/* Paints the panel fill only while the target has focus. Its children still draw.
+ * Pass XUI_INVALID_WIDGET to restore an unconditional fill. */
+bool xui_set_panel_focus_target(xui_ui *ui, xui_widget_id panel, xui_widget_id target);
 bool xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment alignment);
 /* Sets the corner radius of a panel, button, or tree row highlight. */
 bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius);
