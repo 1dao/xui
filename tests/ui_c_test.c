@@ -346,7 +346,7 @@ static void test_text_selection(void)
     CHECK(xui_tree_copy_text(ui, tree, copied, sizeof(expected) - 1) == sizeof(expected) && !*copied);
     CHECK(xui_tree_copy_text(ui, tree, copied, sizeof(copied)) == sizeof(expected));
     CHECK(strcmp(copied, expected) == 0);
-    const xui_renderer renderer = {NULL, selection_clip, selection_fill, selection_text, NULL, NULL};
+    const xui_renderer renderer = {NULL, selection_clip, selection_fill, selection_text, NULL, NULL, NULL};
     xui_draw(ui, &renderer);
     CHECK(probe.ranges == 3);
 
@@ -402,8 +402,8 @@ int main(void)
     CHECK(xui_pointer_down(test.ui, (xui_point){20, 20}));
     CHECK(xui_pointer_up(test.ui, (xui_point){20, 20}));
     CHECK(xui_refresh_tree_nodes(test.ui, test.tree, nodes, 4, NULL));
-    const xui_renderer renderer = {&test, set_clip, fill, draw_text, measure, draw_texture};
-    const xui_renderer minimal = {&test, set_clip, fill, draw_text, NULL, NULL};
+    const xui_renderer renderer = {&test, set_clip, fill, draw_text, measure, draw_texture, NULL};
+    const xui_renderer minimal = {&test, set_clip, fill, draw_text, NULL, NULL, NULL};
     xui_point extent;
     CHECK(!xui_measure_text(&minimal, "Click", 12, &extent));
     CHECK(xui_measure_text(&renderer, "Click", 12, &extent) && extent.x == 60 && extent.y == 12);

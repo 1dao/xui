@@ -7,12 +7,16 @@
 extern "C" {
 #endif
 
-enum { CODUA_HISTORY_TOP = 82, CODUA_TRANSCRIPT_TOP = 72, CODUA_CONVERSATION_X = 304 };
+enum { CODUA_HISTORY_TOP = 82, CODUA_TRANSCRIPT_TOP = 72, CODUA_CONVERSATION_X = 304,
+    CODUA_CLASSIC_TITLE = 38, CODUA_CLASSIC_TABS = 78, CODUA_CLASSIC_HISTORY = 152 };
 
 typedef enum {
     CODUA_EDITOR, CODUA_SEND, CODUA_MODELS, CODUA_SEARCH, CODUA_ARCHIVE, CODUA_ACTIONS,
     CODUA_RENAME, CODUA_RENAME_SAVE, CODUA_RENAME_CANCEL, CODUA_THEME,
-    CODUA_START_PROJECT, CODUA_START_FEATURE, CODUA_START_DEBUG, CODUA_CONTROL_COUNT
+    CODUA_START_PROJECT, CODUA_START_FEATURE, CODUA_START_DEBUG,
+    CODUA_CLASSIC_SIDEBAR, CODUA_CLASSIC_MENU, CODUA_CLASSIC_MINIMIZE, CODUA_CLASSIC_MAXIMIZE,
+    CODUA_CLASSIC_CLOSE, CODUA_CLASSIC_TAB, CODUA_CLASSIC_NEW_TAB, CODUA_CLASSIC_COLLAPSE, CODUA_CLASSIC_ATTACH,
+    CODUA_CONTROL_COUNT
 } codua_chat_control;
 
 typedef enum { CODUA_FIELD, CODUA_MULTILINE, CODUA_BUTTON, CODUA_CHOICES } codua_control_kind;
@@ -26,8 +30,9 @@ typedef struct {
 } codua_control_spec;
 
 typedef struct {
-    xui_widget_id caption, heading, activity, history, transcript;
+    xui_widget_id caption, new_chat, heading, activity, history, transcript;
     xui_widget_id sidebar, composer, composer_fill, composer_hint, welcome, welcome_hint;
+    xui_widget_id title_bar, tab_rule, workspace, workspace_fill, readiness, composer_mode, composer_mode_fill;
 } codua_chat_view;
 
 /* Theme IDs are saved in Windows preferences. */
@@ -47,9 +52,9 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
 const codua_control_spec *codua_chat_controls(void);
 const codua_chat_palette *codua_chat_colors(codua_chat_theme theme);
 bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_theme theme);
-xui_rect codua_chat_transcript_bounds(float width, float height, codua_chat_theme theme);
+xui_rect codua_chat_transcript_bounds(float width, float height, codua_chat_theme theme, bool sidebar);
 void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
-                       xui_rect controls[CODUA_CONTROL_COUNT], codua_chat_theme theme, bool empty);
+                       xui_rect controls[CODUA_CONTROL_COUNT], codua_chat_theme theme, bool empty, bool sidebar);
 
 #ifdef __cplusplus
 }

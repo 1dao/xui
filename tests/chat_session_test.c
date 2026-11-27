@@ -132,9 +132,9 @@ static void test_history(void)
     codua_chat_view view;
     CHECK(ui && codua_chat_build(&view, ui, NULL, NULL, NULL));
     xui_rect controls[CODUA_CONTROL_COUNT];
-    codua_chat_layout(&view, ui, 960, 630, controls, CODUA_THEME_DARK, false);
+    codua_chat_layout(&view, ui, 960, 630, controls, CODUA_THEME_DARK, false, true);
     unsigned visible = 0;
-    const xui_renderer renderer = {&visible, clip, fill, draw_history_text, NULL, NULL};
+    const xui_renderer renderer = {&visible, clip, fill, draw_history_text, NULL, NULL, NULL};
     CHECK(codua_chat_history_show(history, ui, view.history, false, "7361", NULL, NULL));
     xui_draw(ui, &renderer);
     CHECK(visible == 3);
@@ -198,7 +198,7 @@ static void draw_transcript_row(void *context, xui_rect rect, const char *text, 
 static visible_transcript read_transcript(xui_ui *ui)
 {
     visible_transcript visible = {0};
-    const xui_renderer renderer = {&visible, clip, fill, draw_transcript_row, NULL, NULL};
+    const xui_renderer renderer = {&visible, clip, fill, draw_transcript_row, NULL, NULL, NULL};
     xui_draw(ui, &renderer);
     return visible;
 }
@@ -216,7 +216,7 @@ static void test_stream_scroll(void)
     codua_chat_view view;
     CHECK(ui && codua_chat_build(&view, ui, NULL, NULL, NULL));
     xui_rect controls[CODUA_CONTROL_COUNT];
-    codua_chat_layout(&view, ui, 960, 240, controls, CODUA_THEME_DARK, false);
+    codua_chat_layout(&view, ui, 960, 240, controls, CODUA_THEME_DARK, false, true);
     codua_chat_session *session = codua_chat_session_create(ui, &view,
         (codua_chat_transport){&transport_data, request, cancel});
     CHECK(session);
@@ -264,17 +264,38 @@ static void test_stream_scroll(void)
     puts("PASS transcript follows only at the end");
 }
 
+static void test_classic_layout(void)
+{
+    xui_ui *ui = xui_create((xui_color){0});
+    codua_chat_view view;
+    xui_rect controls[CODUA_CONTROL_COUNT];
+    CHECK(ui && codua_chat_build(&view, ui, NULL, NULL, NULL));
+    CHECK(codua_chat_apply_theme(&view, ui, CODUA_THEME_CLASSIC));
+    codua_chat_layout(&view, ui, 1200, 876, controls, CODUA_THEME_CLASSIC, true, true);
+    CHECK(controls[CODUA_CLASSIC_TAB].x == 6 && controls[CODUA_CLASSIC_TAB].y == 41);
+    CHECK(controls[CODUA_SEARCH].x == 12 && controls[CODUA_SEARCH].y == 116);
+    CHECK(controls[CODUA_EDITOR].x == 332 && controls[CODUA_EDITOR].y == 736);
+    CHECK(controls[CODUA_SEND].x == 1136 && controls[CODUA_SEND].y == 815);
+    CHECK(controls[CODUA_START_PROJECT].y > 349 && controls[CODUA_START_PROJECT].y < 351);
+    codua_chat_layout(&view, ui, 1200, 876, controls, CODUA_THEME_CLASSIC, false, false);
+    CHECK(controls[CODUA_EDITOR].x == 32 && controls[CODUA_SEARCH].width == 0);
+    CHECK(controls[CODUA_START_PROJECT].width == 0);
+    CHECK(codua_chat_transcript_bounds(1200, 876, CODUA_THEME_CLASSIC, false).x == 20);
+    xui_destroy(ui);
+}
+
 int main(void)
 {
     test_protocol();
     test_history();
+    test_classic_layout();
     test_stream_scroll();
     fixture test = {0};
     xui_ui *ui = xui_create((xui_color){20, 27, 39, 255});
     codua_chat_view view;
     CHECK(ui && codua_chat_build(&view, ui, NULL, NULL, NULL));
     xui_rect controls[CODUA_CONTROL_COUNT];
-    codua_chat_layout(&view, ui, 960, 630, controls, CODUA_THEME_DARK, false);
+    codua_chat_layout(&view, ui, 960, 630, controls, CODUA_THEME_DARK, false, true);
     codua_chat_session *session = codua_chat_session_create(ui, &view,
         (codua_chat_transport){&test, request, cancel});
     CHECK(session);
@@ -320,7 +341,7 @@ int main(void)
     const codua_chat_reply stream = {CODUA_CHAT_STREAM, "aa", "aa", "会话标题", "生成中", &row, 1, NULL};
     const char *update;
     CHECK(codua_chat_receive(session, &stream, NULL, 0, &update) == CODUA_CHAT_CHANGED && !update);
-    const xui_renderer renderer = {&test, clip, fill, draw_text, NULL, NULL};
+    const xui_renderer renderer = {&test, clip, fill, draw_text, NULL, NULL, NULL};
     xui_draw(ui, &renderer);
     CHECK(test.drew_partial);
 

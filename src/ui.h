@@ -34,6 +34,7 @@ typedef struct {
      * coordinates address texture pixels. */
     bool (*measure_text)(void *context, const char *text, float size, xui_point *extent);
     void (*draw_texture)(void *context, xui_texture texture, xui_rect source, xui_rect bounds);
+    void (*fill_rounded_rectangle)(void *context, xui_rect bounds, float radius, xui_color color);
 } xui_renderer;
 
 typedef struct {
@@ -116,6 +117,7 @@ bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text);
 /* Updates a panel fill (including XUI_ROOT) or a label's text color. */
 bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color);
 bool xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment alignment);
+bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius);
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
 /* Preserve scroll during a scrollbar or text selection drag. */
 bool xui_set_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
@@ -132,6 +134,9 @@ bool xui_tree_set_text_layout(xui_ui *ui, xui_widget_id id, const xui_text_layou
 /* A continued row joins the preceding row without a newline. */
 bool xui_tree_set_continued_rows(xui_ui *ui, xui_widget_id id, const bool *continued, size_t count);
 void xui_tree_clear_text_selection(xui_ui *ui, xui_widget_id id);
+bool xui_tree_expand_all(xui_ui *ui, xui_widget_id id, bool expanded);
+/* Draw groups with folder indicators and direct-child counts. */
+bool xui_tree_show_folders(xui_ui *ui, xui_widget_id id, bool show);
 /* Returns the required buffer size including NUL, or zero without a selection.
  * A NULL or undersized buffer is left untouched. */
 size_t xui_tree_copy_text(const xui_ui *ui, xui_widget_id id, char *buffer, size_t capacity);

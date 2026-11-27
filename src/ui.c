@@ -1,4 +1,5 @@
 #include "ui.h"
+#include <stdio.h>
 
 #include <float.h>
 #include <math.h>
@@ -39,11 +40,13 @@ typedef struct {
     xui_color color;
     char *text;
     float text_size;
+    float corner_radius;
     xui_text_alignment text_alignment;
     xui_widget_id parent, first_child, last_child, next, previous;
     xui_button_style button_style;
     xui_tree_style tree_style;
     bool use_theme;
+    bool show_folders;
     xui_click_fn click;
     xui_select_fn select;
     void *context;
@@ -104,6 +107,25 @@ static void update_visible(tree_data *tree)
         tree->visible[tree->visible_count++] = index;
         index = node->expanded ? index + 1 : node->subtree_end;
     }
+}
+
+bool xui_tree_expand_all(xui_ui *ui, xui_widget_id id, bool expanded)
+{
+    if (!ui || id >= ui->count || !ui->widgets[id].tree) return false;
+    tree_data *tree = ui->widgets[id].tree;
+    for (size_t i = 0; i < tree->count; ++i) {
+        if (tree->nodes[i].subtree_end > i + 1) tree->nodes[i].expanded = expanded;
+    }
+    update_visible(tree);
+    tree->scroll = 0;
+    return true;
+}
+
+bool xui_tree_show_folders(xui_ui *ui, xui_widget_id id, bool show)
+{
+    if (!ui || id >= ui->count || !ui->widgets[id].tree) return false;
+    ui->widgets[id].show_folders = show;
+    return true;
 }
 
 static int compare_nodes(const void *left, const void *right)
@@ -370,6 +392,15 @@ bool xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment al
     if (!ui || id >= ui->count || ui->widgets[id].kind != LABEL ||
         (alignment != XUI_TEXT_LEADING && alignment != XUI_TEXT_CENTER)) return false;
     ui->widgets[id].text_alignment = alignment;
+    return true;
+}
+
+bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius)
+{
+    if (!ui || id >= ui->count || !isfinite(radius) || radius < 0) return false;
+    widget *value = &ui->widgets[id];
+    if (value->kind != PANEL && value->kind != BUTTON) return false;
+    value->corner_radius = radius;
     return true;
 }
 
@@ -743,9 +774,27 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
         const float disclosure_x = text_bounds.x - disclosure_width;
         if (index + 1 < node->subtree_end && text_bounds.x <= right) {
             const float middle = top + style->row_height * 0.5f;
-            renderer->fill_rectangle(context, (xui_rect){disclosure_x + 3, middle - 0.5f, 10, 1}, style->indicator);
-            if (!node->expanded) {
-                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 7.5f, middle - 5, 1, 10}, style->indicator);
+            if (value->show_folders) {
+                const xui_color edge = {180, 117, 29, 255};
+                const xui_color fill = {244, 184, 72, 255};
+                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 1, middle - 7, 8, 4}, edge);
+                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 1, middle - 4, 17, 11}, edge);
+                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 2, middle - 3, 15, 9}, fill);
+                size_t children = 0;
+                for (size_t child = index + 1; child < node->subtree_end; child = tree->nodes[child].subtree_end) ++children;
+                char count[3 * sizeof(size_t) + 1];
+                const int length = snprintf(count, sizeof(count), "%zu", children);
+                const float count_width = (float)length * 7 + 4;
+                if (length > 0 && text_bounds.width > count_width + 6) {
+                    text_bounds.width -= count_width + 6;
+                    renderer->draw_text(context, (xui_rect){right - count_width, top, count_width, height},
+                        count, 12, style->indicator, XUI_TEXT_LEADING);
+                }
+            } else {
+                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 3, middle - 0.5f, 10, 1}, style->indicator);
+                if (!node->expanded) {
+                    renderer->fill_rectangle(context, (xui_rect){disclosure_x + 7.5f, middle - 5, 1, 10}, style->indicator);
+                }
             }
         }
         if (text_bounds.width > 0) {
@@ -774,6 +823,16 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
     if (id == ui->focused && tree->keyboard == NONE) draw_focus(renderer, clip, style->indicator);
 }
 
+static void fill_widget(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color)
+{
+    if (radius > 0 && renderer->fill_rounded_rectangle) {
+        const float capped = fminf(radius, fminf(bounds.width, bounds.height) / 2);
+        renderer->fill_rounded_rectangle(renderer->context, bounds, capped, color);
+    } else {
+        renderer->fill_rectangle(renderer->context, bounds, color);
+    }
+}
+
 static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer,
                         xui_rect parent, xui_rect parent_clip)
 {
@@ -786,7 +845,7 @@ static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *
     renderer->set_clip(context, clip);
     switch (value->kind) {
     case PANEL:
-        renderer->fill_rectangle(context, bounds, value->color);
+        fill_widget(renderer, bounds, value->corner_radius, value->color);
         break;
     case LABEL:
         renderer->draw_text(context, bounds, value->text, value->text_size, value->color, value->text_alignment);
@@ -795,7 +854,7 @@ static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *
         const xui_button_style *style = value->use_theme ? &ui->theme.button : &value->button_style;
         xui_color fill = style->normal;
         if (id == ui->hovered.widget) fill = id == ui->pressed.widget ? style->pressed : style->hover;
-        renderer->fill_rectangle(context, bounds, fill);
+        fill_widget(renderer, bounds, value->corner_radius, fill);
         renderer->draw_text(context, bounds, value->text, style->text_size, style->text, XUI_TEXT_CENTER);
         break;
     }

@@ -174,6 +174,12 @@ HRESULT xui_d3d11_draw(xui_d3d11_renderer* renderer, const xui_ui* ui)
             const auto dst = device_rect(bounds);
             static_cast<xui_d3d11_renderer*>(ctx)->context->DrawBitmap(static_cast<ID2D1Bitmap*>(texture),
                 &dst, 1.0f, D2D1_INTERPOLATION_MODE_LINEAR, &src, nullptr);
+        },
+        [](void* ctx, xui_rect bounds, float radius, xui_color color) {
+            auto& backend = *static_cast<xui_d3d11_renderer*>(ctx);
+            backend.brush->SetColor(device_color(color));
+            backend.context->FillRoundedRectangle(D2D1::RoundedRect(device_rect(bounds), radius, radius),
+                backend.brush.Get());
         }};
     renderer->result = S_OK;
     renderer->context->BeginDraw();

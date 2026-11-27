@@ -304,7 +304,7 @@ bool xui_metal_draw(xui_metal_renderer *renderer, const xui_ui *ui, void *encode
     [encoder setRenderPipelineState:backend->_pipeline];
     [encoder setCullMode:MTLCullModeNone];
     [encoder setViewport:(MTLViewport){0, 0, pixel_width, pixel_height, 0, 1}];
-    const xui_renderer callbacks = {&pass, set_clip, fill_rectangle, draw_text, measure_text, draw_texture};
+    const xui_renderer callbacks = {&pass, set_clip, fill_rectangle, draw_text, measure_text, draw_texture, NULL};
     @autoreleasepool {
         xui_draw(ui, &callbacks);
     }
