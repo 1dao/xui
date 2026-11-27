@@ -2,7 +2,7 @@
 
 #include <d2d1_1.h>
 #include <d2d1_1helper.h>
-#include <dwrite.h>
+#include <dwrite_3.h>
 #include <wrl/client.h>
 
 #include <cfloat>
@@ -274,7 +274,17 @@ HRESULT xui_d3d11_renderer::layout(const std::wstring& text, float size, float w
     auto status = format(size, XUI_TEXT_LEADING, &layout_format);
     if (FAILED(status)) return status;
     status = text_factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), layout_format, width, height, out);
-    if (SUCCEEDED(status) && wrap) status = (*out)->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
+    if (FAILED(status) || !wrap) return status;
+    status = (*out)->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
+    if (FAILED(status)) return status;
+
+    // Scale the natural line metrics so fallback fonts keep their required space.
+    ComPtr<IDWriteTextLayout3> layout3;
+    if (SUCCEEDED((*out)->QueryInterface(IID_PPV_ARGS(layout3.GetAddressOf())))) {
+        const DWRITE_LINE_SPACING spacing{DWRITE_LINE_SPACING_METHOD_PROPORTIONAL, 1.25f, 1.25f,
+            0.5f, DWRITE_FONT_LINE_GAP_USAGE_DEFAULT};
+        status = layout3->SetLineSpacing(&spacing);
+    }
     return status;
 }
 

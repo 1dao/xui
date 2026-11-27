@@ -30,6 +30,8 @@ static void test_wrapped_text(xui_d3d11_renderer *renderer)
     const char text[] = "Start testing widths. 中文🙂";
     const char next_line[] = "第二行";
     xui_point extent;
+    OK(xui_d3d11_measure_text(renderer, "English 中文", 15, &extent));
+    CHECK(layout.height(geometry.context, "English 中文", 15, 540) > extent.y * 1.15f);
     OK(xui_d3d11_measure_text(renderer, "Start test", 16, &extent));
     const float width = extent.x + 1;
     const float height = layout.height(geometry.context, text, 16, width);
