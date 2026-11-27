@@ -393,7 +393,7 @@ struct SettingsDialog {
 };
 
 class Demo {
-    enum class Inspector { closed, workspace, models };
+    enum class Inspector { closed, workspace, models, tools };
 
 public:
     explicit Demo(bool self_test, std::filesystem::path history_path = {}, bool chat_test = false, INTERNET_PORT settings_port = 0)
@@ -535,7 +535,7 @@ public:
             for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
                 controls_[i] = create_control(instance, static_cast<codua_chat_control>(i), specs[i]);
             }
-            create_workspace_controls(instance);
+            create_inspector_controls(instance);
             set_workspace(std::filesystem::current_path());
             verify(update_controls_font(GetDpiForWindow(window_)), "Could not set the chat control font");
             verify(xui_win32_create_tooltip(window_, controls_[CODUA_ACTIONS], instance, L"会话操作") != nullptr,
@@ -957,13 +957,13 @@ private:
             InvalidateRect(window_, nullptr, FALSE);
             return 0;
         case WM_NOTIFY:
-            if (workspace_tree_ && reinterpret_cast<const NMHDR*>(lparam)->hwndFrom == workspace_tree_) {
-                return workspace_notification(*reinterpret_cast<const NMHDR*>(lparam));
+            if (inspector_tree_ && reinterpret_cast<const NMHDR*>(lparam)->hwndFrom == inspector_tree_) {
+                return inspector_notification(*reinterpret_cast<const NMHDR*>(lparam));
             }
             return DefWindowProcW(window_, message, wparam, lparam);
         case WM_COMMAND:
             if (inspector_refresh_ && reinterpret_cast<HWND>(lparam) == inspector_refresh_ && HIWORD(wparam) == BN_CLICKED) {
-                refresh_inspector();
+                refresh_inspector(true);
                 return 0;
             }
             if (session_ && HIWORD(wparam) == BN_CLICKED &&
@@ -1058,6 +1058,9 @@ private:
                     if (*state.pending_id && !receive_history_preview(false) &&
                         (state.send == CODUA_CHAT_SEND_STOP || state.send == CODUA_CHAT_SEND_STOPPING)) {
                         receive_history_preview(true);
+                    }
+                    if (inspector_ == Inspector::tools && tools_refresh_at_ && GetTickCount64() >= tools_refresh_at_) {
+                        show_tools_catalog(settings_request(settings_port_, settings_route_, {L"tools"}));
                     }
                 }
             }
@@ -1230,7 +1233,7 @@ private:
         InvalidateRect(controls_[CODUA_CLASSIC_TAB], nullptr, FALSE);
     }
 
-    void create_workspace_controls(HINSTANCE instance)
+    void create_inspector_controls(HINSTANCE instance)
     {
         INITCOMMONCONTROLSEX common{sizeof(common), ICC_TREEVIEW_CLASSES};
         verify(InitCommonControlsEx(&common), "Could not initialize the workspace tree");
@@ -1243,19 +1246,19 @@ private:
         inspector_title_ = create(L"STATIC", L"工作区文件", SS_CENTERIMAGE);
         inspector_description_ = create(L"STATIC", L"", SS_CENTERIMAGE | SS_PATHELLIPSIS);
         inspector_refresh_ = create(L"BUTTON", L"刷新", WS_TABSTOP | BS_OWNERDRAW);
-        workspace_tree_ = create(WC_TREEVIEWW, L"", WS_TABSTOP | TVS_HASBUTTONS | TVS_LINESATROOT |
+        inspector_tree_ = create(WC_TREEVIEWW, L"", WS_TABSTOP | TVS_HASBUTTONS | TVS_LINESATROOT |
             TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_NOHSCROLL);
-        TreeView_SetUnicodeFormat(workspace_tree_, TRUE);
-        apply_workspace_theme();
+        TreeView_SetUnicodeFormat(inspector_tree_, TRUE);
+        apply_inspector_theme();
     }
 
-    void apply_workspace_theme()
+    void apply_inspector_theme()
     {
-        if (!workspace_tree_) return;
+        if (!inspector_tree_) return;
         const auto& colors = *codua_chat_colors(theme_);
-        TreeView_SetBkColor(workspace_tree_, xui_win32_color(colors.sidebar));
-        TreeView_SetTextColor(workspace_tree_, xui_win32_color(colors.theme.tree.text));
-        TreeView_SetLineColor(workspace_tree_, xui_win32_color(colors.secondary));
+        TreeView_SetBkColor(inspector_tree_, xui_win32_color(colors.sidebar));
+        TreeView_SetTextColor(inspector_tree_, xui_win32_color(colors.theme.tree.text));
+        TreeView_SetLineColor(inspector_tree_, xui_win32_color(colors.secondary));
     }
 
     float inspector_width() const { return inspector_ != Inspector::closed ? 274.0f : 0.0f; }
@@ -1265,18 +1268,18 @@ private:
         return sidebar_visible_ && (inspector_ == Inspector::closed || width - inspector_width() >= 800.0f);
     }
 
-    void layout_workspace(const RECT& client, float scale)
+    void layout_inspector(const RECT& client, float scale)
     {
-        if (!workspace_tree_) return;
+        if (!inspector_tree_) return;
         const auto pixel = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
         const int left = client.right - pixel(inspector_width());
         const int top = pixel(CODUA_TABS_BOTTOM);
         MoveWindow(inspector_title_, left + pixel(12), top + pixel(6), pixel(176), pixel(28), TRUE);
         MoveWindow(inspector_refresh_, client.right - pixel(64), top + pixel(6), pixel(52), pixel(28), TRUE);
         MoveWindow(inspector_description_, left + pixel(12), top + pixel(38), pixel(250), pixel(24), TRUE);
-        MoveWindow(workspace_tree_, left + pixel(8), top + pixel(70), pixel(258),
+        MoveWindow(inspector_tree_, left + pixel(8), top + pixel(70), pixel(258),
             std::max(0, static_cast<int>(client.bottom) - top - pixel(78)), TRUE);
-        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, workspace_tree_}) {
+        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, inspector_tree_}) {
             ShowWindow(control, inspector_ != Inspector::closed ? SW_SHOWNA : SW_HIDE);
         }
     }
@@ -1324,9 +1327,9 @@ private:
             insert.item.cChildren = workspace_entries_.back().expandable ? 1 : 0;
             insert.item.lParam = static_cast<LPARAM>(workspace_entries_.size());
             const auto item = reinterpret_cast<HTREEITEM>(
-                SendMessageW(workspace_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&insert)));
+                SendMessageW(inspector_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&insert)));
             if (item && insert.item.cChildren && workspace_expanded_[workspace_root_].count(workspace_entries_.back().relative)) {
-                TreeView_Expand(workspace_tree_, item, TVE_EXPAND);
+                TreeView_Expand(inspector_tree_, item, TVE_EXPAND);
             }
         }
         return !error;
@@ -1334,8 +1337,8 @@ private:
 
     void refresh_workspace()
     {
-        SendMessageW(workspace_tree_, WM_SETREDRAW, FALSE, 0);
-        TreeView_DeleteAllItems(workspace_tree_);
+        SendMessageW(inspector_tree_, WM_SETREDRAW, FALSE, 0);
+        TreeView_DeleteAllItems(inspector_tree_);
         workspace_entries_.clear();
         SetWindowTextW(inspector_description_, workspace_root_.c_str());
         const bool readable = add_workspace_children(TVI_ROOT, {});
@@ -1346,30 +1349,35 @@ private:
             message.item.mask = TVIF_TEXT;
             wchar_t empty[] = L"（空目录）", unavailable[] = L"（无法读取工作区）";
             message.item.pszText = readable ? empty : unavailable;
-            SendMessageW(workspace_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&message));
+            SendMessageW(inspector_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&message));
         }
-        SendMessageW(workspace_tree_, WM_SETREDRAW, TRUE, 0);
-        InvalidateRect(workspace_tree_, nullptr, TRUE);
+        SendMessageW(inspector_tree_, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(inspector_tree_, nullptr, TRUE);
     }
 
-    void activate_workspace_item(HTREEITEM item)
+    void activate_inspector_item(HTREEITEM item)
     {
         TVITEMW selected{};
         selected.mask = TVIF_PARAM;
         selected.hItem = item;
-        if (!item || !SendMessageW(workspace_tree_, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&selected)) || !selected.lParam) return;
+        if (!item || !SendMessageW(inspector_tree_, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&selected)) || !selected.lParam) return;
         const auto index = static_cast<size_t>(selected.lParam - 1);
         if (inspector_ == Inspector::models) {
             if (index == 0) edit_model({});
             else if (index <= model_keys_.size()) edit_model(model_keys_[index - 1]);
             return;
         }
+        if (inspector_ == Inspector::tools) {
+            if (!index) edit_mcp({});
+            else if (index <= tool_rows_.size()) activate_tool_row(tool_rows_[index - 1]);
+            return;
+        }
         const auto& entry = workspace_entries_[index];
         if (entry.directory) {
             if (entry.expandable) {
-                const auto state = TreeView_GetItemState(workspace_tree_, item, TVIS_EXPANDED);
+                const auto state = TreeView_GetItemState(inspector_tree_, item, TVIS_EXPANDED);
                 const auto relative = entry.relative;
-                if (TreeView_Expand(workspace_tree_, item, state & TVIS_EXPANDED ? TVE_COLLAPSE : TVE_EXPAND)) {
+                if (TreeView_Expand(inspector_tree_, item, state & TVIS_EXPANDED ? TVE_COLLAPSE : TVE_EXPAND)) {
                     auto& expanded = workspace_expanded_[workspace_root_];
                     if (state & TVIS_EXPANDED) expanded.erase(relative);
                     else expanded.insert(relative);
@@ -1390,9 +1398,9 @@ private:
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(suffix.c_str()));
     }
 
-    LRESULT workspace_notification(const NMHDR& notification)
+    LRESULT inspector_notification(const NMHDR& notification)
     {
-        if (notification.code == TVN_ITEMEXPANDINGW) {
+        if (inspector_ == Inspector::workspace && notification.code == TVN_ITEMEXPANDINGW) {
             const auto& event = reinterpret_cast<const NMTREEVIEWW&>(notification);
             if (!event.itemNew.lParam) return 0;
             auto& entry = workspace_entries_[static_cast<size_t>(event.itemNew.lParam - 1)];
@@ -1400,15 +1408,15 @@ private:
                 const auto relative = entry.relative;
                 entry.loaded = true;
                 add_workspace_children(event.itemNew.hItem, relative);
-                if (!TreeView_GetChild(workspace_tree_, event.itemNew.hItem)) {
+                if (!TreeView_GetChild(inspector_tree_, event.itemNew.hItem)) {
                     TVITEMW empty{};
                     empty.mask = TVIF_CHILDREN;
                     empty.hItem = event.itemNew.hItem;
-                    SendMessageW(workspace_tree_, TVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&empty));
+                    SendMessageW(inspector_tree_, TVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&empty));
                     return TRUE;
                 }
             }
-        } else if (notification.code == TVN_ITEMEXPANDEDW) {
+        } else if (inspector_ == Inspector::workspace && notification.code == TVN_ITEMEXPANDEDW) {
             const auto& event = reinterpret_cast<const NMTREEVIEWW&>(notification);
             if (!event.itemNew.lParam) return 0;
             const auto& relative = workspace_entries_[static_cast<size_t>(event.itemNew.lParam - 1)].relative;
@@ -1419,12 +1427,12 @@ private:
             const auto cursor = GetMessagePos();
             TVHITTESTINFO hit{};
             hit.pt = {GET_X_LPARAM(cursor), GET_Y_LPARAM(cursor)};
-            ScreenToClient(workspace_tree_, &hit.pt);
-            TreeView_HitTest(workspace_tree_, &hit);
-            if (hit.flags & (TVHT_ONITEM | TVHT_ONITEMRIGHT)) activate_workspace_item(hit.hItem);
+            ScreenToClient(inspector_tree_, &hit.pt);
+            TreeView_HitTest(inspector_tree_, &hit);
+            if (hit.flags & (TVHT_ONITEM | TVHT_ONITEMRIGHT)) activate_inspector_item(hit.hItem);
         } else if (notification.code == TVN_KEYDOWN) {
             const auto& event = reinterpret_cast<const NMTVKEYDOWN&>(notification);
-            if (event.wVKey == VK_RETURN) activate_workspace_item(TreeView_GetSelection(workspace_tree_));
+            if (event.wVKey == VK_RETURN) activate_inspector_item(TreeView_GetSelection(inspector_tree_));
         }
         return 0;
     }
@@ -1464,7 +1472,7 @@ private:
         insert.item.pszText = const_cast<wchar_t*>(label.c_str());
         insert.item.lParam = data;
         return reinterpret_cast<HTREEITEM>(
-            SendMessageW(workspace_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&insert)));
+            SendMessageW(inspector_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&insert)));
     }
 
     SettingsFields query_settings(const SettingsFields& fields)
@@ -1478,8 +1486,10 @@ private:
         return result;
     }
 
-    void refresh_inspector()
+    void refresh_inspector(bool from_button = false)
     {
+        SetWindowTextW(inspector_refresh_, inspector_ == Inspector::tools ? L"重连" : L"刷新");
+        EnableWindow(inspector_refresh_, TRUE);
         if (inspector_ == Inspector::workspace) {
             SetWindowTextW(inspector_title_, L"工作区文件");
             refresh_workspace();
@@ -1487,6 +1497,11 @@ private:
             SetWindowTextW(inspector_title_, L"模型设置");
             SetWindowTextW(inspector_description_, L"选择模型查看或修改配置");
             show_model_catalog(query_settings({L"models", active_model_key()}), false);
+        } else if (inspector_ == Inspector::tools) {
+            SetWindowTextW(inspector_title_, L"工具与 MCP");
+            const auto request = from_button ? SettingsFields{L"mcp-reload", L"", L"", L"", L"", L"", L"",
+                std::to_wstring(selected_profile())} : SettingsFields{L"tools"};
+            show_tools_catalog(query_settings(request));
         }
     }
 
@@ -1499,7 +1514,7 @@ private:
     void show_model_catalog(const SettingsFields& rows, bool update_combo)
     {
         if (rows.size() < 2 || rows.size() % 2) return;
-        TreeView_DeleteAllItems(workspace_tree_);
+        TreeView_DeleteAllItems(inspector_tree_);
         add_inspector_item(L"+ 添加模型", 1);
         const auto combo = controls_[CODUA_MODELS];
         if (update_combo) SendMessageW(combo, CB_RESETCONTENT, 0, 0);
@@ -1548,6 +1563,82 @@ private:
         }
     }
 
+    struct ToolRow { std::wstring kind, name, text; };
+
+    void show_tools_catalog(const SettingsFields& fields)
+    {
+        if (fields.size() < 2 || fields[0] != L"ok" || (fields.size() - 2) % 3) {
+            tools_refresh_at_ = 0;
+            EnableWindow(inspector_refresh_, TRUE);
+            return;
+        }
+        const bool connecting = fields[1] == L"connecting";
+        tools_refresh_at_ = connecting ? GetTickCount64() + 750 : 0;
+        EnableWindow(inspector_refresh_, !connecting);
+        SetWindowTextW(inspector_description_, connecting ? L"正在连接 MCP 服务器…" : L"点击查看工具和服务器");
+        TreeView_DeleteAllItems(inspector_tree_);
+        tool_rows_.clear();
+        add_inspector_item(L"+ 添加 MCP 服务器", 1);
+        const auto servers = add_inspector_item(L"MCP 服务器");
+        const auto builtin = add_inspector_item(L"内置工具");
+        HTREEITEM last_server = nullptr;
+        for (size_t i = 2; i < fields.size(); i += 3) {
+            const auto& kind = fields[i];
+            const auto& name = fields[i + 1];
+            const auto& label = fields[i + 2];
+            if (kind == L"remote") {
+                if (last_server) add_inspector_item(label, 0, last_server);
+                continue;
+            }
+            tool_rows_.push_back({kind, name, label});
+            const auto data = static_cast<LPARAM>(tool_rows_.size() + 1);
+            if (kind == L"builtin") add_inspector_item(name, data, builtin);
+            else if (kind == L"mcp") last_server = add_inspector_item(label, data, servers);
+            else add_inspector_item(label, data);
+        }
+        TreeView_Expand(inspector_tree_, servers, TVE_EXPAND);
+        TreeView_Expand(inspector_tree_, builtin, TVE_EXPAND);
+    }
+
+    void activate_tool_row(ToolRow row)
+    {
+        if (row.kind == L"mcp") {
+            edit_mcp(row.name);
+        } else {
+            SettingsDialog form{row.name.empty() ? L"MCP 配置" : row.name.c_str(), {
+                {L"详情", row.text, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 240}}};
+            form.accept = L"关闭";
+            form.show(window_);
+        }
+    }
+
+    void edit_mcp(const std::wstring& name)
+    {
+        const auto data = name.empty() ? SettingsFields{L"ok", L"", L"http", L"", L"[]", L"user", L"0"} :
+            query_settings({L"mcp-read", name});
+        if (data.size() != 7) return;
+        const bool project = data[5] == L"project";
+        const DWORD style = ES_AUTOHSCROLL | (project ? ES_READONLY : 0);
+        SettingsDialog form{project ? L"项目 MCP 服务器（.mcp.json）" : L"MCP 服务器", {
+            {L"名称", data[1], style}, {L"http / sse / stdio", data[2], style},
+            {L"服务地址或命令", data[3], style}, {L"命令参数 JSON", data[4], style},
+            {data[6] == L"1" ? L"变量/请求头（已配置）" : L"变量 / 请求头 JSON", L"", style}}};
+        form.alternate = !project && !name.empty() ? L"删除服务器" : nullptr;
+        form.accept = project ? L"关闭" : L"保存并加载";
+        const auto result = form.show(window_);
+        if (project) return;
+        if (result == IDOK) {
+            SettingsFields fields{L"mcp-save", name};
+            for (const auto& field : form.fields) fields.push_back(field.value);
+            fields.push_back(std::to_wstring(selected_profile()));
+            show_tools_catalog(query_settings(fields));
+        } else if (result == IDRETRY &&
+                MessageBoxW(window_, L"删除此 MCP 服务器？", L"工具与 MCP", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+            show_tools_catalog(query_settings({L"mcp-delete", name, L"", L"", L"", L"", L"",
+                std::to_wstring(selected_profile())}));
+        }
+    }
+
     void expand_classic_history()
     {
         history_collapsed_ = !history_collapsed_;
@@ -1571,12 +1662,7 @@ private:
         } else if (command == 2) {
             toggle_inspector(Inspector::models);
         } else if (command == 3) {
-            const auto settings = workspace_root_ / L".mcp.json";
-            if (std::filesystem::is_regular_file(settings)) {
-                ShellExecuteW(window_, L"open", settings.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            } else {
-                MessageBoxW(window_, L"当前工作区没有 .mcp.json。", L"工具与 MCP", MB_OK | MB_ICONINFORMATION);
-            }
+            toggle_inspector(Inspector::tools);
         } else if (command == 5) {
             choose_chat_theme();
         }
@@ -1835,10 +1921,10 @@ private:
         for (const auto control : controls_) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
-        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, workspace_tree_}) {
+        for (const auto control : {inspector_title_, inspector_description_, inspector_refresh_, inspector_tree_}) {
             if (control) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
-        TreeView_SetItemHeight(workspace_tree_, MulDiv(24, dpi, 96));
+        TreeView_SetItemHeight(inspector_tree_, MulDiv(24, dpi, 96));
         if (const auto previous = std::exchange(controls_font_, font)) DeleteObject(previous);
         controls_font_dpi_ = dpi;
         return true;
@@ -1872,7 +1958,7 @@ private:
             }
         }
         xui_win32_edit_scrollbar_layout(editor_scrollbar_.get());
-        layout_workspace(client, scale);
+        layout_inspector(client, scale);
     }
 
     static std::wstring control_text(HWND control)
@@ -1932,7 +2018,7 @@ private:
         field_brush_ = brush;
         search_brush_ = search_brush;
         theme_ = theme;
-        apply_workspace_theme();
+        apply_inspector_theme();
         xui_win32_edit_scrollbar_set_colors(editor_scrollbar_.get(),
             {colors.field, colors.theme.tree.indicator, colors.disabled});
         const auto caption = xui_win32_color(colors.background);
@@ -2263,6 +2349,7 @@ private:
             return true;
         }
         refresh_history_tree();
+        if (inspector_ == Inspector::tools) refresh_inspector();
         if (state.send == CODUA_CHAT_SEND_DISABLED && std::string_view(reply.token) == "new" &&
             GetFocus() == window_) {
             SetFocus(controls_[CODUA_EDITOR]);
@@ -2362,23 +2449,23 @@ private:
         inspector_ = Inspector::workspace;
         layout_composer();
         refresh_workspace();
-        const auto root = TreeView_GetRoot(workspace_tree_);
-        verify(root && workspace_entries_.front().directory && !TreeView_GetChild(workspace_tree_, root),
+        const auto root = TreeView_GetRoot(inspector_tree_);
+        verify(root && workspace_entries_.front().directory && !TreeView_GetChild(inspector_tree_, root),
             "Directories must appear first and load lazily");
         verify(std::ofstream(file).good(), "Could not create the workspace test file");
-        activate_workspace_item(root);
-        auto child = TreeView_GetChild(workspace_tree_, root);
+        activate_inspector_item(root);
+        auto child = TreeView_GetChild(inspector_tree_, root);
         verify(child != nullptr, "Expanding must load the directory entries");
         SendMessageW(inspector_refresh_, BM_CLICK, 0, 0);
-        const auto refreshed_root = TreeView_GetRoot(workspace_tree_);
-        child = TreeView_GetChild(workspace_tree_, refreshed_root);
-        verify(child && (TreeView_GetItemState(workspace_tree_, refreshed_root, TVIS_EXPANDED) & TVIS_EXPANDED),
+        const auto refreshed_root = TreeView_GetRoot(inspector_tree_);
+        child = TreeView_GetChild(inspector_tree_, refreshed_root);
+        verify(child && (TreeView_GetItemState(inspector_tree_, refreshed_root, TVIS_EXPANDED) & TVIS_EXPANDED),
             "Refreshing must preserve expanded directories");
         const HWND editor = controls_[CODUA_EDITOR];
         SetWindowTextW(editor, L"查阅");
-        TreeView_SelectItem(workspace_tree_, child);
+        TreeView_SelectItem(inspector_tree_, child);
         NMTVKEYDOWN key{};
-        key.hdr.hwndFrom = workspace_tree_;
+        key.hdr.hwndFrom = inspector_tree_;
         key.hdr.code = TVN_KEYDOWN;
         key.wVKey = VK_RETURN;
         SendMessageW(window_, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&key));
@@ -2429,6 +2516,38 @@ private:
                 const auto deleted = settings_request(settings_port_, settings_route_, {L"model-delete", added[7],
                     L"", L"", L"", L"", L"", L"", L"2"});
                 verify(deleted == catalog, "Deleting the local model must preserve the active selection");
+                const auto tools = settings_request(settings_port_, settings_route_, {L"tools"});
+                verify(!tools.empty() && tools[0] == L"ok" &&
+                    std::find(tools.begin(), tools.end(), L"Read") != tools.end() &&
+                    std::find(tools.begin(), tools.end(), L"fixture_project") != tools.end(),
+                    "The tools panel must list built-in tools and project MCP servers");
+                const auto project = settings_request(settings_port_, settings_route_, {L"mcp-read", L"fixture_project"});
+                verify(project.size() == 7 && project[5] == L"project", "Could not inspect the project server");
+                const auto rejected = settings_request(settings_port_, settings_route_, {L"mcp-delete", L"fixture_project"});
+                verify(!rejected.empty() && rejected[0] == L"error",
+                    "Project MCP configuration must remain workspace-owned");
+                const auto mcp = settings_request(settings_port_, settings_route_, {L"mcp-save", L"", L"fixture_user",
+                    L"http", project[3], L"[]", L"{\"Authorization\":\"fixture-only\"}", L"2"});
+                verify(!mcp.empty() && mcp[0] == L"ok" &&
+                    std::find(mcp.begin(), mcp.end(), L"fixture_user") != mcp.end(), "Could not save and reload user MCP");
+                const auto user = settings_request(settings_port_, settings_route_, {L"mcp-read", L"fixture_user"});
+                verify(user.size() == 7 && user[5] == L"user" && user[6] == L"1", "MCP settings must mask headers");
+                const auto settled = [&] {
+                    for (int i = 0; i < 25; ++i) {
+                        const auto data = settings_request(settings_port_, settings_route_, {L"tools"});
+                        if (data.size() > 2 && data[1] == L"ready") return data;
+                        Sleep(40);
+                    }
+                    return SettingsFields{};
+                };
+                const auto connected = settled();
+                verify(std::find(connected.begin(), connected.end(), L"mcp__fixture_project__inspect") != connected.end(),
+                    "The tool catalog must show tools discovered over HTTP");
+                const auto removed = settings_request(settings_port_, settings_route_, {L"mcp-delete", L"fixture_user"});
+                const auto remaining = settled();
+                verify(!removed.empty() && removed[0] == L"ok" && !remaining.empty() &&
+                    std::find(remaining.begin(), remaining.end(), L"fixture_user") == remaining.end(),
+                    "Could not remove the user MCP server");
                 verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
                 const HWND editor = controls_[CODUA_EDITOR];
                 SetWindowTextW(editor, L"");
@@ -2743,10 +2862,12 @@ private:
     bool sidebar_visible_ = true;
     Inspector inspector_ = Inspector::closed;
     SettingsFields model_keys_;
+    std::vector<ToolRow> tool_rows_;
+    ULONGLONG tools_refresh_at_ = 0;
     HWND inspector_title_ = nullptr;
     HWND inspector_description_ = nullptr;
     HWND inspector_refresh_ = nullptr;
-    HWND workspace_tree_ = nullptr;
+    HWND inspector_tree_ = nullptr;
     std::filesystem::path workspace_root_;
     struct WorkspaceEntry {
         std::filesystem::path relative;
