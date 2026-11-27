@@ -218,6 +218,8 @@ typedef bool (*xui_input_fn)(void *context, const xui_input_event *event);
  * Returning true skips the default action. Handling primary down captures
  * the pointer and suppresses the default click. */
 bool xui_set_input_handler(xui_ui *ui, xui_widget_id id, xui_input_fn handler, void *context);
+/* Opt out of focus and Tab navigation while keeping pointer interaction. */
+bool xui_set_focus_enabled(xui_ui *ui, xui_widget_id id, bool enabled);
 /* Pass XUI_INVALID_WIDGET to clear focus. Tab follows widget creation order. */
 bool xui_focus(xui_ui *ui, xui_widget_id id);
 xui_widget_id xui_focused_widget(const xui_ui *ui);

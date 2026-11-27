@@ -112,7 +112,7 @@ bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, 
         event.type = XUI_INPUT_POINTER_LEAVE;
         break;
     case WM_LBUTTONDBLCLK:
-        SetFocus(window);
+        if (!input->preserve_pointer_focus) SetFocus(window);
         event.type = XUI_INPUT_POINTER_DOUBLE_CLICK;
         event.data.pointer.position = logical_position(window, point);
         event.data.pointer.button = XUI_POINTER_PRIMARY;
@@ -129,7 +129,8 @@ bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, 
         else if (message == WM_XBUTTONDOWN || message == WM_XBUTTONUP) {
             event.data.pointer.button = GET_XBUTTON_WPARAM(wparam) == XBUTTON1 ? XUI_POINTER_BACK : XUI_POINTER_FORWARD;
         }
-        if (event.type == XUI_INPUT_POINTER_DOWN && event.data.pointer.button == XUI_POINTER_PRIMARY) SetFocus(window);
+        if (!input->preserve_pointer_focus && event.type == XUI_INPUT_POINTER_DOWN &&
+            event.data.pointer.button == XUI_POINTER_PRIMARY) SetFocus(window);
         break;
     case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: {
         if (!ScreenToClient(window, &point)) return false;

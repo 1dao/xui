@@ -324,12 +324,10 @@ static void test_classic_layout(void)
     frames = 0;
     xui_draw(ui, &renderer);
     CHECK(frames == 0);
-    CHECK(xui_focus(ui, view.transcript));
-    xui_draw(ui, &renderer);
-    CHECK(frames == 4);
-    const xui_input_event focus_lost = {.type = XUI_INPUT_FOCUS_LOST};
-    CHECK(xui_dispatch_input(ui, &focus_lost) & XUI_INPUT_REDRAW);
-    frames = 0;
+    CHECK(!xui_focus(ui, view.transcript));
+    const xui_input_event tab = {.type = XUI_INPUT_KEY_DOWN, .data.key = {XUI_KEY_TAB, false}};
+    xui_dispatch_input(ui, &tab);
+    CHECK(xui_focused_widget(ui) != view.transcript);
     xui_draw(ui, &renderer);
     CHECK(frames == 0);
     xui_destroy(ui);

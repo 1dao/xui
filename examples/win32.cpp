@@ -631,6 +631,10 @@ private:
             message.hwnd == ime_editor_ || (message.hwnd != window_ && !IsChild(window_, message.hwnd))) return false;
         xui_input_event event{};
         if (!xui_win32_key_event(message.message, message.wParam, message.lParam, &event)) return false;
+        if (event.data.key.code == XUI_KEY_C && event.modifiers == XUI_MOD_CONTROL &&
+            xui_tree_copy_text(ui_.native_handle(), chat_.transcript, nullptr, 0)) {
+            return event.data.key.repeat || copy_transcript();
+        }
         const auto state = codua_chat_get_state(session_.get());
         const bool handled = xui_dispatch_button_shortcut(&send_action_, &event, state.send == CODUA_CHAT_SEND_READY);
         if (auto error = std::exchange(chat_error_, {})) std::rethrow_exception(error);
@@ -641,6 +645,10 @@ private:
                                           UINT_PTR id, DWORD_PTR context)
     {
         auto& app = *reinterpret_cast<Demo*>(context);
+        if (message == WM_SETFOCUS || message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN ||
+            (message == WM_KEYDOWN && wparam != VK_CONTROL && wparam != VK_SHIFT && wparam != VK_MENU)) {
+            app.clear_transcript_selection();
+        }
         if (message == WM_IME_STARTCOMPOSITION) {
             app.ime_editor_ = control;
         } else if (message == WM_IME_ENDCOMPOSITION || message == WM_KILLFOCUS || message == WM_NCDESTROY) {
@@ -691,6 +699,10 @@ private:
 
     LRESULT handle_message(UINT message, WPARAM wparam, LPARAM lparam)
     {
+        const bool primary_down = message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK;
+        input_.preserve_pointer_focus = primary_down && transcript_contains({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+        if (session_ && ((primary_down && !input_.preserve_pointer_focus) ||
+            (message == WM_PARENTNOTIFY && LOWORD(wparam) == WM_LBUTTONDOWN))) clear_transcript_selection();
         LRESULT input_result = 0;
         const bool handled = xui_win32_input_message(&input_, window_, message, wparam, lparam,
             [](void* context, const xui_input_event* event) noexcept -> unsigned {
@@ -909,10 +921,6 @@ private:
 
     unsigned dispatch_window_input(const xui_input_event& event)
     {
-        if (session_ && event.type == XUI_INPUT_KEY_DOWN && event.data.key.code == XUI_KEY_C &&
-            event.modifiers == XUI_MOD_CONTROL && xui_focused_widget(ui_.native_handle()) == chat_.transcript) {
-            if (event.data.key.repeat || copy_transcript()) return XUI_INPUT_HANDLED;
-        }
         const auto result = ui_.dispatch_input(event);
         if (result & XUI_INPUT_REDRAW) InvalidateRect(window_, nullptr, FALSE);
         if (!(result & XUI_INPUT_HANDLED) && session_ && event.type == XUI_INPUT_KEY_DOWN &&
@@ -936,23 +944,37 @@ private:
         return true;
     }
 
-    bool transcript_context_menu(POINT screen)
+    void clear_transcript_selection()
+    {
+        const auto ui = ui_.native_handle();
+        if (!xui_tree_copy_text(ui, chat_.transcript, nullptr, 0)) return;
+        xui_tree_clear_text_selection(ui, chat_.transcript);
+        InvalidateRect(window_, nullptr, FALSE);
+    }
+
+    bool transcript_contains(POINT local) const
     {
         RECT client{};
-        if (!GetClientRect(window_, &client)) return false;
+        if (!session_ || welcome_visible_ || !GetClientRect(window_, &client)) return false;
         const float scale = window_dpi() / 96.0f;
         const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale, sidebar_visible_);
+        const float x = local.x / scale, y = local.y / scale;
+        return x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height;
+    }
+
+    bool transcript_context_menu(POINT screen)
+    {
         if (screen.x == -1 && screen.y == -1) {
-            if (xui_focused_widget(ui_.native_handle()) != chat_.transcript) return false;
+            if (!xui_tree_copy_text(ui_.native_handle(), chat_.transcript, nullptr, 0)) return false;
+            RECT client{};
+            if (!GetClientRect(window_, &client)) return false;
+            const float scale = window_dpi() / 96.0f;
+            const auto bounds = codua_chat_transcript_bounds(client.right / scale, client.bottom / scale, sidebar_visible_);
             screen = {std::lround(bounds.x * scale), std::lround(bounds.y * scale)};
             if (!ClientToScreen(window_, &screen)) return false;
         } else {
             POINT local = screen;
-            if (!ScreenToClient(window_, &local)) return false;
-            const float x = local.x / scale, y = local.y / scale;
-            if (!(x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height)) {
-                return false;
-            }
+            if (!ScreenToClient(window_, &local) || !transcript_contains(local)) return false;
         }
         if (!xui_tree_copy_text(ui_.native_handle(), chat_.transcript, nullptr, 0)) return true;
         const auto command = show_chat_menu(screen, {L"复制"});
@@ -1815,15 +1837,16 @@ private:
                 "Could not locate the second line in the user bubble");
             expected.assign(text + 9, offset + 6 - 9);
         }
+        const HWND editor = controls_[CODUA_EDITOR];
+        SetFocus(editor);
+        verify(GetFocus() == editor, "Could not focus the test editor");
         send_pointer(WM_LBUTTONDOWN, {first.x + first.width / 4, first.y + first.height / 2});
         const xui::Point end{last.x + last.width * 0.75f, last.y + last.height / 2};
         send_pointer(WM_MOUSEMOVE, end);
         send_pointer(WM_LBUTTONUP, end);
-        xui_input_event copy{};
-        copy.type = XUI_INPUT_KEY_DOWN;
-        copy.modifiers = XUI_MOD_CONTROL;
-        copy.data.key.code = XUI_KEY_C;
-        verify((dispatch_window_input(copy) & XUI_INPUT_HANDLED) && test_copied_text_ == expected,
+        verify(GetFocus() == editor && xui_focused_widget(ui_.native_handle()) != chat_.transcript,
+            "Selecting transcript text must leave focus in the editor");
+        verify(test_editor_shortcut(XUI_MOD_CONTROL, 'C') && test_copied_text_ == expected,
             "The copy shortcut did not return the selected transcript text");
     }
 

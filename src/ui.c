@@ -51,6 +51,7 @@ typedef struct {
     xui_tree_style tree_style;
     bool use_theme;
     bool show_folders;
+    bool focus_disabled;
     xui_click_fn click;
     xui_select_fn select;
     void *context;
@@ -819,6 +820,7 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
     const float right = bounds.x + bounds.width - XUI_SCROLLBAR_GUTTER;
     const size_t first = tree_row_at(tree, style->row_height, clip.y - origin_y);
     const bool rounded_rows = value->corner_radius > 0 && renderer->fill_rounded_rectangle;
+    const bool show_row_highlight = !value->focus_disabled || !geometry->hit;
     size_t focus_row = tree->keyboard;
     if (rounded_rows && focus_row == NONE && tree->visible_count) {
         focus_row = tree->selected != NONE ? tree->selected : tree->visible[0];
@@ -842,9 +844,11 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
                 2 * bubble_padding_x;
             fill_widget(renderer, (xui_rect){right - tree_padding - width, top + bubble_gap / 2,
                 width, fmaxf(0, height - bubble_gap)}, 15, value->bubbles.background);
-        } else if (index == tree->selected) fill_widget(renderer, row_bounds, value->corner_radius, style->selected);
-        else if (id == ui->hovered.widget && index == ui->hovered.node)
+        } else if (show_row_highlight && index == tree->selected) {
+            fill_widget(renderer, row_bounds, value->corner_radius, style->selected);
+        } else if (show_row_highlight && id == ui->hovered.widget && index == ui->hovered.node) {
             fill_widget(renderer, row_bounds, value->corner_radius, style->hover);
+        }
 
         xui_rect text_bounds = tree_text_bounds(bounds, style, node, top, height, bubble);
         const float disclosure_x = text_bounds.x - disclosure_width;
@@ -1205,6 +1209,7 @@ bool xui_cancel_pointer(xui_ui *ui)
 static bool focusable(const xui_ui *ui, xui_widget_id id)
 {
     const widget *value = &ui->widgets[id];
+    if (value->focus_disabled) return false;
     if (value->kind != BUTTON && !value->tree && !value->input) return false;
     xui_rect bounds, clip;
     return widget_rect(ui, id, &bounds, &clip);
@@ -1216,6 +1221,14 @@ bool xui_set_input_handler(xui_ui *ui, xui_widget_id id, xui_input_fn handler, v
     ui->widgets[id].input = handler;
     ui->widgets[id].input_context = context;
     if (ui->focused == id && !focusable(ui, id)) ui->focused = NONE;
+    return true;
+}
+
+bool xui_set_focus_enabled(xui_ui *ui, xui_widget_id id, bool enabled)
+{
+    if (!ui || id >= ui->count) return false;
+    ui->widgets[id].focus_disabled = !enabled;
+    if (!enabled && ui->focused == id) ui->focused = NONE;
     return true;
 }
 

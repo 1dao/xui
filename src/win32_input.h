@@ -10,6 +10,8 @@ extern "C" {
 
 typedef struct {
     bool tracking_mouse;
+    /* A read-only hit target may keep the current native keyboard focus. */
+    bool preserve_pointer_focus;
     wchar_t high_surrogate;
 } xui_win32_input;
 

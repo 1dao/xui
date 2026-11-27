@@ -32,7 +32,6 @@ typedef struct {
 typedef struct {
     xui_widget_id caption, new_chat, heading, activity, history, transcript;
     xui_widget_id sidebar, search_frame, search_fill, composer, composer_fill, composer_hint, welcome, welcome_hint;
-    xui_widget_id transcript_frame, transcript_fill;
     xui_widget_id title_bar, tab_rule, workspace, workspace_fill, readiness, composer_mode, composer_mode_fill;
 } codua_chat_view;
 
