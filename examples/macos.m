@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 #import "appkit_controls.h"
+#import "appkit_form.h"
 #import "appkit_services.h"
 #include "chat_history.h"
 #import "macos_settings.h"
@@ -12,6 +13,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void codua_settings_message(NSString *title, NSString *detail)
+{
+    xui_appkit_run_form(title, detail, @[], @[], @[@"确定"]);
+}
 
 @interface CoduaCanvas : MTKView
 @property(nonatomic, assign) xui_ui *ui;
@@ -455,12 +461,12 @@ static bool history_matches(void *context, const char *label)
     codua_chat_action action = (codua_chat_action)sender.tag;
     NSString *value = @"";
     if (action == CODUA_CHAT_RENAME) {
-        NSTextField *name = codua_setting_field([NSString stringWithUTF8String:state.title], nil, NO);
-        if (codua_settings_form(@"重命名会话", nil, @[@"名称"], @[name], @[@"保存", @"取消"])
+        NSTextField *name = xui_appkit_form_field([NSString stringWithUTF8String:state.title], nil, NO);
+        if (xui_appkit_run_form(@"重命名会话", nil, @[@"名称"], @[name], @[@"保存", @"取消"])
             != NSAlertFirstButtonReturn) return;
         value = name.stringValue;
     } else if (action == CODUA_CHAT_DELETE &&
-        codua_settings_form(@"删除此会话？", @"此操作会删除本地会话记录。", @[], @[], @[@"取消", @"删除"])
+        xui_appkit_run_form(@"删除此会话？", @"此操作会删除本地会话记录。", @[], @[], @[@"取消", @"删除"])
             != NSAlertSecondButtonReturn) {
         return;
     }
@@ -559,16 +565,16 @@ static bool history_matches(void *context, const char *label)
 {
     if (data.count != 11) return;
     BOOL add = !key.length;
-    NSTextField *name = codua_setting_field(data[1], @"在下拉列表中显示的名称", NO);
-    NSTextField *url = codua_setting_field(data[2], @"https://服务地址", NO);
-    NSTextField *model = codua_setting_field(data[3], @"模型 ID", NO);
+    NSTextField *name = xui_appkit_form_field(data[1], @"在下拉列表中显示的名称", NO);
+    NSTextField *url = xui_appkit_form_field(data[2], @"https://服务地址", NO);
+    NSTextField *model = xui_appkit_form_field(data[3], @"模型 ID", NO);
     NSPopUpButton *format = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     NSArray *formats = @[@"", @"anthropic", @"openai", @"responses"];
     [format addItemsWithTitles:@[@"自动识别", @"Anthropic Messages", @"OpenAI Chat Completions", @"OpenAI Responses"]];
     NSUInteger formatIndex = [formats indexOfObject:data[4]];
     [format selectItemAtIndex:formatIndex == NSNotFound ? 0 : (NSInteger)formatIndex];
-    NSTextField *token = codua_setting_field(@"", [data[10] isEqualToString:@"1"] ? @"已设置，留空保留" : @"输入服务提供方的 API Key", YES);
-    NSTextField *proxy = codua_setting_field(@"", data[9].length ? @"已设置，留空保留" : @"可选，留空使用默认配置", NO);
+    NSTextField *token = xui_appkit_form_field(@"", [data[10] isEqualToString:@"1"] ? @"已设置，留空保留" : @"输入服务提供方的 API Key", YES);
+    NSTextField *proxy = xui_appkit_form_field(@"", data[9].length ? @"已设置，留空保留" : @"可选，留空使用默认配置", NO);
     NSMutableArray *buttons = [NSMutableArray arrayWithArray:@[@"保存", @"取消"]];
     if (!add) [buttons addObject:@"在当前会话使用"];
     BOOL remove = [data[8] isEqualToString:@"delete"];
@@ -576,7 +582,7 @@ static bool history_matches(void *context, const char *label)
     if (remove || restore) [buttons addObject:remove ? @"删除模型" : @"恢复配置文件"];
     NSString *details = add ? @"填写服务地址、模型 ID 和该服务所需的凭据。" :
         [NSString stringWithFormat:@"%@  %@", data[7], data[6].length ? data[6] : data[5]];
-    NSModalResponse result = codua_settings_form(add ? @"添加模型" : @"模型配置", details,
+    NSModalResponse result = xui_appkit_run_form(add ? @"添加模型" : @"模型配置", details,
         @[@"显示名称", @"服务地址", @"模型 ID", @"协议", @"API Key", @"代理"],
         @[name, url, model, format, token, proxy], buttons);
     if (result == NSAlertFirstButtonReturn) {
@@ -587,7 +593,7 @@ static bool history_matches(void *context, const char *label)
         NSUInteger i = [_modelKeys indexOfObject:key];
         if (i != NSNotFound && _models.enabled) [_models selectItemAtIndex:(NSInteger)i];
     } else if ((remove || restore) && result == NSAlertThirdButtonReturn + 1 &&
-        codua_settings_form(remove ? @"删除此模型？" : @"恢复配置文件中的模型设置？", nil, @[], @[],
+        xui_appkit_run_form(remove ? @"删除此模型？" : @"恢复配置文件中的模型设置？", nil, @[], @[],
             @[@"取消", @"确认"]) == NSAlertSecondButtonReturn) {
         [self updateModels:@[remove ? @"model-delete" : @"model-restore", key, @"", @"", @"", @"", @"", @"", [self activeModelKey]]];
     }
@@ -613,15 +619,15 @@ static bool history_matches(void *context, const char *label)
 {
     if (data.count != 7) return;
     BOOL project = [data[5] isEqualToString:@"project"];
-    NSTextField *name = codua_setting_field(data[1], nil, NO);
-    NSTextField *kind = codua_setting_field(data[2], @"http、sse 或 stdio", NO);
-    NSTextField *address = codua_setting_field(data[3], nil, NO);
-    NSTextField *args = codua_setting_field(data[4], @"[]", NO);
-    NSTextField *variables = codua_setting_field(@"", [data[6] isEqualToString:@"1"] ? @"已配置，留空保留" : @"JSON 对象", YES);
+    NSTextField *name = xui_appkit_form_field(data[1], nil, NO);
+    NSTextField *kind = xui_appkit_form_field(data[2], @"http、sse 或 stdio", NO);
+    NSTextField *address = xui_appkit_form_field(data[3], nil, NO);
+    NSTextField *args = xui_appkit_form_field(data[4], @"[]", NO);
+    NSTextField *variables = xui_appkit_form_field(@"", [data[6] isEqualToString:@"1"] ? @"已配置，留空保留" : @"JSON 对象", YES);
     NSArray<NSTextField *> *controls = @[name, kind, address, args, variables];
     if (project) for (NSTextField *field in controls) field.editable = NO;
     NSArray *buttons = project ? @[@"关闭"] : (!key.length ? @[@"保存", @"取消"] : @[@"保存", @"取消", @"删除"]);
-    NSModalResponse result = codua_settings_form(project ? @"项目 MCP 服务器" : @"MCP 服务器",
+    NSModalResponse result = xui_appkit_run_form(project ? @"项目 MCP 服务器" : @"MCP 服务器",
         project ? @"在工作区的 .mcp.json 中编辑此配置。" : @"保存后会重新连接服务器。",
         @[@"名称", @"传输方式", @"服务地址或命令", @"命令参数 JSON", @"变量或请求头 JSON"], controls, buttons);
     if (project) return;
@@ -630,7 +636,7 @@ static bool history_matches(void *context, const char *label)
         [self requestInspector:@[@"mcp-save", key, name.stringValue, kind.stringValue, address.stringValue,
             args.stringValue, variables.stringValue, profile]];
     } else if (result == NSAlertThirdButtonReturn &&
-        codua_settings_form(@"删除此 MCP 服务器？", nil, @[], @[], @[@"取消", @"删除"]) == NSAlertSecondButtonReturn) {
+        xui_appkit_run_form(@"删除此 MCP 服务器？", nil, @[], @[], @[@"取消", @"删除"]) == NSAlertSecondButtonReturn) {
         [self requestInspector:@[@"mcp-delete", key, @"", @"", @"", @"", @"", profile]];
     }
 }
@@ -812,7 +818,7 @@ static bool history_matches(void *context, const char *label)
         [self requestInspector:@[@"mcp-reload", @"", @"", @"", @"", @"", @"",
             [NSString stringWithFormat:@"%u", [self selectedProfile]]]];
     } else if (_inspector == CoduaInspectorLogs) {
-        if (codua_settings_form(@"清空本次运行的 API 请求记录？", nil, @[], @[], @[@"取消", @"清空"])
+        if (xui_appkit_run_form(@"清空本次运行的 API 请求记录？", nil, @[], @[], @[@"取消", @"清空"])
             == NSAlertSecondButtonReturn) [self requestInspector:@[@"log-clear"]];
     } else {
         [self refreshInspector];
@@ -934,7 +940,7 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
         well.color = nativeColor(*color);
         [controls addObject:well];
     }
-    NSModalResponse response = codua_settings_form(@"自定义配色", nil,
+    NSModalResponse response = xui_appkit_run_form(@"自定义配色", nil,
         @[@"聊天背景", @"侧栏背景", @"输入框背景", @"边框", @"标题栏背景", @"主要文字",
             @"发送按钮", @"发送按钮文字", @"用户消息气泡", @"用户消息文字"], controls, @[@"保存", @"取消", @"恢复默认"]);
     if (response == NSAlertThirdButtonReturn) [prefs removeObjectForKey:key];

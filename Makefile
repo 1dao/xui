@@ -59,7 +59,7 @@ OBJECTS += $(CHAT_OBJECTS)
 ifeq ($(OS),Windows_NT)
     RENDER_LIB := $(BIN_DIR)/libxui_d3d11$(SUFFIX).a
     WIN32_LIB := $(BIN_DIR)/libxui_win32$(SUFFIX).a
-    WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_controls.o $(OBJ_DIR)/win32_services.o
+    WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_controls.o $(OBJ_DIR)/win32_form.o $(OBJ_DIR)/win32_services.o
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX).exe
     TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/win32.o $(WIN32_OBJECTS)

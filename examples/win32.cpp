@@ -3,6 +3,7 @@
 #include "folder_icon.h"
 #include "ui.hpp"
 #include "win32_controls.h"
+#include "win32_form.hpp"
 #include "win32_input.h"
 #include "win32_services.h"
 
@@ -26,7 +27,6 @@
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -377,162 +377,17 @@ SettingsFields settings_request(INTERNET_PORT port, const std::wstring& route, c
     return reply;
 }
 
-struct SettingsDialog {
-    struct Field {
-        const wchar_t* label;
-        std::wstring value;
-        DWORD style = ES_AUTOHSCROLL;
-        int height = 27;
-        HWND control = nullptr;
-    };
-    const wchar_t* title;
-    std::vector<Field> fields;
-    const wchar_t* alternate = nullptr;
-    const wchar_t* accept = L"保存";
-    const wchar_t* apply = nullptr;
-    std::function<void(WORD)> accessory{};
-    std::function<bool(HWND, bool)> preview{};
-    HFONT font = nullptr;
-    const codua_chat_palette* colors = nullptr;
-    HBRUSH sidebar_brush = nullptr;
+xui::Win32Form settings_dialog(const wchar_t* title, std::vector<xui::Win32Form::Field> fields)
+{
+    return {title, std::move(fields), L"保存", L"取消"};
+}
 
-    INT_PTR show(HWND parent, const codua_chat_palette& palette)
-    {
-        colors = &palette;
-        sidebar_brush = CreateSolidBrush(xui_win32_color(colors->sidebar));
-        if (!sidebar_brush) return -1;
-        struct alignas(DWORD) {
-            DLGTEMPLATE dialog;
-            WORD menu, window_class, title;
-        } layout{};
-        layout.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
-        layout.dialog.cx = 315;
-        int height = 54;
-        for (const auto& field : fields) height += field.height + 8;
-        layout.dialog.cy = static_cast<short>(height / 2 + 10);
-        const auto result = DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &layout.dialog, parent, message,
-            reinterpret_cast<LPARAM>(this));
-        if (font) DeleteObject(std::exchange(font, nullptr));
-        if (sidebar_brush) DeleteObject(std::exchange(sidebar_brush, nullptr));
-        return result;
-    }
-
-    static INT_PTR CALLBACK message(HWND window, UINT code, WPARAM wparam, LPARAM lparam)
-    {
-        if (code == WM_INITDIALOG) {
-            auto& form = *reinterpret_cast<SettingsDialog*>(lparam);
-            SetWindowLongPtrW(window, DWLP_USER, lparam);
-            SetWindowTextW(window, form.title);
-            const auto background = xui_win32_color(form.colors->sidebar);
-            const auto ink = xui_win32_color(form.colors->heading);
-            const auto border = xui_win32_color(form.colors->outline);
-            DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, &background, sizeof(background));
-            DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, &ink, sizeof(ink));
-            DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &border, sizeof(border));
-            const int dpi = GetDpiForWindow(window);
-            const auto pixel = [dpi](int n) { return MulDiv(n, dpi, 96); };
-            form.font = CreateFontW(-pixel(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-            const auto add = [&](const wchar_t* kind, const wchar_t* value, DWORD style, int id,
-                int x, int y, int width, int height) {
-                const auto child = CreateWindowExW(0, kind, value, WS_CHILD | WS_VISIBLE | style,
-                    pixel(x), pixel(y), pixel(width), pixel(height), window,
-                    reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
-                const auto font = form.font ? form.font : GetStockObject(DEFAULT_GUI_FONT);
-                SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
-                return child;
-            };
-            int y = 14, id = 100;
-            const auto edit_frame = sidebar_edit_frame(*form.colors);
-            for (auto& field : form.fields) {
-                add(L"STATIC", field.label, SS_CENTERIMAGE, 0, 14, y, 120, 27);
-                const auto value = (field.style & ES_MULTILINE) ? xui_win32_text_crlf(field.value) : field.value;
-                const xui_win32_edit_spec spec{field.label, value.c_str(), nullptr, WS_VISIBLE | field.style,
-                    static_cast<UINT>(id++), (field.style & ES_READONLY) ? 0u : 16384u, &edit_frame};
-                field.control = xui_win32_edit_create(window, GetModuleHandleW(nullptr),
-                    {pixel(136), pixel(y), pixel(484), pixel(y + field.height)}, &spec);
-                if (!field.control) {
-                    EndDialog(window, -1);
-                    return TRUE;
-                }
-                const auto font = form.font ? form.font : GetStockObject(DEFAULT_GUI_FONT);
-                SendMessageW(field.control, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
-                y += field.height + 8;
-            }
-            const DWORD button = WS_TABSTOP | BS_OWNERDRAW;
-            if (form.alternate) add(L"BUTTON", form.alternate, button, IDRETRY, 14, y, 110, 28);
-            if (form.apply) add(L"BUTTON", form.apply, button, IDYES, 136, y, 120, 28);
-            const bool read_only = std::all_of(form.fields.begin(), form.fields.end(),
-                [](const Field& field) { return (field.style & ES_READONLY) != 0; });
-            const auto accept = add(L"BUTTON", form.accept, button, IDOK,
-                read_only ? 402 : 310, y, 82, 28);
-            if (!read_only) add(L"BUTTON", L"取消", button, IDCANCEL, 402, y, 82, 28);
-            SendMessageW(window, DM_SETDEFID, IDOK, 0);
-            RECT bounds{0, 0, pixel(498), pixel(y + 42)}, parent{};
-            AdjustWindowRectExForDpi(&bounds, GetWindowLongW(window, GWL_STYLE), FALSE,
-                GetWindowLongW(window, GWL_EXSTYLE), dpi);
-            GetWindowRect(GetParent(window), &parent);
-            const auto width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
-            SetWindowPos(window, nullptr, parent.left + (parent.right - parent.left - width) / 2,
-                parent.top + (parent.bottom - parent.top - height) / 2, width, height, SWP_NOZORDER);
-            if (read_only) SetFocus(accept);
-            return !read_only;
-        }
-        if (code == WM_CLOSE) { EndDialog(window, IDCANCEL); return TRUE; }
-        auto* form_ptr = reinterpret_cast<SettingsDialog*>(GetWindowLongPtrW(window, DWLP_USER));
-        if (!form_ptr) return FALSE;
-        auto& form = *form_ptr;
-        if (code == WM_CTLCOLORDLG || code == WM_CTLCOLOREDIT || code == WM_CTLCOLORSTATIC) {
-            if (!form.sidebar_brush) return FALSE;
-            const auto dc = reinterpret_cast<HDC>(wparam);
-            SetBkColor(dc, xui_win32_color(form.colors->sidebar));
-            SetTextColor(dc, xui_win32_color(form.colors->theme.tree.text));
-            return reinterpret_cast<INT_PTR>(form.sidebar_brush);
-        }
-        if (code == WM_DRAWITEM) {
-            const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lparam);
-            if (item.CtlType != ODT_BUTTON) return FALSE;
-            const auto& palette = *form.colors;
-            const auto fill = item.itemState & ODS_SELECTED ? palette.theme.tree.selected : palette.theme.tree.hover;
-            const auto border = item.itemState & ODS_FOCUS ? palette.theme.tree.indicator : palette.outline;
-            xui_win32_paint_rect(item.hDC, item.rcItem, palette.sidebar, palette.sidebar);
-            xui_win32_paint_rounded_rect(item.hDC, item.rcItem, MulDiv(8, GetDpiForWindow(window), 96), fill, border);
-            wchar_t label[64]{};
-            GetWindowTextW(item.hwndItem, label, static_cast<int>(std::size(label)));
-            paint_control_text(item.hDC, item.hwndItem, item.rcItem, label, palette.heading, DT_CENTER);
-            return TRUE;
-        }
-        if (code == WM_COMMAND && HIWORD(wparam) == EN_CHANGE && form.preview &&
-                !form.fields.empty() && form.fields.back().control) {
-            try { form.preview(window, false); }
-            catch (...) { MessageBeep(MB_ICONWARNING); }
-            return TRUE;
-        }
-        if (code != WM_COMMAND || (LOWORD(wparam) != IDOK && LOWORD(wparam) != IDCANCEL &&
-                LOWORD(wparam) != IDRETRY && LOWORD(wparam) != IDYES)) return FALSE;
-        if (form.accessory && (LOWORD(wparam) == IDRETRY || LOWORD(wparam) == IDYES)) {
-            try { form.accessory(LOWORD(wparam)); }
-            catch (...) { MessageBeep(MB_ICONWARNING); }
-            return TRUE;
-        }
-        if (LOWORD(wparam) == IDOK) {
-            try {
-                if (form.preview) {
-                    if (!form.preview(window, true)) return TRUE;
-                } else {
-                    for (auto& field : form.fields) {
-                        if (field.style & ES_READONLY) continue;
-                        const int length = GetWindowTextLengthW(field.control);
-                        field.value.resize(length + 1);
-                        field.value.resize(GetWindowTextW(field.control, field.value.data(), length + 1));
-                    }
-                }
-            } catch (...) { EndDialog(window, -1); return TRUE; }
-        }
-        EndDialog(window, LOWORD(wparam));
-        return TRUE;
-    }
-};
+xui::Win32FormStyle settings_form_style(const codua_chat_palette& colors)
+{
+    const auto& tree = colors.theme.tree;
+    return {colors.sidebar, tree.text, colors.heading, colors.outline,
+        tree.hover, tree.selected, tree.indicator, sidebar_edit_frame(colors)};
+}
 
 HIMAGELIST workspace_folder_images(UINT dpi)
 {
@@ -879,6 +734,33 @@ public:
         run_input_self_test();
         run_capture_self_test();
         verify_native_slot();
+        verify_native_form();
+    }
+
+    void verify_native_form()
+    {
+        xui::Win32Form form{L"xui form self-test", {
+            {L"Editable", L"初始", ES_PASSWORD | ES_AUTOHSCROLL},
+            {L"Read-only", L"第一行\n第二行", ES_READONLY | ES_MULTILINE, 55}}};
+        const auto style = settings_form_style(*codua_chat_colors(CODUA_THEME_LIGHT));
+        constexpr UINT_PTR timer = 19;
+        verify(SetTimer(window_, timer, USER_TIMER_MINIMUM, [](HWND owner, UINT, UINT_PTR id, DWORD) {
+            const auto dialog = GetLastActivePopup(owner);
+            if (dialog == owner) return;
+            KillTimer(owner, id);
+            const auto edit = xui_win32_edit_find(dialog, L"Editable");
+            const auto read_only = xui_win32_edit_find(dialog, L"Read-only");
+            wchar_t value[32]{};
+            if (read_only) GetWindowTextW(read_only, value, static_cast<int>(std::size(value)));
+            const bool valid = edit && (GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD) &&
+                std::wstring_view(value) == L"第一行\r\n第二行" && SetWindowTextW(edit, L"更新");
+            SendMessageW(dialog, WM_COMMAND, valid ? IDOK : IDCANCEL, 0);
+        }) != 0, "Could not time the native form test");
+        const auto result = form.show(window_, style);
+        KillTimer(window_, timer);
+        verify(result == IDOK && form.fields[0].value == L"更新" && form.fields[1].value == L"第一行\n第二行" &&
+            !form.fields[0].control && !form.fields[1].control,
+            "A native form must return editable Unicode text and release its control handles");
     }
 
     void verify_native_slot()
@@ -1883,13 +1765,13 @@ private:
         const bool remove = current[8] == L"delete", restore = current[8] == L"restore";
         const auto details = key.empty() ? L"" : current[7] + L" · " + current[5] + L" " + current[6];
         const auto proxy_hint = current[9].empty() ? L"代理" : L"代理（空则保留）";
-        SettingsDialog form{key.empty() ? L"添加模型" : L"模型配置", {
+        auto form = settings_dialog(key.empty() ? L"添加模型" : L"模型配置", {
             {L"显示名称", current[1]}, {L"服务地址", current[2]}, {L"模型名称", current[3]},
             {L"协议（空则自动）", current[4]}, {current[10] == L"1" ? L"Token（已设置）" : L"Token", L"", ES_PASSWORD | ES_AUTOHSCROLL},
-            {proxy_hint, L""}, {L"来源 / 鉴权", details, ES_READONLY | ES_AUTOHSCROLL}}};
+            {proxy_hint, L""}, {L"来源 / 鉴权", details, ES_READONLY | ES_AUTOHSCROLL}});
         form.alternate = remove ? L"删除模型" : restore ? L"恢复配置文件" : nullptr;
         if (!key.empty()) form.apply = L"在当前会话使用";
-        const auto result = form.show(window_, colors_);
+        const auto result = form.show(window_, settings_form_style(colors_));
         if (result == IDYES) {
             const auto found = std::find(model_keys_.begin(), model_keys_.end(), key);
             if (found != model_keys_.end() && IsWindowEnabled(controls_[CODUA_MODELS])) {
@@ -1951,10 +1833,10 @@ private:
         if (row.kind == L"mcp") {
             edit_mcp(row.name);
         } else {
-            SettingsDialog form{row.name.empty() ? L"MCP 配置" : row.name.c_str(), {
-                {L"详情", row.text, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 240}}};
+            auto form = settings_dialog(row.name.empty() ? L"MCP 配置" : row.name.c_str(), {
+                {L"详情", row.text, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 240}});
             form.accept = L"关闭";
-            form.show(window_, colors_);
+            form.show(window_, settings_form_style(colors_));
         }
     }
 
@@ -1965,13 +1847,13 @@ private:
         if (data.size() != 7) return;
         const bool project = data[5] == L"project";
         const DWORD style = ES_AUTOHSCROLL | (project ? ES_READONLY : 0);
-        SettingsDialog form{project ? L"项目 MCP 服务器（.mcp.json）" : L"MCP 服务器", {
+        auto form = settings_dialog(project ? L"项目 MCP 服务器（.mcp.json）" : L"MCP 服务器", {
             {L"名称", data[1], style}, {L"http / sse / stdio", data[2], style},
             {L"服务地址或命令", data[3], style}, {L"命令参数 JSON", data[4], style},
-            {data[6] == L"1" ? L"变量/请求头（已配置）" : L"变量 / 请求头 JSON", L"", style}}};
+            {data[6] == L"1" ? L"变量/请求头（已配置）" : L"变量 / 请求头 JSON", L"", style}});
         form.alternate = !project && !name.empty() ? L"删除服务器" : nullptr;
         form.accept = project ? L"关闭" : L"保存并加载";
-        const auto result = form.show(window_, colors_);
+        const auto result = form.show(window_, settings_form_style(colors_));
         if (project) return;
         if (result == IDOK) {
             SettingsFields fields{L"mcp-save", name};
@@ -2017,10 +1899,10 @@ private:
         const auto data = query_settings({L"log-read", id});
         if (data.size() != 4) return;
         const DWORD read_only = ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL;
-        SettingsDialog form{L"API 请求详情", {
+        auto form = settings_dialog(L"API 请求详情", {
             {L"概要", data[1], read_only, 108},
             {L"请求预览", data[2], read_only, 144},
-            {L"响应预览", data[3], read_only, 144}}};
+            {L"响应预览", data[3], read_only, 144}});
         form.accept = L"关闭";
         form.alternate = L"复制请求";
         form.apply = L"复制响应";
@@ -2028,7 +1910,7 @@ private:
             const auto body = query_settings({result == IDRETRY ? L"log-request" : L"log-response", id});
             if (body.size() == 2 && !xui_win32_write_clipboard(window_, body[1].c_str())) MessageBeep(MB_ICONWARNING);
         };
-        form.show(window_, colors_);
+        form.show(window_, settings_form_style(colors_));
     }
 
     void expand_classic_history()
@@ -2699,7 +2581,7 @@ private:
         auto previewed = original;
         const auto dialog_colors = colors_;
         const auto& defaults = *codua_chat_colors(theme);
-        SettingsDialog form{L"编辑当前配色（留空使用默认）", {}};
+        auto form = settings_dialog(L"编辑当前配色（留空使用默认）", {});
         PaletteOverrides default_values{};
         for (size_t i = 0; i < original.size(); ++i) {
             const auto& field = palette_fields[i];
@@ -2749,7 +2631,7 @@ private:
             resetting = false;
             form.preview(GetParent(form.fields.front().control), false);
         };
-        if (form.show(window_, dialog_colors) != IDOK && previewed != original) apply_chat_theme(theme);
+        if (form.show(window_, settings_form_style(dialog_colors)) != IDOK && previewed != original) apply_chat_theme(theme);
     }
 
     void choose_chat_theme()
