@@ -50,6 +50,19 @@ The Windows chat example loads `chat.layout.json` beside
 Keep the resource and executable together when moving the demo. Edits to
 the packaged resource take effect the next time the chat window opens.
 
+## Placing native controls
+
+After layout changes, call `xui_win32_sync_slot` from `win32_controls.h` or
+`xui_appkit_sync_slot` from `appkit_controls.h` with the slot ID and its
+native child control. The helpers use the clipped slot rectangle and hide
+the control when the slot is hidden or fully clipped. Win32 callers pass
+the host's current DPI. AppKit uses points in the parent view's coordinate
+system. The caller creates and owns the native controls.
+
+For custom geometry such as a Win32 combo box with a separate drop-down
+height, read the slot bounds and use the platform's `place_control` helper
+with the adjusted rectangle.
+
 ## Handling layout events
 
 A button accepts `on_click` and a tree accepts `on_select`. Use an

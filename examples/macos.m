@@ -2,6 +2,7 @@
 #import <MetalKit/MetalKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+#import "appkit_controls.h"
 #include "chat_history.h"
 #import "macos_settings.h"
 #include "metal_renderer.h"
@@ -255,12 +256,6 @@ static bool history_matches(void *context, const char *label)
     return title && [title rangeOfString:query options:NSCaseInsensitiveSearch].location != NSNotFound;
 }
 
-static void place_control(NSView *control, xui_rect bounds)
-{
-    control.hidden = bounds.width <= 0 || bounds.height <= 0;
-    if (!control.hidden) control.frame = NSMakeRect(bounds.x, bounds.y, bounds.width, bounds.height);
-}
-
 @implementation CoduaHost
 - (instancetype)initWithHistory:(NSString *)path port:(NSString *)port selfTest:(BOOL)selfTest testChat:(BOOL)testChat
 {
@@ -330,17 +325,16 @@ static void place_control(NSView *control, xui_rect bounds)
 
 - (void)layoutControls
 {
-    xui_rect bounds[CODUA_CONTROL_COUNT] = {0};
     NSSize size = _canvas.bounds.size;
     codua_chat_state state = codua_chat_get_state(_session);
     BOOL idleNew = !state.has_transcript && !*state.pending_id && strcmp(state.current_id, "new") == 0;
     BOOL sidebar = _sidebarVisible && (_inspector == CoduaInspectorClosed || size.width >= 990);
-    codua_chat_layout(&_view, _ui, size.width, size.height, bounds, idleNew, sidebar,
+    codua_chat_layout(&_view, _ui, size.width, size.height, NULL, idleNew, sidebar,
         _inspector != CoduaInspectorClosed);
     xui_rect splitter = {0};
     codua_chat_history_splitter(&_view, _ui, &splitter);
-    place_control(_historySplitter, splitter);
-    place_control(_editorScroll, bounds[CODUA_EDITOR]);
+    xui_appkit_place_control(_historySplitter, splitter);
+    xui_appkit_sync_slot(_editorScroll, _ui, _view.control_slots[CODUA_EDITOR]);
     const NSSize editorArea = _editorScroll.contentSize;
     if (editorArea.width > 0 && editorArea.height > 0) {
         _editor.minSize = NSMakeSize(0, editorArea.height);
@@ -349,27 +343,30 @@ static void place_control(NSView *control, xui_rect bounds)
             [_editor setFrameSize:NSMakeSize(editorArea.width, fmax(current.height, editorArea.height))];
         }
     }
-    place_control(_models, bounds[CODUA_MODELS]);
-    place_control(_send, bounds[CODUA_SEND]);
-    place_control(_search, bounds[CODUA_SEARCH]);
-    place_control(_newChat, bounds[CODUA_CLASSIC_TAB]);
-    place_control(_sidebarButton, bounds[CODUA_CLASSIC_SIDEBAR]);
-    place_control(_collapseButton, bounds[CODUA_CLASSIC_COLLAPSE]);
-    place_control(_menuButton, (xui_rect){size.width - 50, 5, 40, 28});
-    place_control(_attach, bounds[CODUA_CLASSIC_ATTACH]);
-    place_control(_actions, bounds[CODUA_ACTIONS]);
+    xui_appkit_sync_slot(_models, _ui, _view.control_slots[CODUA_MODELS]);
+    xui_appkit_sync_slot(_send, _ui, _view.control_slots[CODUA_SEND]);
+    xui_appkit_sync_slot(_search, _ui, _view.control_slots[CODUA_SEARCH]);
+    xui_appkit_sync_slot(_newChat, _ui, _view.control_slots[CODUA_CLASSIC_TAB]);
+    xui_appkit_sync_slot(_sidebarButton, _ui, _view.control_slots[CODUA_CLASSIC_SIDEBAR]);
+    xui_appkit_sync_slot(_collapseButton, _ui, _view.control_slots[CODUA_CLASSIC_COLLAPSE]);
+    xui_appkit_place_control(_menuButton, (xui_rect){size.width - 50, 5, 40, 28});
+    xui_appkit_sync_slot(_attach, _ui, _view.control_slots[CODUA_CLASSIC_ATTACH]);
+    xui_appkit_sync_slot(_actions, _ui, _view.control_slots[CODUA_ACTIONS]);
     NSView *inspectorControls[] = {_inspectorTitle, _inspectorAction, _inspectorClose, _inspectorDetail, _inspectorScroll};
     for (int i = 0; i < CODUA_INSPECTOR_CONTROL_COUNT; ++i) {
-        xui_rect rect = {0};
-        xui_get_visible_bounds(_ui, _view.inspector_slots[i], &rect);
-        if (i == CODUA_INSPECTOR_ACTION && rect.width > 0) {
-            rect.x -= 10;
-            rect.width += 10;
+        if (i == CODUA_INSPECTOR_ACTION) {
+            xui_rect rect = {0};
+            if (xui_get_visible_bounds(_ui, _view.inspector_slots[i], &rect)) {
+                rect.x -= 10;
+                rect.width += 10;
+            }
+            xui_appkit_place_control(inspectorControls[i], rect);
+        } else {
+            xui_appkit_sync_slot(inspectorControls[i], _ui, _view.inspector_slots[i]);
         }
-        place_control(inspectorControls[i], rect);
     }
     for (NSUInteger i = 0; i < _starters.count; ++i)
-        place_control(_starters[i], bounds[CODUA_START_PROJECT + i]);
+        xui_appkit_sync_slot(_starters[i], _ui, _view.control_slots[CODUA_START_PROJECT + i]);
     [_canvas setNeedsDisplay:YES];
 }
 

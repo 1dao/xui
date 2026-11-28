@@ -303,6 +303,8 @@ void codua_chat_layout(codua_chat_view *view, xui_ui *ui, float width, float hei
     xui_set_visible(ui, view->welcome_actions, show_actions);
     if (show_actions) layout_welcome_actions(view, ui, content.width);
 
-    for (int i = 0; i < CODUA_CONTROL_COUNT; ++i)
-        xui_get_visible_bounds(ui, view->control_slots[i], &boxes[i]);
+    if (boxes) {
+        for (int i = 0; i < CODUA_CONTROL_COUNT; ++i)
+            xui_get_visible_bounds(ui, view->control_slots[i], &boxes[i]);
+    }
 }

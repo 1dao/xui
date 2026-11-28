@@ -12,6 +12,14 @@ extern "C" {
  * calling UI thread before this function returns, only after confirmation. */
 void xui_win32_confirm(HWND owner, const wchar_t *title, xui_click_fn on_confirm, void *context);
 
+/* Bounds are logical coordinates relative to the native control's parent.
+ * Pass the parent's DPI. If sync_visibility is true, empty bounds hide the
+ * control and visible bounds show it without activating it. */
+bool xui_win32_place_control(HWND control, xui_rect bounds, UINT dpi, bool sync_visibility);
+/* Apply the slot's clipped bounds. The caller owns the control and syncs
+ * it after layout changes. The control must be a child of the xui host. */
+bool xui_win32_sync_slot(HWND control, const xui_ui *ui, xui_widget_id slot, UINT dpi);
+
 /* The drawing functions take device-pixel coordinates. GDI ignores alpha. */
 COLORREF xui_win32_color(xui_color color);
 void xui_win32_paint_rect(HDC dc, RECT bounds, xui_color fill, xui_color outline);

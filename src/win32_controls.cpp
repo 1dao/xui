@@ -5,6 +5,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <memory>
 #include <new>
@@ -15,6 +16,33 @@ void xui_win32_confirm(HWND owner, const wchar_t* title, xui_click_fn on_confirm
     if (on_confirm && MessageBoxW(owner, title, L"确认", MB_OKCANCEL | MB_DEFBUTTON2) == IDOK) {
         on_confirm(context);
     }
+}
+
+bool xui_win32_place_control(HWND control, xui_rect bounds, UINT dpi, bool sync_visibility)
+{
+    if (!control || !dpi || bounds.width < 0 || bounds.height < 0) return false;
+    const double scale = dpi / 96.0;
+    const double pixels[] = {
+        std::round(bounds.x * scale), std::round(bounds.y * scale),
+        std::round(bounds.width * scale), std::round(bounds.height * scale)
+    };
+    for (double value : pixels) {
+        if (!(value >= INT_MIN && value <= INT_MAX)) return false;
+    }
+    UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+    if (sync_visibility) {
+        flags |= pixels[2] > 0 && pixels[3] > 0 ? SWP_SHOWWINDOW :
+            SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE;
+    }
+    return SetWindowPos(control, nullptr, static_cast<int>(pixels[0]), static_cast<int>(pixels[1]),
+        static_cast<int>(pixels[2]), static_cast<int>(pixels[3]), flags) != FALSE;
+}
+
+bool xui_win32_sync_slot(HWND control, const xui_ui* ui, xui_widget_id slot, UINT dpi)
+{
+    xui_rect bounds{};
+    xui_get_visible_bounds(ui, slot, &bounds);
+    return xui_win32_place_control(control, bounds, dpi, true);
 }
 
 COLORREF xui_win32_color(xui_color color)

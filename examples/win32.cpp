@@ -908,6 +908,34 @@ public:
         run_tree_self_test();
         run_input_self_test();
         run_capture_self_test();
+        verify_native_slot();
+    }
+
+    void verify_native_slot()
+    {
+        xui::Ui layout(background);
+        layout.resize(100, 100);
+        const auto panel = layout.add_panel(xui::Ui::root, {10, 12, 20, 24}, background);
+        const auto slot = layout.add_panel(panel, {5, 6, 25, 30}, background);
+        const auto input = CreateWindowExW(0, L"EDIT", L"", WS_CHILD, 0, 0, 0, 0,
+            window_, nullptr, GetModuleHandleW(nullptr), nullptr);
+        verify(input != nullptr, "Could not create an edit control for the layout slot");
+        const auto focused = GetFocus();
+        verify(xui_win32_sync_slot(input, layout.native_handle(), slot, 144), "Could not sync a visible slot");
+        RECT bounds{};
+        verify(GetWindowRect(input, &bounds), "Could not read the native control bounds");
+        MapWindowPoints(nullptr, window_, reinterpret_cast<POINT*>(&bounds), 2);
+        verify(bounds.left == 23 && bounds.top == 27 && bounds.right == 46 && bounds.bottom == 54,
+            "Native slot must apply clipping and DPI scaling");
+        verify((GetWindowLongW(input, GWL_STYLE) & WS_VISIBLE) && GetFocus() == focused,
+            "A visible slot must show its control without changing focus");
+        verify(xui_set_visible(layout.native_handle(), panel, false) &&
+            xui_win32_sync_slot(input, layout.native_handle(), slot, 144) &&
+            !(GetWindowLongW(input, GWL_STYLE) & WS_VISIBLE), "Hiding a parent slot must hide its control");
+        verify(xui_set_visible(layout.native_handle(), panel, true) &&
+            xui_win32_sync_slot(input, layout.native_handle(), slot, 144) &&
+            (GetWindowLongW(input, GWL_STYLE) & WS_VISIBLE), "Showing a slot must restore its control");
+        DestroyWindow(input);
     }
 
     int run_history_self_test()
@@ -1570,19 +1598,16 @@ private:
         return sidebar_visible_ && (inspector_ == Inspector::closed || width - inspector_width() >= 800.0f);
     }
 
-    void layout_inspector(float scale)
+    void layout_inspector(UINT dpi)
     {
         if (!inspector_tree_) return;
-        const auto pixel = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
         const HWND controls[CODUA_INSPECTOR_CONTROL_COUNT]{
             inspector_title_, inspector_action_, inspector_close_, inspector_description_, inspector_tree_
         };
         for (std::size_t i = 0; i < CODUA_INSPECTOR_CONTROL_COUNT; ++i) {
-            xui_rect box{};
-            const bool visible = xui_get_visible_bounds(ui_.native_handle(), chat_.inspector_slots[i], &box) &&
-                (i != CODUA_INSPECTOR_ACTION || inspector_ == Inspector::tools || inspector_ == Inspector::logs);
-            if (visible) MoveWindow(controls[i], pixel(box.x), pixel(box.y), pixel(box.width), pixel(box.height), TRUE);
-            ShowWindow(controls[i], visible ? SW_SHOWNA : SW_HIDE);
+            const bool allowed = i != CODUA_INSPECTOR_ACTION || inspector_ == Inspector::tools || inspector_ == Inspector::logs;
+            const auto slot = allowed ? chat_.inspector_slots[i] : XUI_INVALID_WIDGET;
+            xui_win32_sync_slot(controls[i], ui_.native_handle(), slot, dpi);
         }
     }
 
@@ -2337,7 +2362,8 @@ private:
     {
         RECT client{};
         GetClientRect(window_, &client);
-        const float scale = window_dpi() / 96.0f;
+        const UINT dpi = GetDpiForWindow(window_);
+        const float scale = dpi / 96.0f;
         xui_rect bounds[CODUA_CONTROL_COUNT]{};
         welcome_visible_ = show_welcome();
         const float width = client.right / scale;
@@ -2347,22 +2373,20 @@ private:
         if (was_dragging && !chat_.history_splitter.dragging && GetCapture() == window_) ReleaseCapture();
         const auto pixel = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
         for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
-            const auto& box = bounds[i];
-            const float height = i == CODUA_MODELS ? 300 : box.height;
+            auto box = bounds[i];
             if (i == CODUA_MODELS) {
                 SendMessageW(controls_[i], CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), pixel(box.height) - 4);
                 SendMessageW(controls_[i], CB_SETITEMHEIGHT, 0, pixel(26));
+                box.height = 300;
             } else if (i == CODUA_EDITOR) {
                 SendMessageW(controls_[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
                     MAKELPARAM(pixel(8), pixel(XUI_SCROLLBAR_GUTTER + 4)));
             }
-            MoveWindow(controls_[i], pixel(box.x), pixel(box.y), pixel(box.width), pixel(height), TRUE);
-            if (i >= CODUA_START_PROJECT || i == CODUA_SEARCH) {
-                ShowWindow(controls_[i], box.width > 0 ? SW_SHOWNA : SW_HIDE);
-            }
+            // Rename controls and the actions button are shown by show_rename.
+            xui_win32_place_control(controls_[i], box, dpi, i >= CODUA_START_PROJECT || i == CODUA_SEARCH);
         }
         xui_win32_edit_scrollbar_layout(editor_scrollbar_.get());
-        layout_inspector(scale);
+        layout_inspector(dpi);
     }
 
     static std::wstring control_text(HWND control)
