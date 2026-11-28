@@ -391,6 +391,23 @@ static void test_classic_layout(void)
     CHECK(controls[CODUA_START_PROJECT].width > 96 && controls[CODUA_START_PROJECT].width < 97);
     const float edge = controls[CODUA_START_DEBUG].x + controls[CODUA_START_DEBUG].width;
     CHECK(edge > 629.99f && edge < 630.01f);
+
+    codua_chat_layout(&view, ui, 1200, 700, controls, false, true, false);
+    xui_rect splitter;
+    CHECK(codua_chat_history_splitter(&view, ui, &splitter) && splitter.x == 295 && splitter.height == 622);
+    CHECK(codua_chat_resize_history(&view, ui, 420));
+    codua_chat_layout(&view, ui, 1200, 700, controls, false, true, false);
+    CHECK(codua_chat_history_splitter(&view, ui, &splitter) && splitter.x == 415);
+    CHECK(controls[CODUA_SEARCH].width == 341 && controls[CODUA_EDITOR].x == 452);
+    codua_chat_layout(&view, ui, 1000, 700, controls, false, true, true);
+    CHECK(codua_chat_history_splitter(&view, ui, &splitter) && splitter.x == 371);
+    codua_chat_layout(&view, ui, 1200, 700, controls, false, false, false);
+    CHECK(!codua_chat_history_splitter(&view, ui, &splitter));
+    CHECK(!codua_chat_resize_history(&view, ui, 250));
+    codua_chat_layout(&view, ui, 1200, 700, controls, false, true, false);
+    CHECK(codua_chat_history_splitter(&view, ui, &splitter) && splitter.x == 415);
+    CHECK(codua_chat_resize_history(&view, ui, 0) && view.history_width == 240);
+    CHECK(codua_chat_resize_history(&view, ui, 9999) && view.history_width == 850);
     xui_destroy(ui);
 }
 

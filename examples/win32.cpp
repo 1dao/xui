@@ -973,6 +973,7 @@ public:
         SendMessageW(controls_[CODUA_CLASSIC_SIDEBAR], BM_CLICK, 0, 0);
         verify(sidebar_visible_ && (GetWindowLongW(controls_[CODUA_SEARCH], GWL_STYLE) & WS_VISIBLE),
             "The title bar button must restore the history sidebar");
+        verify_history_splitter();
         SendMessageW(controls_[CODUA_CLASSIC_COLLAPSE], BM_CLICK, 0, 0);
         verify(history_collapsed_, "The history disclosure button must collapse the groups");
         SendMessageW(controls_[CODUA_CLASSIC_COLLAPSE], BM_CLICK, 0, 0);
@@ -1090,6 +1091,9 @@ private:
 
     LRESULT handle_message(UINT message, WPARAM wparam, LPARAM lparam)
     {
+        if (session_ && handle_history_splitter(message, lparam)) {
+            return message == WM_SETCURSOR ? TRUE : 0;
+        }
         const bool primary_down = message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK;
         input_.preserve_pointer_focus = primary_down && transcript_contains({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
         if (session_ && ((primary_down && !input_.preserve_pointer_focus) ||
@@ -1380,6 +1384,73 @@ private:
     }
 
     float window_dpi() const { return static_cast<float>(GetDpiForWindow(window_)); }
+
+    bool handle_history_splitter(UINT message, LPARAM position)
+    {
+        if (history_drag_offset_) {
+            if (message == WM_MOUSEMOVE) {
+                if (codua_chat_resize_history(&chat_, ui_.native_handle(),
+                    GET_X_LPARAM(position) * 96.0f / window_dpi() - *history_drag_offset_)) {
+                    layout_composer();
+                    InvalidateRect(window_, nullptr, FALSE);
+                }
+                return true;
+            }
+            if (message == WM_LBUTTONUP || message == WM_CANCELMODE || message == WM_CAPTURECHANGED) {
+                history_drag_offset_.reset();
+                if (message != WM_CAPTURECHANGED && GetCapture() == window_) ReleaseCapture();
+                return true;
+            }
+        }
+
+        if (message != WM_SETCURSOR && message != WM_LBUTTONDOWN && message != WM_LBUTTONDBLCLK) return false;
+        POINT point{GET_X_LPARAM(position), GET_Y_LPARAM(position)};
+        if (message == WM_SETCURSOR) {
+            if (LOWORD(position) != HTCLIENT || !GetCursorPos(&point)) return false;
+            ScreenToClient(window_, &point);
+        }
+        xui_rect splitter{};
+        const float scale = window_dpi() / 96.0f;
+        const float x = point.x / scale, y = point.y / scale;
+        if (!history_drag_offset_ && (!codua_chat_history_splitter(&chat_, ui_.native_handle(), &splitter) ||
+            x < splitter.x || x >= splitter.x + splitter.width || y < splitter.y || y >= splitter.y + splitter.height)) {
+            return false;
+        }
+        if (message != WM_SETCURSOR && !history_drag_offset_) {
+            history_drag_offset_ = x - (splitter.x + splitter.width / 2);
+            SetCapture(window_);
+            if (GetCapture() != window_) history_drag_offset_.reset();
+        }
+        SetCursor(LoadCursor(nullptr, IDC_SIZEWE));
+        return true;
+    }
+
+    void verify_history_splitter()
+    {
+        xui_rect splitter{}, moved{};
+        auto ui = ui_.native_handle();
+        verify(codua_chat_history_splitter(&chat_, ui, &splitter), "The history divider must be visible");
+        const float initial = chat_.history_width;
+        RECT search_before{}, editor_before{}, search_after{}, editor_after{};
+        GetWindowRect(controls_[CODUA_SEARCH], &search_before);
+        GetWindowRect(controls_[CODUA_EDITOR], &editor_before);
+        const xui::Point press{splitter.x + splitter.width / 2, splitter.y + 20};
+        send_pointer(WM_LBUTTONDOWN, press);
+        verify(GetCapture() == window_ && history_drag_offset_, "The history divider must capture the mouse");
+        send_pointer(WM_MOUSEMOVE, {press.x + 45, press.y - 50});
+        send_pointer(WM_LBUTTONUP, {press.x + 45, press.y - 50});
+        GetWindowRect(controls_[CODUA_SEARCH], &search_after);
+        GetWindowRect(controls_[CODUA_EDITOR], &editor_after);
+        verify(GetCapture() != window_ && !history_drag_offset_ &&
+            codua_chat_history_splitter(&chat_, ui, &moved) && moved.x > splitter.x + 40 &&
+            search_after.right > search_before.right && editor_after.left > editor_before.left,
+            "Dragging history must move the divider and reflow native controls");
+        send_pointer(WM_LBUTTONDOWN, {moved.x + moved.width / 2, press.y});
+        SendMessageW(window_, WM_CANCELMODE, 0, 0);
+        verify(GetCapture() != window_ && !history_drag_offset_, "Cancel must release the divider capture");
+        codua_chat_resize_history(&chat_, ui, initial);
+        layout_composer();
+    }
 
     void send_pointer(UINT message, xui::Point position)
     {
@@ -3565,6 +3636,7 @@ private:
     ModelListContext model_list_{};
     bool welcome_visible_ = false;
     bool sidebar_visible_ = true;
+    std::optional<float> history_drag_offset_;
     Inspector inspector_ = Inspector::closed;
     SettingsFields model_keys_;
     std::vector<ToolRow> tool_rows_;

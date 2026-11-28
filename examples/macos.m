@@ -85,6 +85,41 @@
 }
 @end
 
+@interface CoduaHistorySplitter : NSView
+@property(nonatomic, copy) void (^resizeHistory)(CGFloat width);
+- (void)cancelDrag;
+@end
+
+@implementation CoduaHistorySplitter {
+    CGFloat _dragOffset;
+    BOOL _dragging;
+}
+- (void)resetCursorRects
+{
+    [super resetCursorRects];
+    [self addCursorRect:self.bounds cursor:NSCursor.resizeLeftRightCursor];
+}
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (void)mouseDown:(NSEvent *)event
+{
+    NSPoint point = [self.superview convertPoint:event.locationInWindow fromView:nil];
+    _dragOffset = point.x - NSMidX(self.frame);
+    _dragging = YES;
+}
+- (void)mouseDragged:(NSEvent *)event
+{
+    if (!_dragging || self.hidden || !self.resizeHistory) return;
+    NSPoint point = [self.superview convertPoint:event.locationInWindow fromView:nil];
+    self.resizeHistory(point.x - _dragOffset);
+}
+- (void)mouseUp:(NSEvent *)event
+{
+    (void)event;
+    [self cancelDrag];
+}
+- (void)cancelDrag { _dragging = NO; }
+@end
+
 @interface CoduaEditor : NSTextView
 @property(nonatomic, copy) dispatch_block_t send;
 @property(nonatomic, copy) BOOL (^copyTranscript)(void);
@@ -161,6 +196,7 @@ typedef NS_ENUM(NSInteger, CoduaInspector) {
     NSSearchField *_search;
     NSButton *_send, *_newChat;
     NSButton *_menuButton, *_sidebarButton, *_collapseButton, *_actions, *_attach;
+    CoduaHistorySplitter *_historySplitter;
     NSImage *_sessionActionsImage, *_disabledSessionActionsImage;
     NSButton *_inspectorAction, *_inspectorClose;
     NSTextField *_inspectorTitle, *_inspectorDetail;
@@ -304,6 +340,10 @@ static void place_control(NSView *control, xui_rect bounds)
     BOOL sidebar = _sidebarVisible && (_inspector == CoduaInspectorClosed || size.width >= 990);
     codua_chat_layout(&_view, _ui, size.width, size.height, bounds, idleNew, sidebar,
         _inspector != CoduaInspectorClosed);
+    xui_rect splitter = {0};
+    codua_chat_history_splitter(&_view, _ui, &splitter);
+    place_control(_historySplitter, splitter);
+    if (_historySplitter.hidden) [_historySplitter cancelDrag];
     place_control(_editorScroll, bounds[CODUA_EDITOR]);
     const NSSize editorArea = _editorScroll.contentSize;
     if (editorArea.width > 0 && editorArea.height > 0) {
@@ -1062,6 +1102,7 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
 - (void)windowDidResignKey:(NSNotification *)note
 {
     (void)note;
+    [_historySplitter cancelDrag];
     if (xui_cancel_pointer(_ui)) [_canvas setNeedsDisplay:YES];
 }
 
@@ -1350,6 +1391,13 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     _canvas.enableSetNeedsDisplay = YES;
     _canvas.delegate = self;
     _window.contentView = _canvas;
+    __weak CoduaHost *weakSelf = self;
+    _historySplitter = [[CoduaHistorySplitter alloc] initWithFrame:NSZeroRect];
+    _historySplitter.resizeHistory = ^(CGFloat width) {
+        CoduaHost *host = weakSelf;
+        if (host && codua_chat_resize_history(&host->_view, host->_ui, width)) [host layoutControls];
+    };
+    [_canvas addSubview:_historySplitter];
 
     _editor = [[CoduaEditor alloc] initWithFrame:NSZeroRect];
     _editor.richText = NO;
@@ -1362,7 +1410,6 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     _editor.autoresizingMask = NSViewWidthSizable;
     _editor.textContainer.widthTracksTextView = YES;
     _editor.delegate = self;
-    __weak CoduaHost *weakSelf = self;
     _editor.send = ^{ [weakSelf send:nil]; };
     __weak CoduaCanvas *weakCanvas = _canvas;
     _editor.copyTranscript = ^BOOL { return [weakCanvas copyTranscript]; };
