@@ -101,8 +101,7 @@ bool codua_chat_apply_palette(const codua_chat_view *view, xui_ui *ui, codua_cha
 {
     if (!palette) return false;
     const xui_theme style = {
-        .button = {palette->theme.button.normal, palette->theme.button.hover,
-            palette->theme.button.pressed, palette->theme.button.text, 14},
+        .button = {palette->title_badge, palette->mode_badge, palette->tab_rule, palette->heading, 14},
         .tree = {{0}, palette->theme.tree.hover, palette->theme.tree.selected,
             palette->theme.tree.text, palette->theme.tree.indicator, 31, 16, 14},
     };
@@ -122,10 +121,8 @@ bool codua_chat_apply_palette(const codua_chat_view *view, xui_ui *ui, codua_cha
         xui_set_color(ui, view->welcome, palette->heading) &&
         xui_set_color(ui, view->welcome_hint, palette->secondary) &&
         xui_set_color(ui, view->title_bar, palette->title) &&
-        xui_set_color(ui, view->workspace_fill, palette->title_badge) &&
         xui_set_color(ui, view->tab_rule, palette->tab_rule) &&
         xui_set_color(ui, view->composer_mode_fill, palette->mode_badge) &&
-        xui_set_color(ui, view->workspace, palette->heading) &&
         xui_set_color(ui, view->readiness, palette->secondary) &&
         xui_set_color(ui, view->composer_mode, palette->heading);
 }
@@ -169,7 +166,7 @@ static bool bind_layout(codua_chat_view *view, const xui_layout *layout, xui_lay
         {"sidebar", &view->sidebar},
         {"composer", &view->composer}, {"composer_fill", &view->composer_fill}, {"composer_hint", &view->composer_hint},
         {"welcome_title", &view->welcome}, {"welcome_hint", &view->welcome_hint}, {"title_bar", &view->title_bar},
-        {"tab_rule", &view->tab_rule}, {"workspace", &view->workspace}, {"workspace_badge", &view->workspace_fill},
+        {"tab_rule", &view->tab_rule}, {"workspace", &view->workspace},
         {"readiness", &view->readiness}, {"composer_mode", &view->composer_mode},
         {"composer_mode_badge", &view->composer_mode_fill}, {"inspector", &view->inspector},
         {"conversation", &view->conversation}, {"conversation_content", &view->conversation_content},

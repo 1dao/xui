@@ -36,7 +36,7 @@ typedef struct {
 typedef struct {
     xui_widget_id caption, heading, activity, history, transcript;
     xui_widget_id sidebar, composer, composer_fill, composer_hint, welcome, welcome_hint;
-    xui_widget_id title_bar, tab_rule, workspace, workspace_fill, readiness, composer_mode, composer_mode_fill, inspector;
+    xui_widget_id title_bar, tab_rule, workspace, readiness, composer_mode, composer_mode_fill, inspector;
     xui_widget_id conversation, conversation_content, transcript_frame, welcome_region, welcome_actions;
     xui_widget_id control_slots[CODUA_CONTROL_COUNT], inspector_slots[CODUA_INSPECTOR_CONTROL_COUNT];
     xui_rect welcome_row, welcome_buttons[3];

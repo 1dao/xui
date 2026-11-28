@@ -10,7 +10,7 @@ extern "C" {
 typedef struct codua_chat_session codua_chat_session;
 
 typedef enum {
-    CODUA_CHAT_OPEN, CODUA_CHAT_SEND, CODUA_CHAT_RENAME, CODUA_CHAT_PIN, CODUA_CHAT_DELETE
+    CODUA_CHAT_OPEN, CODUA_CHAT_SEND, CODUA_CHAT_RENAME, CODUA_CHAT_PIN, CODUA_CHAT_DELETE, CODUA_CHAT_WORKSPACE
 } codua_chat_action;
 
 typedef enum { CODUA_CHAT_IDLE, CODUA_CHAT_STREAM, CODUA_CHAT_SENT } codua_chat_reply_kind;
@@ -58,7 +58,8 @@ void codua_chat_session_destroy(codua_chat_session *session);
 codua_chat_state codua_chat_get_state(const codua_chat_session *session);
 
 /* For OPEN, value is the conversation ID or "new". SEND and RENAME take
- * UTF-8 text. PIN and DELETE use the current conversation. Profiles are 1-based. */
+ * UTF-8 text. WORKSPACE takes a UTF-8 directory path. PIN and DELETE use
+ * the current conversation. Profiles are 1-based. */
 codua_chat_result codua_chat_request(codua_chat_session *session, codua_chat_action action,
                                      const char *value, unsigned profile);
 codua_chat_result codua_chat_stop(codua_chat_session *session);

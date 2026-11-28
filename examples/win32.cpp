@@ -12,6 +12,7 @@
 #include <dwmapi.h>
 #include <dxgi1_2.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <winhttp.h>
 #include <windowsx.h>
 #include <wrl/client.h>
@@ -44,6 +45,7 @@ constexpr wchar_t settings_key[] = L"Software\\Codua\\xui";
 constexpr wchar_t theme_value[] = L"Theme";
 constexpr int popup_radius = 6;
 constexpr UINT focus_composer_message = WM_APP + 1;
+constexpr UINT pick_workspace_message = WM_APP + 2;
 constexpr xui::Color background{20, 27, 39};
 constexpr xui::Color foreground{239, 246, 255};
 constexpr xui::Color secondary{169, 188, 211};
@@ -643,11 +645,16 @@ public:
             xui_layout_error layout_error{};
             const xui_layout_events events{
                 [](void*, xui_action_source source, xui_action_event type, const char* name) noexcept {
-                    return source != XUI_ACTION_LUA && type == XUI_ACTION_SELECT &&
-                        std::string_view(name) == "chat.history.open";
+                    return source != XUI_ACTION_LUA &&
+                        ((type == XUI_ACTION_SELECT && std::string_view(name) == "chat.history.open") ||
+                         (type == XUI_ACTION_CLICK && std::string_view(name) == "chat.workspace.pick"));
                 },
                 [](void* context, const xui_layout_event* event) noexcept {
                     auto& app = *static_cast<Demo*>(context);
+                    if (event->type == XUI_ACTION_CLICK) {
+                        PostMessageW(app.window_, pick_workspace_message, 0, 0);
+                        return;
+                    }
                     const std::string_view row(event->node_id);
                     if (row.substr(0, 2) != "s:") return;
                     try {
@@ -1173,6 +1180,9 @@ private:
         case focus_composer_message:
             if (IsWindowEnabled(controls_[CODUA_EDITOR])) SetFocus(controls_[CODUA_EDITOR]);
             return 0;
+        case pick_workspace_message:
+            pick_workspace();
+            return 0;
         case WM_NOTIFY:
             if (inspector_tree_ && reinterpret_cast<const NMHDR*>(lparam)->hwndFrom == inspector_tree_) {
                 return inspector_notification(*reinterpret_cast<NMHDR*>(lparam));
@@ -1408,11 +1418,14 @@ private:
             if (left || right) return left ? HTLEFT : HTRIGHT;
         }
         const float scale = window_dpi() / 96.0f;
-        xui_rect title{}, sidebar{}, menu{};
+        xui_rect title{}, sidebar{}, menu{}, workspace{};
         if (xui_get_visible_bounds(ui_.native_handle(), chat_.title_bar, &title) &&
             xui_get_bounds(ui_.native_handle(), chat_.control_slots[CODUA_CLASSIC_SIDEBAR], &sidebar) &&
             xui_get_bounds(ui_.native_handle(), chat_.control_slots[CODUA_CLASSIC_MENU], &menu)) {
             const float x = point.x / scale, y = point.y / scale;
+            if (xui_get_visible_bounds(ui_.native_handle(), chat_.workspace, &workspace) &&
+                x >= workspace.x && x < workspace.x + workspace.width &&
+                y >= workspace.y && y < workspace.y + workspace.height) return HTCLIENT;
             if (y >= title.y && y < title.y + title.height && x >= sidebar.x + sidebar.width && x < menu.x)
                 return HTCAPTION;
         }
@@ -1498,6 +1511,41 @@ private:
         const auto name = workspace_root_.filename().empty() ? workspace_root_.wstring() : workspace_root_.filename().wstring();
         verify(xui_set_text(ui_.native_handle(), chat_.workspace, utf8_text(name).c_str()), "Could not set the workspace name");
         if (inspector_ == Inspector::workspace) refresh_workspace();
+    }
+
+    void pick_workspace()
+    {
+        if (!session_ || *codua_chat_get_state(session_.get()).pending_id) return;
+        const struct ComApartment {
+            HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            ~ComApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+        } apartment;
+        HRESULT result = apartment.result;
+        ComPtr<IFileOpenDialog> dialog;
+        if (SUCCEEDED(result)) result = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(dialog.GetAddressOf()));
+        FILEOPENDIALOGOPTIONS options{};
+        if (SUCCEEDED(result)) result = dialog->GetOptions(&options);
+        if (SUCCEEDED(result)) result = dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+        if (SUCCEEDED(result)) {
+            dialog->SetTitle(L"选择工作区目录");
+            ComPtr<IShellItem> initial;
+            if (SUCCEEDED(SHCreateItemFromParsingName(workspace_root_.c_str(), nullptr, IID_PPV_ARGS(initial.GetAddressOf()))))
+                dialog->SetFolder(initial.Get());
+            result = dialog->Show(window_);
+        }
+        if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return;
+        ComPtr<IShellItem> selected;
+        if (SUCCEEDED(result)) result = dialog->GetResult(selected.GetAddressOf());
+        PWSTR path = nullptr;
+        if (SUCCEEDED(result)) result = selected->GetDisplayName(SIGDN_FILESYSPATH, &path);
+        const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> directory(path, CoTaskMemFree);
+        if (SUCCEEDED(result) && directory) {
+            chat_request(CODUA_CHAT_WORKSPACE, utf8_text(directory.get()).c_str());
+        } else {
+            xui_set_text(ui_.native_handle(), chat_.activity, "无法打开目录选择器。");
+            InvalidateRect(window_, nullptr, FALSE);
+        }
     }
 
     bool add_workspace_children(HTREEITEM parent, const std::filesystem::path& relative)
@@ -3192,6 +3240,22 @@ private:
                     status == "会话已删除。" && reply.row_count == 0 && welcome_visible_ &&
                     codua_chat_history_session_count(history_.get()) == 0 &&
                     control_text(controls_[CODUA_EDITOR]).empty(), "Delete must replace the conversation with an empty one");
+                SetWindowTextW(controls_[CODUA_EDITOR], L"切换前的草稿");
+                chat_request(CODUA_CHAT_WORKSPACE, utf8_text((workspace_root_ / L"missing").wstring()).c_str());
+                return;
+            }
+            if (test_chat_stage_ == 7) {
+                ++test_chat_stage_;
+                verify(status == "无法打开所选目录。" && control_text(controls_[CODUA_EDITOR]) == L"切换前的草稿",
+                    "An invalid workspace must preserve the current draft");
+                chat_request(CODUA_CHAT_WORKSPACE, utf8_text((workspace_root_ / L"选择 工作区").wstring()).c_str());
+                return;
+            }
+            if (test_chat_stage_ == 8) {
+                ++test_chat_stage_;
+                verify(kind == CODUA_CHAT_IDLE && std::string_view(state.current_id) == "new" &&
+                    status.empty() && reply.row_count == 0 && workspace_root_.filename() == L"选择 工作区" &&
+                    control_text(controls_[CODUA_EDITOR]).empty(), "The selected workspace must open a fresh conversation");
                 SetWindowTextW(controls_[CODUA_EDITOR], L"新增会话测试");
                 SendMessageW(controls_[CODUA_SEND], BM_CLICK, 0, 0);
                 verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP,

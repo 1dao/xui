@@ -25,7 +25,7 @@ struct codua_chat_session {
     codua_chat_action pending_action;
 };
 
-static const char *const action_names[] = {"open", "send", "rename", "pin", "delete"};
+static const char *const action_names[] = {"open", "send", "rename", "pin", "delete", "workspace"};
 static const char *const send_labels[] = {"发送", "发送", "停止", "停止中"};
 
 static char *copy_text(const char *text)
@@ -94,9 +94,10 @@ static bool write_request(codua_chat_session *session, const char *id, codua_cha
 codua_chat_result codua_chat_request(codua_chat_session *session, codua_chat_action action,
                                      const char *value, unsigned profile)
 {
-    if (action < CODUA_CHAT_OPEN || action > CODUA_CHAT_DELETE) return CODUA_CHAT_IGNORED;
+    if (action < CODUA_CHAT_OPEN || action > CODUA_CHAT_WORKSPACE) return CODUA_CHAT_IGNORED;
     const char *id = action == CODUA_CHAT_OPEN ? value : session->current;
-    const char *text = action == CODUA_CHAT_SEND || action == CODUA_CHAT_RENAME ? or_empty(value) : "";
+    const char *text = action == CODUA_CHAT_SEND || action == CODUA_CHAT_RENAME || action == CODUA_CHAT_WORKSPACE
+        ? or_empty(value) : "";
     if (!id || !*id) return CODUA_CHAT_IGNORED;
     if (action == CODUA_CHAT_DELETE && strcmp(id, "new") == 0) return CODUA_CHAT_IGNORED;
     if (session->pending) {
@@ -109,6 +110,7 @@ codua_chat_result codua_chat_request(codua_chat_session *session, codua_chat_act
     }
     if (action == CODUA_CHAT_SEND && text[strspn(text, " \r\n\t")] == '\0') return CODUA_CHAT_IGNORED;
     if (action == CODUA_CHAT_RENAME && text[strspn(text, " \t")] == '\0') return CODUA_CHAT_IGNORED;
+    if (action == CODUA_CHAT_WORKSPACE && !*text) return CODUA_CHAT_IGNORED;
 
     char *pending = copy_text(id);
     if (!pending) return CODUA_CHAT_FAILED;

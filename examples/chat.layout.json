@@ -5,12 +5,8 @@
       "type": "panel", "id": "title_bar", "left": 0, "right": 0, "top": 0, "height": 38,
       "children": [
         { "type": "slot", "id": "show_sidebar", "left": 0, "top": 0, "width": 46, "height": 38 },
-        {
-          "type": "panel", "id": "workspace_badge", "left": 50, "top": 8, "width": 105, "height": 22, "radius": 6,
-          "children": [
-            { "type": "label", "id": "workspace", "left": 8, "right": 8, "top": 0, "bottom": 0, "size": 14 }
-          ]
-        },
+        { "type": "button", "id": "workspace", "left": 50, "top": 8, "width": 105, "height": 22, "radius": 6,
+          "on_click": "chat.workspace.pick" },
         { "type": "label", "id": "readiness", "left": 170, "top": 0, "bottom": 0, "width": 80, "text": "ready", "size": 12 },
         { "type": "slot", "id": "main_menu", "right": 144, "top": 0, "width": 46, "height": 38 },
         { "type": "slot", "id": "minimize", "right": 92, "top": 0, "width": 46, "height": 38 },

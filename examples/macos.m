@@ -198,6 +198,7 @@ typedef NS_ENUM(NSInteger, CoduaInspector) {
 - (instancetype)initWithHistory:(NSString *)path port:(NSString *)port selfTest:(BOOL)selfTest testChat:(BOOL)testChat;
 - (BOOL)showWithLayout:(NSString *)path;
 - (void)openSession:(NSString *)session;
+- (void)pickWorkspace;
 @end
 
 static bool write_request(void *context, const char *id, const char *action, unsigned profile, const char *text);
@@ -205,9 +206,11 @@ static bool write_cancel(void *context);
 
 static void route_layout_event(void *context, const xui_layout_event *event)
 {
-    if (event->type == XUI_ACTION_SELECT && strcmp(event->name, "chat.history.open") == 0 &&
+    CoduaHost *host = (__bridge CoduaHost *)context;
+    if (event->type == XUI_ACTION_CLICK && strcmp(event->name, "chat.workspace.pick") == 0) {
+        [host pickWorkspace];
+    } else if (event->type == XUI_ACTION_SELECT && strcmp(event->name, "chat.history.open") == 0 &&
         event->node_id && strncmp(event->node_id, "s:", 2) == 0) {
-        CoduaHost *host = (__bridge CoduaHost *)context;
         [host openSession:[NSString stringWithUTF8String:event->node_id + 2]];
     }
 }
@@ -469,6 +472,22 @@ static void place_control(NSView *control, xui_rect bounds)
     panel.allowsMultipleSelection = YES;
     [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result) {
         if (result == NSModalResponseOK) for (NSURL *url in panel.URLs) [self insertFileURL:url];
+    }];
+}
+
+- (void)pickWorkspace
+{
+    if (*codua_chat_get_state(_session).pending_id || _window.attachedSheet) return;
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.title = @"选择工作区目录";
+    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = YES;
+    panel.directoryURL = [NSURL fileURLWithPath:_workspace isDirectory:YES];
+    [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result) {
+        if (result == NSModalResponseOK) {
+            [self reportResult:codua_chat_request(self->_session, CODUA_CHAT_WORKSPACE,
+                panel.URL.path.UTF8String, [self selectedProfile])];
+        }
     }];
 }
 
