@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "folder_icon.h"
+
 #define NONE XUI_INVALID_WIDGET
 
 static const float tree_padding = 8.0f;
@@ -947,13 +949,8 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
         if (index + 1 < node->subtree_end && text_bounds.x <= right) {
             const float middle = top + style->row_height * 0.5f;
             if (value->show_folders) {
-                const xui_color edge = {180, 117, 29, 255};
-                const xui_color fill = {244, 184, 72, 255};
                 /* Keep the folder inside its disclosure slot, with space before the label. */
-                const float folder_width = disclosure_width - 4;
-                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 1, middle - 7, 7, 4}, edge);
-                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 1, middle - 4, folder_width, 11}, edge);
-                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 2, middle - 3, folder_width - 2, 9}, fill);
+                xui_paint_folder_icon(renderer, disclosure_x + 1, middle - XUI_FOLDER_ICON_HEIGHT * 0.5f);
                 size_t children = 0;
                 for (size_t child = index + 1; child < node->subtree_end; child = tree->nodes[child].subtree_end) ++children;
                 char count[3 * sizeof(size_t) + 1];

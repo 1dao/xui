@@ -1,5 +1,6 @@
 #include "d3d11_renderer.h"
 #include "chat_history.h"
+#include "folder_icon.h"
 #include "ui.hpp"
 #include "win32_controls.h"
 #include "win32_input.h"
@@ -457,6 +458,45 @@ struct SettingsDialog {
     }
 };
 
+HIMAGELIST workspace_folder_images(UINT dpi)
+{
+    const int width = MulDiv(XUI_FOLDER_ICON_WIDTH + 3, dpi, 96);
+    const int height = MulDiv(XUI_FOLDER_ICON_HEIGHT, dpi, 96);
+    const auto display = GetDC(nullptr);
+    if (!display) return nullptr;
+    const auto surface = CreateCompatibleDC(display);
+    const auto bitmap = CreateCompatibleBitmap(display, width, height);
+    ReleaseDC(nullptr, display);
+    if (!surface || !bitmap) {
+        if (surface) DeleteDC(surface);
+        if (bitmap) DeleteObject(bitmap);
+        return nullptr;
+    }
+
+    const auto previous = SelectObject(surface, bitmap);
+    constexpr xui_color transparent{255, 0, 255, 255};
+    xui_win32_paint_rect(surface, {0, 0, width, height}, transparent, transparent);
+    struct Paint { HDC surface; UINT dpi; } paint{surface, dpi};
+    xui_renderer renderer{};
+    renderer.context = &paint;
+    renderer.fill_rectangle = [](void* context, xui_rect box, xui_color color) {
+        const auto& state = *static_cast<Paint*>(context);
+        const auto pixel = [&](float dip) { return MulDiv(static_cast<int>(dip), state.dpi, 96); };
+        xui_win32_paint_rect(state.surface,
+            {pixel(box.x), pixel(box.y), pixel(box.x + box.width), pixel(box.y + box.height)}, color, color);
+    };
+    xui_paint_folder_icon(&renderer, 0, 0);
+    SelectObject(surface, previous);
+    DeleteDC(surface);
+    auto images = ImageList_Create(width, height, ILC_COLOR32 | ILC_MASK, 1, 0);
+    if (images && ImageList_AddMasked(images, bitmap, xui_win32_color(transparent)) < 0) {
+        ImageList_Destroy(images);
+        images = nullptr;
+    }
+    DeleteObject(bitmap);
+    return images;
+}
+
 class Demo {
     enum class Inspector { closed, workspace, models, tools, logs };
 
@@ -562,6 +602,7 @@ public:
         }
         if (controls_font_) DeleteObject(controls_font_);
         if (inspector_font_) DeleteObject(inspector_font_);
+        if (workspace_images_) ImageList_Destroy(workspace_images_);
         if (field_brush_) DeleteObject(field_brush_);
         if (search_brush_) DeleteObject(search_brush_);
         if (!history_wrap_path_.empty()) DeleteFileW(history_wrap_path_.c_str());
@@ -1412,10 +1453,11 @@ private:
             TVINSERTSTRUCTW insert{};
             insert.hParent = parent;
             insert.hInsertAfter = TVI_LAST;
-            insert.item.mask = TVIF_TEXT | TVIF_CHILDREN | TVIF_PARAM;
+            insert.item.mask = TVIF_TEXT | TVIF_CHILDREN | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
             insert.item.pszText = name.data();
             insert.item.cChildren = workspace_entries_.back().expandable ? 1 : 0;
             insert.item.lParam = static_cast<LPARAM>(workspace_entries_.size());
+            insert.item.iImage = insert.item.iSelectedImage = workspace_entries_.back().directory ? 0 : I_IMAGENONE;
             const auto item = reinterpret_cast<HTREEITEM>(
                 SendMessageW(inspector_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&insert)));
             if (item && insert.item.cChildren && workspace_expanded_[workspace_root_].count(workspace_entries_.back().relative)) {
@@ -1429,6 +1471,7 @@ private:
     {
         SendMessageW(inspector_tree_, WM_SETREDRAW, FALSE, 0);
         TreeView_DeleteAllItems(inspector_tree_);
+        TreeView_SetImageList(inspector_tree_, workspace_images_, TVSIL_NORMAL);
         workspace_entries_.clear();
         SetWindowTextW(inspector_description_, workspace_root_.c_str());
         const bool readable = add_workspace_children(TVI_ROOT, {});
@@ -1436,7 +1479,8 @@ private:
             TVINSERTSTRUCTW message{};
             message.hParent = TVI_ROOT;
             message.hInsertAfter = TVI_LAST;
-            message.item.mask = TVIF_TEXT;
+            message.item.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
+            message.item.iImage = message.item.iSelectedImage = I_IMAGENONE;
             wchar_t empty[] = L"（空目录）", unavailable[] = L"（无法读取工作区）";
             message.item.pszText = readable ? empty : unavailable;
             SendMessageW(inspector_tree_, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&message));
@@ -1572,6 +1616,7 @@ private:
     void set_inspector(Inspector panel)
     {
         inspector_ = panel;
+        if (panel != Inspector::workspace) TreeView_SetImageList(inspector_tree_, nullptr, TVSIL_NORMAL);
         log_catalog_.clear();
         layout_composer();
         if (inspector_ != Inspector::closed) refresh_inspector();
@@ -2100,6 +2145,12 @@ private:
             DeleteObject(font);
             return false;
         }
+        const auto images = workspace_folder_images(dpi);
+        if (!images) {
+            DeleteObject(inspector_font);
+            DeleteObject(font);
+            return false;
+        }
         for (const auto control : controls_) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
@@ -2109,6 +2160,8 @@ private:
         TreeView_SetItemHeight(inspector_tree_, MulDiv(24, dpi, 96));
         if (const auto previous = std::exchange(controls_font_, font)) DeleteObject(previous);
         if (const auto previous = std::exchange(inspector_font_, inspector_font)) DeleteObject(previous);
+        if (inspector_ == Inspector::workspace) TreeView_SetImageList(inspector_tree_, images, TVSIL_NORMAL);
+        if (const auto previous = std::exchange(workspace_images_, images)) ImageList_Destroy(previous);
         controls_font_dpi_ = dpi;
         return true;
     }
@@ -2691,9 +2744,10 @@ private:
         const auto previous_theme = theme_;
         for (const auto theme : {CODUA_THEME_DARK, CODUA_THEME_LIGHT, CODUA_THEME_CLASSIC}) {
             apply_chat_theme(theme);
-            RECT area{}, row{}, label{};
+            RECT area{}, row{}, label{}, folder{};
             verify(GetClientRect(inspector_tree_, &area) && TreeView_GetItemRect(inspector_tree_, child, &row, FALSE) &&
-                TreeView_GetItemRect(inspector_tree_, child, &label, TRUE),
+                TreeView_GetItemRect(inspector_tree_, child, &label, TRUE) &&
+                TreeView_GetItemRect(inspector_tree_, refreshed_root, &folder, TRUE),
                 "Could not read the inspector row bounds");
             const auto screen = GetDC(inspector_tree_);
             const auto surface = CreateCompatibleDC(screen);
@@ -2703,6 +2757,20 @@ private:
             const auto selected = GetPixel(surface, area.right - 8, (row.top + row.bottom) / 2);
             const auto background = GetPixel(surface, area.right - 8, area.bottom - 8);
             bool has_ink = false, has_color_fringes = false;
+            bool has_folder_icon = false, file_has_folder_icon = false;
+            const int icon_width = MulDiv(XUI_FOLDER_ICON_WIDTH + 5, GetDpiForWindow(window_), 96);
+            const auto has_folder_fill = [&](const RECT& text) {
+                for (LONG y = text.top; y < text.bottom; ++y) {
+                    for (LONG x = std::max(0L, text.left - icon_width); x < text.left; ++x) {
+                        if (GetPixel(surface, x, y) == RGB(244, 184, 72)) return true;
+                    }
+                }
+                return false;
+            };
+            if (theme == CODUA_THEME_CLASSIC) {
+                has_folder_icon = has_folder_fill(folder);
+                file_has_folder_icon = has_folder_fill(label);
+            }
             if (theme == CODUA_THEME_CLASSIC) {
                 for (LONG y = label.top; y < label.bottom; ++y) {
                     for (LONG x = label.left; x < std::min(label.right, area.right); ++x) {
@@ -2722,6 +2790,8 @@ private:
                 "The inspector background and selected row must match the history palette");
             if (theme == CODUA_THEME_CLASSIC) {
                 verify(has_ink && !has_color_fringes, "Inspector text must render without ClearType color fringes");
+                verify(has_folder_icon && !file_has_folder_icon,
+                    "The workspace tree must paint the history folder icon on directories only");
             }
         }
         apply_chat_theme(previous_theme);
@@ -3188,6 +3258,7 @@ private:
     HBRUSH search_brush_ = nullptr;
     HFONT controls_font_ = nullptr;
     HFONT inspector_font_ = nullptr;
+    HIMAGELIST workspace_images_ = nullptr;
     UINT controls_font_dpi_ = 0;
     std::exception_ptr chat_error_;
     bool archive_view_ = false;
