@@ -105,8 +105,11 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
             palette->theme.tree.text, palette->theme.tree.indicator, 31, 16, 14},
     };
     const xui_tree_bubble_style bubbles = {user_message, palette->user_bubble, palette->user_text};
+    const xui_color code_background = theme == CODUA_THEME_LIGHT || theme == CODUA_THEME_CLASSIC
+        ? (xui_color){242, 242, 243, 255} : (xui_color){0};
     return view && xui_set_theme(ui, &style) && xui_set_color(ui, XUI_ROOT, palette->background) &&
         xui_tree_set_bubble_style(ui, view->transcript, &bubbles) &&
+        xui_tree_set_code_background(ui, view->transcript, code_background) &&
         xui_set_color(ui, view->caption, palette->heading) && xui_set_color(ui, view->heading, palette->heading) &&
         xui_set_color(ui, view->activity, palette->secondary) &&
         xui_set_color(ui, view->sidebar, palette->sidebar) &&

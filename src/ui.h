@@ -172,6 +172,8 @@ bool xui_set_tree_styled_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node
                                const xui_text_style *styles, bool preserve_scroll, bool scroll_to_end);
 /* Matched rows use right-aligned bubbles with a wrapping text layout. NULL disables the style. */
 bool xui_tree_set_bubble_style(xui_ui *ui, xui_widget_id id, const xui_tree_bubble_style *style);
+/* A transparent color restores the default code block background. */
+bool xui_tree_set_code_background(xui_ui *ui, xui_widget_id id, xui_color color);
 /* A continued row joins the preceding row without a newline. */
 bool xui_tree_set_continued_rows(xui_ui *ui, xui_widget_id id, const bool *continued, size_t count);
 void xui_tree_clear_text_selection(xui_ui *ui, xui_widget_id id);

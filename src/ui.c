@@ -61,8 +61,10 @@ typedef struct {
     tree_data *tree;
     xui_text_layout text_layout;
     xui_tree_bubble_style bubbles;
+    xui_color code_background;
     xui_texture texture;
     xui_rect source;
+    xui_layout_rules layout;
 } widget;
 
 typedef struct {
@@ -635,6 +637,13 @@ bool xui_tree_set_bubble_style(xui_ui *ui, xui_widget_id id, const xui_tree_bubb
     return true;
 }
 
+bool xui_tree_set_code_background(xui_ui *ui, xui_widget_id id, xui_color color)
+{
+    if (!ui || id >= ui->count || !ui->widgets[id].tree) return false;
+    ui->widgets[id].code_background = color;
+    return true;
+}
+
 size_t xui_tree_copy_text(const xui_ui *ui, xui_widget_id id, char *buffer, size_t capacity)
 {
     if (!ui || id >= ui->count || !ui->widgets[id].tree) return 0;
@@ -969,9 +978,10 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
             xui_color accent = style->text;
             if (node->style.kind == XUI_TEXT_CODE) {
                 accent.a = 36;
+                const xui_color background = value->code_background.a ? value->code_background : accent;
                 const float inset = block_inset(node);
                 fill_widget(renderer, (xui_rect){text_bounds.x - inset, top,
-                    text_bounds.width + 2 * inset, height}, 8, accent);
+                    text_bounds.width + 2 * inset, height}, 8, background);
                 renderer->draw_text(context, (xui_rect){text_bounds.x, top, text_bounds.width,
                     block_header(node, style)}, node->style.language ? node->style.language : "",
                     fmaxf(1, style->text_size - 2), style->text, XUI_TEXT_LEADING);
