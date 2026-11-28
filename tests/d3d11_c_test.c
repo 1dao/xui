@@ -216,6 +216,30 @@ int main(void)
     CHECK(drew_label);
     ID3D11DeviceContext_Unmap(gpu, (ID3D11Resource *)staging, 0);
     xui_destroy(ui);
+
+    ui = xui_create((xui_color){255, 255, 255, 255});
+    CHECK(ui);
+    xui_resize(ui, 64, 64);
+    const xui_tree_node code = {"code", "", 0, false};
+    const xui_text_style code_style = {.kind = XUI_TEXT_CODE};
+    const xui_widget_id transcript = xui_add_tree(ui, XUI_ROOT, (xui_rect){0, 0, 64, 64},
+        NULL, 0, NULL, NULL, &folder_style);
+    const xui_text_layout layout = xui_d3d11_wrapped_text_layout(renderer);
+    CHECK(xui_tree_set_text_layout(ui, transcript, &layout));
+    CHECK(xui_set_tree_styled_nodes(ui, transcript, &code, 1, &code_style, false, false));
+    OK(xui_d3d11_bind_target(renderer, surface, 96));
+    OK(xui_d3d11_draw(renderer, ui));
+    xui_d3d11_unbind_target(renderer);
+    ID3D11DeviceContext_CopyResource(gpu, (ID3D11Resource *)staging, (ID3D11Resource *)target);
+    OK(ID3D11DeviceContext_Map(gpu, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &mapped));
+    base = mapped.pData;
+    const uint8_t *corner = base + mapped.RowPitch + 25 * 4;
+    const uint8_t *card = base + 8 * mapped.RowPitch + 34 * 4;
+    CHECK(corner[0] == 255 && corner[1] == 255 && corner[2] == 255);
+    CHECK(card[0] < 230 && card[1] < 230 && card[2] < 230);
+    ID3D11DeviceContext_Unmap(gpu, (ID3D11Resource *)staging, 0);
+    xui_destroy(ui);
+
     xui_d3d11_destroy_texture(texture);
     xui_d3d11_destroy(renderer);
     ID3D11Texture2D_Release(staging);

@@ -968,10 +968,10 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
             const xui_styled_text_layout *styled = &value->text_layout.styled;
             xui_color accent = style->text;
             if (node->style.kind == XUI_TEXT_CODE) {
-                accent.a = 20;
+                accent.a = 36;
                 const float inset = block_inset(node);
                 fill_widget(renderer, (xui_rect){text_bounds.x - inset, top,
-                    text_bounds.width + 2 * inset, height}, 4, accent);
+                    text_bounds.width + 2 * inset, height}, 8, accent);
                 renderer->draw_text(context, (xui_rect){text_bounds.x, top, text_bounds.width,
                     block_header(node, style)}, node->style.language ? node->style.language : "",
                     fmaxf(1, style->text_size - 2), style->text, XUI_TEXT_LEADING);
