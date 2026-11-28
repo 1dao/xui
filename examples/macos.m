@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 #import "appkit_controls.h"
+#import "appkit_services.h"
 #include "chat_history.h"
 #import "macos_settings.h"
 #include "metal_renderer.h"
@@ -64,8 +65,7 @@
     if (xui_tree_copy_text(self.ui, self.transcript, buffer.mutableBytes, bytes) != bytes) return NO;
     NSString *text = [[NSString alloc] initWithBytes:buffer.bytes length:bytes - 1 encoding:NSUTF8StringEncoding];
     if (!text.length) return NO;
-    [NSPasteboard.generalPasteboard clearContents];
-    return [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
+    return xui_appkit_write_clipboard(text);
 }
 - (void)copySelectedTranscript:(id)sender
 {
@@ -500,28 +500,22 @@ static bool history_matches(void *context, const char *label)
 - (void)attachFile:(id)sender
 {
     (void)sender;
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.directoryURL = [NSURL fileURLWithPath:_workspace isDirectory:YES];
-    panel.allowsMultipleSelection = YES;
-    [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result) {
-        if (result == NSModalResponseOK) for (NSURL *url in panel.URLs) [self insertFileURL:url];
-    }];
+    xui_appkit_pick_paths(_window, nil, [NSURL fileURLWithPath:_workspace isDirectory:YES], NO, YES,
+        ^(NSModalResponse result, NSArray<NSURL *> *urls) {
+            if (result == NSModalResponseOK) for (NSURL *url in urls) [self insertFileURL:url];
+        });
 }
 
 - (void)pickWorkspace
 {
     if (*codua_chat_get_state(_session).pending_id || _window.attachedSheet) return;
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.title = @"选择工作区目录";
-    panel.canChooseFiles = NO;
-    panel.canChooseDirectories = YES;
-    panel.directoryURL = [NSURL fileURLWithPath:_workspace isDirectory:YES];
-    [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result) {
-        if (result == NSModalResponseOK) {
-            [self reportResult:codua_chat_request(self->_session, CODUA_CHAT_WORKSPACE,
-                panel.URL.path.UTF8String, [self selectedProfile])];
-        }
-    }];
+    xui_appkit_pick_paths(_window, @"选择工作区目录", [NSURL fileURLWithPath:_workspace isDirectory:YES], YES, NO,
+        ^(NSModalResponse result, NSArray<NSURL *> *urls) {
+            if (result == NSModalResponseOK && urls.count) {
+                [self reportResult:codua_chat_request(self->_session, CODUA_CHAT_WORKSPACE,
+                    urls.firstObject.path.UTF8String, [self selectedProfile])];
+            }
+        });
 }
 
 - (NSString *)activeModelKey
@@ -662,10 +656,7 @@ static bool history_matches(void *context, const char *label)
     [_settings request:@[result == NSAlertSecondButtonReturn ? @"log-request" : @"log-response", key]
         completion:^(NSArray<NSString *> *data, NSString *error) {
         if (error) codua_settings_message(@"API 请求记录", error);
-        else if (data.count == 2) {
-            [NSPasteboard.generalPasteboard clearContents];
-            [NSPasteboard.generalPasteboard setString:data[1] forType:NSPasteboardTypeString];
-        }
+        else if (data.count == 2) xui_appkit_write_clipboard(data[1]);
     }];
 }
 

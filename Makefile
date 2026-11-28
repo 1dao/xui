@@ -59,7 +59,7 @@ OBJECTS += $(CHAT_OBJECTS)
 ifeq ($(OS),Windows_NT)
     RENDER_LIB := $(BIN_DIR)/libxui_d3d11$(SUFFIX).a
     WIN32_LIB := $(BIN_DIR)/libxui_win32$(SUFFIX).a
-    WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_controls.o
+    WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_controls.o $(OBJ_DIR)/win32_services.o
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX).exe
     TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/win32.o $(WIN32_OBJECTS)
@@ -131,7 +131,7 @@ $(WIN32_LIB): $(WIN32_OBJECTS) | $(BIN_DIR)
 	$(AR) rcs $@ $^
 
 $(DEMO): $(OBJ_DIR)/win32.o $(CHAT_OBJECTS) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
-	$(CXX) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -lcomdlg32 -ldwmapi -ladvapi32 -lwinhttp $(LDLIBS)
+	$(CXX) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -lole32 -luuid -ldwmapi -ladvapi32 -lwinhttp $(LDLIBS)
 
 $(OBJ_DIR)/d3d11_c_test.o: tests/d3d11_c_test.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@

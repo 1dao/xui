@@ -4,15 +4,15 @@
 #include "ui.hpp"
 #include "win32_controls.h"
 #include "win32_input.h"
+#include "win32_services.h"
 
 #include <commctrl.h>
-#include <commdlg.h>
 #include <d2d1.h>
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <dxgi1_2.h>
+#include <objbase.h>
 #include <shellapi.h>
-#include <shobjidl.h>
 #include <winhttp.h>
 #include <windowsx.h>
 #include <wrl/client.h>
@@ -323,40 +323,6 @@ std::string utf8_text(std::wstring_view wide)
     return text;
 }
 
-std::wstring windows_line_endings(std::wstring_view text)
-{
-    std::wstring lines;
-    lines.reserve(text.size());
-    for (wchar_t character : text) {
-        if (character == L'\n' && (lines.empty() || lines.back() != L'\r')) lines.push_back(L'\r');
-        lines.push_back(character);
-    }
-    return lines;
-}
-
-bool write_clipboard(HWND window, std::wstring_view text)
-{
-    const auto lines = windows_line_endings(text);
-    const size_t size = (lines.size() + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
-    if (!memory) return false;
-    auto* destination = GlobalLock(memory);
-    if (!destination) {
-        GlobalFree(memory);
-        return false;
-    }
-    std::memcpy(destination, lines.c_str(), size);
-    GlobalUnlock(memory);
-    if (!OpenClipboard(window)) {
-        GlobalFree(memory);
-        return false;
-    }
-    const bool copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory);
-    CloseClipboard();
-    if (!copied) GlobalFree(memory);
-    return copied;
-}
-
 struct ChatPacket {
     codua_chat_packet value{};
     ChatPacket() = default;
@@ -480,7 +446,7 @@ struct SettingsDialog {
             const auto edit_frame = sidebar_edit_frame(*form.colors);
             for (auto& field : form.fields) {
                 add(L"STATIC", field.label, SS_CENTERIMAGE, 0, 14, y, 120, 27);
-                const auto value = (field.style & ES_MULTILINE) ? windows_line_endings(field.value) : field.value;
+                const auto value = (field.style & ES_MULTILINE) ? xui_win32_text_crlf(field.value) : field.value;
                 const xui_win32_edit_spec spec{field.label, value.c_str(), nullptr, WS_VISIBLE | field.style,
                     static_cast<UINT>(id++), (field.style & ES_READONLY) ? 0u : 16384u, &edit_frame};
                 field.control = xui_win32_edit_create(window, GetModuleHandleW(nullptr),
@@ -855,6 +821,10 @@ public:
 
     void run_self_test()
     {
+        verify(xui_win32_text_crlf(L"中文\n\n第二行\r\n最后一行\r") == L"中文\r\n\r\n第二行\r\n最后一行\r",
+            "Native text must preserve Unicode and existing CRLF while expanding bare LF");
+        verify(xui_win32_pick_path(window_, nullptr, nullptr, false, nullptr) == E_POINTER &&
+            !xui_win32_write_clipboard(window_, nullptr), "Native services must reject missing arguments");
         constexpr xui::Point button{48, 136};
         constexpr xui::Point outside{16, 12};
         const auto clip = ui_.add_panel(xui::Ui::root, {30, 218, 24, 24}, {24, 64, 31});
@@ -1363,7 +1333,7 @@ private:
         if (xui_tree_copy_text(ui, chat_.transcript, selected.data(), selected.size()) != length) return false;
         selected.pop_back();
         if (chat_test_) test_copied_text_ = std::move(selected);
-        else if (!write_clipboard(window_, wide_text(selected))) MessageBeep(MB_ICONWARNING);
+        else if (!xui_win32_write_clipboard(window_, wide_text(selected).c_str())) MessageBeep(MB_ICONWARNING);
         return true;
     }
 
@@ -1627,31 +1597,11 @@ private:
     void pick_workspace()
     {
         if (!session_ || *codua_chat_get_state(session_.get()).pending_id) return;
-        const struct ComApartment {
-            HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-            ~ComApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
-        } apartment;
-        HRESULT result = apartment.result;
-        ComPtr<IFileOpenDialog> dialog;
-        if (SUCCEEDED(result)) result = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-            IID_PPV_ARGS(dialog.GetAddressOf()));
-        FILEOPENDIALOGOPTIONS options{};
-        if (SUCCEEDED(result)) result = dialog->GetOptions(&options);
-        if (SUCCEEDED(result)) result = dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
-        if (SUCCEEDED(result)) {
-            dialog->SetTitle(L"选择工作区目录");
-            ComPtr<IShellItem> initial;
-            if (SUCCEEDED(SHCreateItemFromParsingName(workspace_root_.c_str(), nullptr, IID_PPV_ARGS(initial.GetAddressOf()))))
-                dialog->SetFolder(initial.Get());
-            result = dialog->Show(window_);
-        }
-        if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return;
-        ComPtr<IShellItem> selected;
-        if (SUCCEEDED(result)) result = dialog->GetResult(selected.GetAddressOf());
-        PWSTR path = nullptr;
-        if (SUCCEEDED(result)) result = selected->GetDisplayName(SIGDN_FILESYSPATH, &path);
+        wchar_t* path = nullptr;
+        const HRESULT result = xui_win32_pick_path(window_, L"选择工作区目录", workspace_root_.c_str(), true, &path);
         const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> directory(path, CoTaskMemFree);
-        if (SUCCEEDED(result) && directory) {
+        if (result == S_FALSE) return;
+        if (result == S_OK && directory) {
             chat_request(CODUA_CHAT_WORKSPACE, utf8_text(directory.get()).c_str());
         } else {
             xui_set_text(ui_.native_handle(), chat_.activity, "无法打开目录选择器。");
@@ -1824,16 +1774,12 @@ private:
     void append_file_reference()
     {
         if (!IsWindowEnabled(controls_[CODUA_EDITOR])) return;
-        wchar_t filename[32768]{};
-        OPENFILENAMEW dialog{};
-        dialog.lStructSize = sizeof(dialog);
-        dialog.hwndOwner = window_;
-        dialog.lpstrFile = filename;
-        dialog.nMaxFile = static_cast<DWORD>(std::size(filename));
-        dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-        if (!GetOpenFileNameW(&dialog)) return;
-        const auto relative = std::filesystem::path(filename).lexically_relative(workspace_root_);
-        const auto quoted = L"@\"" + (relative.empty() ? std::wstring(filename) : relative.wstring()) + L"\" ";
+        wchar_t* path = nullptr;
+        const HRESULT result = xui_win32_pick_path(window_, nullptr, nullptr, false, &path);
+        const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> filename(path, CoTaskMemFree);
+        if (result != S_OK || !filename) return;
+        const auto relative = std::filesystem::path(filename.get()).lexically_relative(workspace_root_);
+        const auto quoted = L"@\"" + (relative.empty() ? std::wstring(filename.get()) : relative.wstring()) + L"\" ";
         const HWND editor = controls_[CODUA_EDITOR];
         SetFocus(editor);
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(quoted.c_str()));
@@ -2080,7 +2026,7 @@ private:
         form.apply = L"复制响应";
         form.accessory = [&](WORD result) {
             const auto body = query_settings({result == IDRETRY ? L"log-request" : L"log-response", id});
-            if (body.size() == 2 && !write_clipboard(window_, body[1])) MessageBeep(MB_ICONWARNING);
+            if (body.size() == 2 && !xui_win32_write_clipboard(window_, body[1].c_str())) MessageBeep(MB_ICONWARNING);
         };
         form.show(window_, colors_);
     }
