@@ -197,6 +197,9 @@ bool codua_chat_build(codua_chat_view *view, xui_ui *ui, const xui_layout_events
     xui_rect sidebar;
     xui_get_bounds(ui, view->sidebar, &sidebar);
     view->history_width = sidebar.width;
+    view->history_splitter = (xui_splitter){
+        .axis = XUI_SPLIT_X, .hit_size = 10, .first_min = 240, .second_min = 350
+    };
 
     xui_rect region, row;
     xui_get_bounds(ui, view->welcome_region, &region);
@@ -234,16 +237,11 @@ static void layout_welcome_actions(const codua_chat_view *view, xui_ui *ui, floa
     }
 }
 
-static float clamp_history_width(float requested, float available)
-{
-    return fmaxf(240, fminf(requested, available - 350));
-}
-
 bool codua_chat_history_splitter(const codua_chat_view *view, xui_ui *ui, xui_rect *bounds)
 {
     xui_rect sidebar;
     if (!xui_get_visible_bounds(ui, view->sidebar, &sidebar)) return false;
-    *bounds = (xui_rect){sidebar.x + sidebar.width - 5, sidebar.y, 10, sidebar.height};
+    *bounds = xui_splitter_bounds(&view->history_splitter, sidebar);
     return true;
 }
 
@@ -253,13 +251,22 @@ bool codua_chat_resize_history(codua_chat_view *view, xui_ui *ui, float width)
     if (!xui_get_visible_bounds(ui, view->sidebar, &sidebar) ||
         !xui_get_bounds(ui, view->conversation, &conversation)) return false;
     const float available = conversation.x + conversation.width - sidebar.x;
-    const float next = clamp_history_width(width, available);
+    const float next = xui_splitter_clamp(&view->history_splitter, width, available);
     if (next == sidebar.width) return false;
     view->history_width = next;
     return true;
 }
 
-void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
+bool codua_chat_drag_history(codua_chat_view *view, xui_ui *ui, xui_point point)
+{
+    xui_rect sidebar;
+    float position;
+    return xui_splitter_move(&view->history_splitter, point, &position) &&
+        xui_get_bounds(ui, view->sidebar, &sidebar) &&
+        codua_chat_resize_history(view, ui, position - sidebar.x);
+}
+
+void codua_chat_layout(codua_chat_view *view, xui_ui *ui, float width, float height,
                        xui_rect boxes[CODUA_CONTROL_COUNT], bool empty, bool sidebar, bool inspector)
 {
     xui_resize(ui, width, height);
@@ -269,12 +276,15 @@ void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, flo
     xui_get_bounds(ui, view->sidebar, &left);
     xui_get_bounds(ui, view->inspector, &right);
     const float conversation_right = inspector ? right.x : width;
-    left.width = clamp_history_width(view->history_width, conversation_right - left.x);
+    left.width = xui_splitter_clamp(&view->history_splitter, view->history_width, conversation_right - left.x);
     left.height = fmaxf(0, height - left.y);
     xui_set_bounds(ui, view->sidebar, left);
     const float conversation_left = sidebar ? left.x + left.width : 0;
     xui_set_bounds(ui, view->conversation, (xui_rect){conversation_left, 0,
         fmaxf(0, conversation_right - conversation_left), height});
+    xui_rect divider;
+    if (view->history_splitter.dragging && !codua_chat_history_splitter(view, ui, &divider))
+        xui_splitter_cancel(&view->history_splitter);
 
     xui_set_visible(ui, view->heading, !empty);
     xui_set_visible(ui, view->transcript_frame, !empty);

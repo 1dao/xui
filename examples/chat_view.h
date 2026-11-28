@@ -41,6 +41,7 @@ typedef struct {
     xui_widget_id control_slots[CODUA_CONTROL_COUNT], inspector_slots[CODUA_INSPECTOR_CONTROL_COUNT];
     xui_rect welcome_row, welcome_buttons[3];
     float history_width;
+    xui_splitter history_splitter;
 } codua_chat_view;
 
 /* Theme IDs are saved in Windows preferences. */
@@ -68,10 +69,11 @@ const codua_chat_palette *codua_chat_colors(codua_chat_theme theme);
 bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_theme theme);
 bool codua_chat_apply_palette(const codua_chat_view *view, xui_ui *ui, codua_chat_theme theme,
                               const codua_chat_palette *palette);
-void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
+void codua_chat_layout(codua_chat_view *view, xui_ui *ui, float width, float height,
                        xui_rect controls[CODUA_CONTROL_COUNT], bool empty, bool sidebar, bool inspector);
 bool codua_chat_history_splitter(const codua_chat_view *view, xui_ui *ui, xui_rect *bounds);
 bool codua_chat_resize_history(codua_chat_view *view, xui_ui *ui, float width);
+bool codua_chat_drag_history(codua_chat_view *view, xui_ui *ui, xui_point point);
 
 #ifdef __cplusplus
 }

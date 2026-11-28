@@ -86,14 +86,11 @@
 @end
 
 @interface CoduaHistorySplitter : NSView
-@property(nonatomic, copy) void (^resizeHistory)(CGFloat width);
-- (void)cancelDrag;
+@property(nonatomic, assign) xui_splitter *splitter;
+@property(nonatomic, copy) void (^dragHistory)(xui_point point);
 @end
 
-@implementation CoduaHistorySplitter {
-    CGFloat _dragOffset;
-    BOOL _dragging;
-}
+@implementation CoduaHistorySplitter
 - (void)resetCursorRects
 {
     [super resetCursorRects];
@@ -103,21 +100,21 @@
 - (void)mouseDown:(NSEvent *)event
 {
     NSPoint point = [self.superview convertPoint:event.locationInWindow fromView:nil];
-    _dragOffset = point.x - NSMidX(self.frame);
-    _dragging = YES;
+    NSRect frame = self.frame;
+    xui_splitter_begin(self.splitter, (xui_rect){frame.origin.x, frame.origin.y, frame.size.width, frame.size.height},
+        (xui_point){point.x, point.y});
 }
 - (void)mouseDragged:(NSEvent *)event
 {
-    if (!_dragging || self.hidden || !self.resizeHistory) return;
+    if (!self.dragHistory) return;
     NSPoint point = [self.superview convertPoint:event.locationInWindow fromView:nil];
-    self.resizeHistory(point.x - _dragOffset);
+    self.dragHistory((xui_point){point.x, point.y});
 }
 - (void)mouseUp:(NSEvent *)event
 {
     (void)event;
-    [self cancelDrag];
+    xui_splitter_cancel(self.splitter);
 }
-- (void)cancelDrag { _dragging = NO; }
 @end
 
 @interface CoduaEditor : NSTextView
@@ -343,7 +340,6 @@ static void place_control(NSView *control, xui_rect bounds)
     xui_rect splitter = {0};
     codua_chat_history_splitter(&_view, _ui, &splitter);
     place_control(_historySplitter, splitter);
-    if (_historySplitter.hidden) [_historySplitter cancelDrag];
     place_control(_editorScroll, bounds[CODUA_EDITOR]);
     const NSSize editorArea = _editorScroll.contentSize;
     if (editorArea.width > 0 && editorArea.height > 0) {
@@ -1102,7 +1098,7 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
 - (void)windowDidResignKey:(NSNotification *)note
 {
     (void)note;
-    [_historySplitter cancelDrag];
+    xui_splitter_cancel(&_view.history_splitter);
     if (xui_cancel_pointer(_ui)) [_canvas setNeedsDisplay:YES];
 }
 
@@ -1393,9 +1389,10 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     _window.contentView = _canvas;
     __weak CoduaHost *weakSelf = self;
     _historySplitter = [[CoduaHistorySplitter alloc] initWithFrame:NSZeroRect];
-    _historySplitter.resizeHistory = ^(CGFloat width) {
+    _historySplitter.splitter = &_view.history_splitter;
+    _historySplitter.dragHistory = ^(xui_point point) {
         CoduaHost *host = weakSelf;
-        if (host && codua_chat_resize_history(&host->_view, host->_ui, width)) [host layoutControls];
+        if (host && codua_chat_drag_history(&host->_view, host->_ui, point)) [host layoutControls];
     };
     [_canvas addSubview:_historySplitter];
 

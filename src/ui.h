@@ -120,6 +120,28 @@ enum { XUI_SCROLLBAR_GUTTER = 12 };
  * logical window coordinates. Returns an empty thumb without overflow. */
 xui_rect xui_vertical_scrollbar_thumb(xui_rect gutter, float content, float viewport, float offset);
 
+typedef enum { XUI_SPLIT_X, XUI_SPLIT_Y } xui_split_axis;
+typedef struct {
+    xui_split_axis axis;
+    float hit_size, first_min, second_min;
+    float drag_offset;
+    bool dragging;
+} xui_splitter;
+
+/* Initialize axis, hit size and pane minimums, leaving drag fields zero.
+ * Positions and dimensions use logical window coordinates. If both minimums
+ * cannot fit, the first pane gets up to its minimum within available space. */
+float xui_splitter_clamp(const xui_splitter *splitter, float requested, float available);
+/* The hit rectangle is centered on the trailing edge of the first pane. */
+xui_rect xui_splitter_bounds(const xui_splitter *splitter, xui_rect first);
+bool xui_splitter_hit(xui_rect bounds, xui_point point);
+bool xui_splitter_begin(xui_splitter *splitter, xui_rect bounds, xui_point point);
+/* Reports the divider coordinate while dragging, even outside the hit
+ * rectangle. Subtract the first pane's origin before clamping its size. */
+bool xui_splitter_move(const xui_splitter *splitter, xui_point point, float *position);
+/* Hosts cancel on release, capture/focus loss or when hiding the divider. */
+void xui_splitter_cancel(xui_splitter *splitter);
+
 /* One UI thread owns a context. Pointer handlers may update widgets. Destroy the
  * context outside callbacks. Renderer callbacks must leave the widget tree alone. */
 xui_ui *xui_create(xui_color background);

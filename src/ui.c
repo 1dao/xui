@@ -300,6 +300,53 @@ xui_rect xui_vertical_scrollbar_thumb(xui_rect gutter, float content, float view
     return (xui_rect){gutter.x + gutter.width - 7, gutter.y + (gutter.height - height) * fraction, 3, height};
 }
 
+float xui_splitter_clamp(const xui_splitter *splitter, float requested, float available)
+{
+    const float total = fmaxf(0, available);
+    const float first_min = fminf(total, fmaxf(0, splitter->first_min));
+    const float first_max = fmaxf(first_min, total - fmaxf(0, splitter->second_min));
+    return fmaxf(first_min, fminf(requested, first_max));
+}
+
+xui_rect xui_splitter_bounds(const xui_splitter *splitter, xui_rect first)
+{
+    if (!(first.width > 0 && first.height > 0 && splitter->hit_size > 0)) return (xui_rect){0};
+    const float size = splitter->hit_size;
+    if (splitter->axis == XUI_SPLIT_Y) {
+        return (xui_rect){first.x, first.y + first.height - size / 2, first.width, size};
+    }
+    return (xui_rect){first.x + first.width - size / 2, first.y, size, first.height};
+}
+
+bool xui_splitter_hit(xui_rect bounds, xui_point point)
+{
+    return point.x >= bounds.x && point.x < bounds.x + bounds.width &&
+        point.y >= bounds.y && point.y < bounds.y + bounds.height;
+}
+
+bool xui_splitter_begin(xui_splitter *splitter, xui_rect bounds, xui_point point)
+{
+    if (splitter->dragging || !xui_splitter_hit(bounds, point)) return false;
+    splitter->drag_offset = splitter->axis == XUI_SPLIT_Y ?
+        point.y - (bounds.y + bounds.height / 2) : point.x - (bounds.x + bounds.width / 2);
+    splitter->dragging = true;
+    return true;
+}
+
+bool xui_splitter_move(const xui_splitter *splitter, xui_point point, float *position)
+{
+    const float axis_position = splitter->axis == XUI_SPLIT_Y ? point.y : point.x;
+    if (!splitter->dragging || !isfinite(axis_position) || !position) return false;
+    *position = axis_position - splitter->drag_offset;
+    return true;
+}
+
+void xui_splitter_cancel(xui_splitter *splitter)
+{
+    splitter->dragging = false;
+    splitter->drag_offset = 0;
+}
+
 static void draw_focus(const xui_renderer *renderer, xui_rect bounds, xui_color color)
 {
     if (bounds.width < 4 || bounds.height < 4) return;

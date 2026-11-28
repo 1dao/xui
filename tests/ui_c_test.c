@@ -249,6 +249,36 @@ static void select_scroll_row(void *context, const char *id, const char *label)
     ++probe->selections;
 }
 
+static void test_splitter(void)
+{
+    xui_splitter splitter = {.axis = XUI_SPLIT_X, .hit_size = 10, .first_min = 40, .second_min = 50};
+    CHECK(xui_splitter_clamp(&splitter, 25, 200) == 40);
+    CHECK(xui_splitter_clamp(&splitter, 180, 200) == 150);
+    CHECK(xui_splitter_clamp(&splitter, 80, 75) == 40);
+    CHECK(xui_splitter_clamp(&splitter, 80, 30) == 30);
+    CHECK(xui_splitter_clamp(&splitter, 80, 0) == 0);
+
+    const xui_rect first = {10, 20, 60, 100};
+    const xui_rect vertical = xui_splitter_bounds(&splitter, first);
+    CHECK(vertical.x == 65 && vertical.y == 20 && vertical.width == 10 && vertical.height == 100);
+    CHECK(!xui_splitter_begin(&splitter, vertical, (xui_point){75, 30}));
+    CHECK(xui_splitter_begin(&splitter, vertical, (xui_point){67, 30}));
+    CHECK(!xui_splitter_begin(&splitter, vertical, (xui_point){72, 30}));
+    float position = 0;
+    CHECK(xui_splitter_move(&splitter, (xui_point){67, 30}, &position) && position == 70);
+    CHECK(xui_splitter_move(&splitter, (xui_point){107, 5}, &position) && position == 110);
+    xui_splitter_cancel(&splitter);
+    CHECK(!xui_splitter_move(&splitter, (xui_point){107, 5}, &position));
+
+    splitter.axis = XUI_SPLIT_Y;
+    const xui_rect horizontal = xui_splitter_bounds(&splitter, first);
+    CHECK(horizontal.x == 10 && horizontal.y == 115 && horizontal.width == 60 && horizontal.height == 10);
+    CHECK(xui_splitter_begin(&splitter, horizontal, (xui_point){30, 123}));
+    CHECK(xui_splitter_move(&splitter, (xui_point){8, 103}, &position) && position == 100);
+    const xui_rect empty = xui_splitter_bounds(&splitter, (xui_rect){0});
+    CHECK(!xui_splitter_hit(empty, (xui_point){0, 0}));
+}
+
 static void test_scrollbar(void)
 {
     xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
@@ -629,6 +659,7 @@ int main(void)
     test_button_shortcut();
     test_input();
     test_pointer_capture();
+    test_splitter();
     test_scrollbar();
     test_text_selection();
     test_folder_row();
