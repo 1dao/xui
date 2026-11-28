@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <exception>
 #include <memory>
 #include <new>
 #include <string>
@@ -61,6 +62,10 @@ void xui_win32_paint_rect(HDC dc, RECT bounds, xui_color fill, xui_color outline
 
 void xui_win32_paint_rounded_rect(HDC dc, RECT bounds, int diameter, xui_color fill, xui_color outline)
 {
+    if (diameter <= 0) {
+        xui_win32_paint_rect(dc, bounds, fill, outline);
+        return;
+    }
     const auto brush = SelectObject(dc, GetStockObject(DC_BRUSH));
     const auto pen = SelectObject(dc, GetStockObject(DC_PEN));
     SetDCBrushColor(dc, xui_win32_color(fill));
@@ -283,6 +288,7 @@ static HRGN popup_region(int width, int height, int inset, UINT dpi, int radius)
 {
     const int diameter = std::max(0, MulDiv(2 * radius, dpi, 96) - 2 * inset);
     // GDI rounded regions leave out the last right and bottom pixels at the nominal bounds.
+    if (!diameter) return CreateRectRgn(inset, inset, width - inset, height - inset);
     return CreateRoundRectRgn(inset, inset, width - inset + 1, height - inset + 1, diameter, diameter);
 }
 
@@ -344,6 +350,176 @@ void xui_win32_repaint_popup_outline(HWND popup, UINT message, WPARAM wparam, LP
     } else if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
         paint_popup_outline(popup, reinterpret_cast<HDC>(wparam), dpi, style);
     }
+}
+
+struct styled_combo {
+    HWND combo, list;
+    xui_win32_combo_style style;
+};
+
+static std::wstring combo_item_text(HWND combo, WPARAM index)
+{
+    const auto length = SendMessageW(combo, CB_GETLBTEXTLEN, index, 0);
+    if (length == CB_ERR) return {};
+    std::wstring label(static_cast<size_t>(length) + 1, L'\0');
+    const auto copied = SendMessageW(combo, CB_GETLBTEXT, index, reinterpret_cast<LPARAM>(label.data()));
+    label.resize(copied == CB_ERR ? 0 : static_cast<size_t>(copied));
+    return label;
+}
+
+static void paint_combo_field(HWND combo, HDC dc, const std::wstring& label, xui_win32_combo_style style)
+{
+    const bool enabled = IsWindowEnabled(combo);
+    const auto text = enabled ? style.text : style.disabled_text;
+    const auto fill = enabled ? style.background : style.disabled_background;
+    const UINT dpi = GetDpiForWindow(combo);
+    RECT bounds{};
+    if (!GetClientRect(combo, &bounds)) return;
+    xui_win32_paint_rect(dc, bounds, style.background, style.background);
+    xui_win32_paint_rounded_rect(dc, bounds, MulDiv(2 * style.radius, dpi, 96), fill, style.outline);
+    const int center_x = bounds.right - MulDiv(12, dpi, 96);
+    const int center_y = bounds.bottom / 2;
+    const int half = MulDiv(4, dpi, 96);
+    xui_win32_paint_chevron(dc, {center_x, center_y}, half, false, text);
+    bounds.left += MulDiv(8, dpi, 96);
+    bounds.right = center_x - 2 * half;
+    xui_win32_paint_control_text(dc, combo, bounds, label.data(), static_cast<int>(label.size()), text, DT_LEFT);
+}
+
+static LRESULT CALLBACK combo_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM lparam,
+                                         UINT_PTR id, DWORD_PTR context)
+{
+    auto& state = *reinterpret_cast<styled_combo*>(context);
+    if (message == WM_NCDESTROY) {
+        state.list = nullptr;
+        RemoveWindowSubclass(list, combo_list_proc, id);
+        return DefSubclassProc(list, message, wparam, lparam);
+    }
+    const auto style = state.style;
+    const HWND combo = state.combo;
+    const UINT dpi = GetDpiForWindow(combo);
+    if (message == WM_ERASEBKGND) {
+        RECT bounds{};
+        GetClientRect(list, &bounds);
+        xui_win32_paint_rect(reinterpret_cast<HDC>(wparam), bounds, style.background, style.background);
+        return 1;
+    }
+    if (message == WM_WINDOWPOSCHANGING)
+        xui_win32_fit_dropdown(list, combo, GetParent(combo), reinterpret_cast<WINDOWPOS*>(lparam));
+    const auto result = DefSubclassProc(list, message, wparam, lparam);
+    if (message == WM_WINDOWPOSCHANGED && IsWindow(list)) {
+        const auto& position = *reinterpret_cast<const WINDOWPOS*>(lparam);
+        if (position.flags & SWP_SHOWWINDOW) xui_win32_round_popup(list, dpi, style.radius);
+        else if (position.flags & SWP_HIDEWINDOW) SetWindowRgn(list, nullptr, FALSE);
+    }
+    xui_win32_repaint_popup_outline(list, message, wparam, lparam, dpi,
+        {style.radius, style.background, style.outline});
+    return result;
+}
+
+static LRESULT CALLBACK combo_field_proc(HWND combo, UINT message, WPARAM wparam, LPARAM lparam,
+                                          UINT_PTR id, DWORD_PTR context)
+{
+    auto* state = reinterpret_cast<styled_combo*>(context);
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(combo, combo_field_proc, id);
+        if (state->list) RemoveWindowSubclass(state->list, combo_list_proc, id);
+        delete state;
+        return DefSubclassProc(combo, message, wparam, lparam);
+    }
+    if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_PAINT || message == WM_PRINTCLIENT) {
+        try {
+            const auto style = state->style;
+            const auto label = combo_item_text(combo, SendMessageW(combo, CB_GETCURSEL, 0, 0));
+            if (message == WM_PAINT) {
+                PAINTSTRUCT paint{};
+                paint_combo_field(combo, BeginPaint(combo, &paint), label, style);
+                EndPaint(combo, &paint);
+            } else {
+                paint_combo_field(combo, reinterpret_cast<HDC>(wparam), label, style);
+            }
+            return 0;
+        } catch (const std::exception&) {
+            return DefSubclassProc(combo, message, wparam, lparam);
+        }
+    }
+    const auto result = DefSubclassProc(combo, message, wparam, lparam);
+    if (message == CB_SETCURSEL || message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_ENABLE)
+        InvalidateRect(combo, nullptr, FALSE);
+    return result;
+}
+
+bool xui_win32_attach_combo(HWND combo, xui_win32_combo_style style)
+{
+    if (GetWindowThreadProcessId(combo, nullptr) != GetCurrentThreadId() ||
+        style.radius < 0 || style.radius > INT_MAX / 2) return false;
+    DWORD_PTR context = 0;
+    if (GetWindowSubclass(combo, combo_field_proc, 0, &context)) {
+        auto& state = *reinterpret_cast<styled_combo*>(context);
+        state.style = style;
+        InvalidateRect(combo, nullptr, FALSE);
+        const HWND list = state.list;
+        if (IsWindowVisible(list)) {
+            xui_win32_round_popup(list, GetDpiForWindow(combo), style.radius);
+            RedrawWindow(list, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
+        }
+        return true;
+    }
+
+    const auto flags = GetWindowLongPtrW(combo, GWL_STYLE);
+    const auto required = CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
+    if ((flags & (required | CBS_OWNERDRAWVARIABLE)) != required) return false;
+    COMBOBOXINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetComboBoxInfo(combo, &info) || !info.hwndList) return false;
+    auto state = std::unique_ptr<styled_combo>(new (std::nothrow) styled_combo{combo, info.hwndList, style});
+    if (!state) return false;
+    context = reinterpret_cast<DWORD_PTR>(state.get());
+    if (!SetWindowSubclass(combo, combo_field_proc, 0, context)) return false;
+    if (!SetWindowSubclass(info.hwndList, combo_list_proc, 0, context)) {
+        RemoveWindowSubclass(combo, combo_field_proc, 0);
+        return false;
+    }
+    state.release();
+    InvalidateRect(combo, nullptr, FALSE);
+    return true;
+}
+
+bool xui_win32_paint_combo_item(const DRAWITEMSTRUCT* item)
+{
+    DWORD_PTR context = 0;
+    if (!item || item->CtlType != ODT_COMBOBOX || !item->hDC ||
+        !GetWindowSubclass(item->hwndItem, combo_field_proc, 0, &context)) return false;
+    const auto state = *reinterpret_cast<const styled_combo*>(context);
+    std::wstring label;
+    if (item->itemID != static_cast<UINT>(-1)) {
+        try { label = combo_item_text(state.combo, item->itemID); }
+        catch (const std::exception&) { return false; }
+    }
+    const auto& style = state.style;
+    const bool enabled = IsWindowEnabled(state.combo) && !(item->itemState & ODS_DISABLED);
+    const bool field = (item->itemState & ODS_COMBOBOXEDIT) != 0;
+    const bool selected = !field && (item->itemState & ODS_SELECTED);
+    const auto fill = selected ? style.selection : style.background;
+    const auto outline = !field && (item->itemState & ODS_FOCUS) ? style.focus : fill;
+    const UINT dpi = GetDpiForWindow(state.combo);
+    const int saved = SaveDC(item->hDC);
+    if (saved && !field) xui_win32_clip_popup_client(state.list, item->hDC, dpi, style.radius);
+    if (selected) {
+        xui_win32_paint_rect(item->hDC, item->rcItem, style.background, style.background);
+        RECT highlight = item->rcItem;
+        InflateRect(&highlight, -MulDiv(3, dpi, 96), -MulDiv(2, dpi, 96));
+        xui_win32_paint_rounded_rect(item->hDC, highlight, MulDiv(2 * style.radius, dpi, 96), fill, outline);
+    } else {
+        xui_win32_paint_rect(item->hDC, item->rcItem, fill, outline);
+    }
+    RECT text = item->rcItem;
+    text.left += MulDiv(field ? 6 : 8, dpi, 96);
+    xui_win32_paint_control_text(item->hDC, state.combo, text, label.data(), static_cast<int>(label.size()),
+        enabled ? style.text : style.disabled_text, DT_LEFT);
+    if (saved) RestoreDC(item->hDC, saved);
+    return true;
 }
 
 struct popup_menu {

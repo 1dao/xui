@@ -204,98 +204,11 @@ xui_win32_edit_frame sidebar_edit_frame(const codua_chat_palette& colors)
     return {colors.sidebar, colors.sidebar, colors.outline};
 }
 
-std::wstring model_label(HWND combo, WPARAM index)
+xui_win32_combo_style model_combo_style(const codua_chat_palette& colors)
 {
-    const auto length = SendMessageW(combo, CB_GETLBTEXTLEN, index, 0);
-    if (length == CB_ERR) return {};
-    std::wstring text(static_cast<size_t>(length) + 1, L'\0');
-    const auto copied = SendMessageW(combo, CB_GETLBTEXT, index, reinterpret_cast<LPARAM>(text.data()));
-    text.resize(copied == CB_ERR ? 0 : static_cast<size_t>(copied));
-    return text;
-}
-
-void paint_model_field(HWND combo, HDC dc, std::wstring_view label, const codua_chat_palette& colors)
-{
-    const bool enabled = IsWindowEnabled(combo);
-    const auto text = enabled ? colors.theme.tree.text : colors.disabled;
-    const UINT dpi = GetDpiForWindow(combo);
-    RECT bounds{};
-    GetClientRect(combo, &bounds);
-    const auto fill = enabled ? colors.field : colors.sidebar;
-    xui_win32_paint_rect(dc, bounds, colors.field, colors.field);
-    xui_win32_paint_rounded_rect(dc, bounds, MulDiv(12, dpi, 96), fill, colors.outline);
-    const int center_x = bounds.right - MulDiv(12, dpi, 96);
-    const int center_y = bounds.bottom / 2;
-    const int half = MulDiv(4, dpi, 96);
-    xui_win32_paint_chevron(dc, {center_x, center_y}, half, false, text);
-    bounds.left += MulDiv(8, dpi, 96);
-    bounds.right = center_x - 2 * half;
-    paint_control_text(dc, combo, bounds, label, text, DT_LEFT);
-}
-
-struct ModelListContext {
-    HWND combo;
-    HWND list;
-    const codua_chat_palette* colors;
-};
-
-LRESULT CALLBACK model_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM lparam,
-                                 UINT_PTR id, DWORD_PTR context)
-{
-    const auto& model_list = *reinterpret_cast<const ModelListContext*>(context);
-    const HWND combo = model_list.combo;
-    if (message == WM_NCDESTROY) RemoveWindowSubclass(list, model_list_proc, id);
-    const auto& colors = *model_list.colors;
-    if (message == WM_ERASEBKGND) {
-        RECT bounds{};
-        GetClientRect(list, &bounds);
-        const auto dc = reinterpret_cast<HDC>(wparam);
-        xui_win32_paint_rect(dc, bounds, colors.field, colors.field);
-        return 1;
-    }
-    if (message == WM_WINDOWPOSCHANGING) {
-        xui_win32_fit_dropdown(list, combo, GetParent(combo), reinterpret_cast<WINDOWPOS*>(lparam));
-    }
-    const auto result = DefSubclassProc(list, message, wparam, lparam);
-    if (message == WM_WINDOWPOSCHANGED) {
-        const auto& position = *reinterpret_cast<const WINDOWPOS*>(lparam);
-        if (position.flags & SWP_SHOWWINDOW) {
-            xui_win32_round_popup(list, GetDpiForWindow(combo), popup_radius);
-        } else if (position.flags & SWP_HIDEWINDOW) {
-            SetWindowRgn(list, nullptr, FALSE);
-        }
-    }
-    xui_win32_repaint_popup_outline(list, message, wparam, lparam, GetDpiForWindow(combo),
-        {popup_radius, colors.field, colors.outline});
-    return result;
-}
-
-LRESULT CALLBACK model_field_proc(HWND combo, UINT message, WPARAM wparam, LPARAM lparam,
-                                  UINT_PTR id, DWORD_PTR context)
-{
-    if (message == WM_NCDESTROY) RemoveWindowSubclass(combo, model_field_proc, id);
-    if (message == WM_ERASEBKGND) return 1;
-    if (message == WM_PAINT || message == WM_PRINTCLIENT) {
-        try {
-            const auto label = model_label(combo, SendMessageW(combo, CB_GETCURSEL, 0, 0));
-            const auto& colors = *reinterpret_cast<const codua_chat_palette*>(context);
-            if (message == WM_PAINT) {
-                PAINTSTRUCT paint{};
-                paint_model_field(combo, BeginPaint(combo, &paint), label, colors);
-                EndPaint(combo, &paint);
-            } else {
-                paint_model_field(combo, reinterpret_cast<HDC>(wparam), label, colors);
-            }
-            return 0;
-        } catch (const std::bad_alloc&) {
-            return DefSubclassProc(combo, message, wparam, lparam);
-        }
-    }
-    const auto result = DefSubclassProc(combo, message, wparam, lparam);
-    if (message == CB_SETCURSEL || message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_ENABLE) {
-        InvalidateRect(combo, nullptr, FALSE);
-    }
-    return result;
+    const auto& tree = colors.theme.tree;
+    return {colors.field, colors.sidebar, colors.outline, tree.text, colors.disabled,
+        tree.selected, tree.indicator, popup_radius};
 }
 
 std::wstring wide_text(std::string_view utf8)
@@ -735,6 +648,52 @@ public:
         run_capture_self_test();
         verify_native_slot();
         verify_native_form();
+        verify_native_combos();
+    }
+
+    void verify_native_combos()
+    {
+        const auto create = [&] {
+            return CreateWindowExW(0, L"COMBOBOX", nullptr,
+                WS_CHILD | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS,
+                10, 10, 120, 100, window_, nullptr, GetModuleHandleW(nullptr), nullptr);
+        };
+        const HWND first = create(), second = create();
+        verify(first && second, "Could not create combo boxes for the test");
+        const HDC screen = GetDC(window_);
+        const HDC dc = CreateCompatibleDC(screen);
+        const HBITMAP bitmap = CreateCompatibleBitmap(screen, 80, 30);
+        ReleaseDC(window_, screen);
+        verify(dc && bitmap, "Could not create a combo box drawing surface");
+        const auto previous = SelectObject(dc, bitmap);
+        DRAWITEMSTRUCT row{};
+        row.CtlType = ODT_COMBOBOX;
+        row.itemID = static_cast<UINT>(-1);
+        row.itemState = ODS_SELECTED;
+        row.hDC = dc;
+        row.rcItem = {0, 0, 80, 30};
+        const auto paint = [&](HWND combo) {
+            row.hwndItem = combo;
+            return xui_win32_paint_combo_item(&row);
+        };
+        auto light = model_combo_style(*codua_chat_colors(CODUA_THEME_LIGHT));
+        const auto dark = model_combo_style(*codua_chat_colors(CODUA_THEME_DARK));
+        const auto pixel = [&] { return GetPixel(dc, 40, 15); };
+        verify(xui_win32_attach_combo(first, light) && !paint(second) &&
+            xui_win32_attach_combo(second, dark), "Only attached combo boxes should use the shared painter");
+        verify(paint(first) && pixel() == xui_win32_color(light.selection) &&
+            paint(second) && pixel() == xui_win32_color(dark.selection), "Combo boxes must own independent styles");
+        light.selection = {10, 120, 30, 255};
+        light.radius = 0;
+        verify(xui_win32_attach_combo(first, light) && paint(first) && pixel() == xui_win32_color(light.selection),
+            "Reattaching a combo box must update its style");
+        DestroyWindow(first);
+        verify(paint(second) && pixel() == xui_win32_color(dark.selection),
+            "Destroying one combo box must leave the other's style valid");
+        DestroyWindow(second);
+        SelectObject(dc, previous);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
     }
 
     void verify_native_form()
@@ -845,8 +804,7 @@ public:
             verify_rounded_chat_menu([this] { SendMessageW(controls_[CODUA_CLASSIC_MENU], BM_CLICK, 0, 0); });
             verify_rounded_chat_menu([this] { choose_chat_theme(); });
         }
-        verify(control_text(controls_[CODUA_CLASSIC_TAB]) == model_label(controls_[CODUA_MODELS],
-            SendMessageW(controls_[CODUA_MODELS], CB_GETCURSEL, 0, 0)), "The active tab must display the selected model");
+        verify(control_text(controls_[CODUA_CLASSIC_TAB]) == control_text(controls_[CODUA_MODELS]), "The active tab must display the selected model");
         SendMessageW(controls_[CODUA_CLASSIC_SIDEBAR], BM_CLICK, 0, 0);
         verify(!sidebar_visible_ && !(GetWindowLongW(controls_[CODUA_SEARCH], GWL_STYLE) & WS_VISIBLE),
             "The title bar button must hide the history sidebar");
@@ -1042,7 +1000,7 @@ private:
             return DefWindowProcW(window_, message, wparam, lparam);
         case WM_DRAWITEM: {
             const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lparam);
-            if (field_brush_ && paint_chat_control(item)) return TRUE;
+            if (xui_win32_paint_combo_item(&item) || (field_brush_ && paint_chat_control(item))) return TRUE;
             return DefWindowProcW(window_, message, wparam, lparam);
         }
         case WM_MEASUREITEM: {
@@ -1401,7 +1359,7 @@ private:
     void sync_model_tab()
     {
         const HWND model = controls_[CODUA_MODELS];
-        auto name = model_label(model, SendMessageW(model, CB_GETCURSEL, 0, 0));
+        auto name = control_text(model);
         if (name.empty()) name = L"选择模型";
         SetWindowTextW(controls_[CODUA_CLASSIC_TAB], name.c_str());
         InvalidateRect(controls_[CODUA_CLASSIC_TAB], nullptr, FALSE);
@@ -2041,53 +1999,29 @@ private:
 
     bool paint_chat_control(const DRAWITEMSTRUCT& item) const
     {
-        if (item.CtlType != ODT_BUTTON && item.CtlType != ODT_COMBOBOX) return false;
+        if (item.CtlType != ODT_BUTTON) return false;
         const auto& colors = colors_;
         const bool enabled = IsWindowEnabled(item.hwndItem) && !(item.itemState & ODS_DISABLED);
         const bool focused = (item.itemState & ODS_FOCUS) != 0;
         RECT label_bounds = item.rcItem;
         const int saved = SaveDC(item.hDC);
-        if (item.CtlType == ODT_BUTTON) {
-            if (paint_classic_button(item)) {
-                if (saved) RestoreDC(item.hDC, saved);
-                return true;
-            }
-            const auto& action = colors.theme.button;
-            const bool primary = item.hwndItem == controls_[CODUA_SEND] || item.hwndItem == controls_[CODUA_RENAME_SAVE];
-            const bool pressed = (item.itemState & ODS_SELECTED) != 0;
-            const bool starter = item.hwndItem == controls_[CODUA_START_PROJECT] ||
-                item.hwndItem == controls_[CODUA_START_FEATURE] || item.hwndItem == controls_[CODUA_START_DEBUG];
-            const auto fill = !enabled ? colors.sidebar :
-                primary ? (pressed ? action.pressed : action.normal) :
-                pressed ? colors.theme.tree.selected : starter ? colors.theme.tree.hover : colors.field;
-            xui_win32_paint_rect(item.hDC, item.rcItem, fill,
-                focused ? colors.theme.tree.indicator : primary && enabled ? fill : colors.outline);
-            InflateRect(&label_bounds, -4, 0);
-            paint_control_text(item.hDC, item.hwndItem, label_bounds, control_text(item.hwndItem),
-                enabled ? (primary ? action.text : colors.theme.tree.text) : colors.disabled, DT_CENTER);
-        } else {
-            const bool field = (item.itemState & ODS_COMBOBOXEDIT) != 0;
-            const bool selected = !field && (item.itemState & ODS_SELECTED);
-            const auto fill = selected ? colors.theme.tree.selected : colors.field;
-            const auto outline = !field && focused ? colors.theme.tree.indicator : fill;
-            const auto dpi = GetDpiForWindow(item.hwndItem);
-            if (saved && !field) {
-                xui_win32_clip_popup_client(model_list_.list, item.hDC, dpi, popup_radius);
-            }
-            if (selected) {
-                xui_win32_paint_rect(item.hDC, item.rcItem, colors.field, colors.field);
-                RECT highlight = item.rcItem;
-                InflateRect(&highlight, -MulDiv(3, dpi, 96), -MulDiv(2, dpi, 96));
-                xui_win32_paint_rounded_rect(item.hDC, highlight, MulDiv(12, dpi, 96), fill, outline);
-            } else {
-                xui_win32_paint_rect(item.hDC, item.rcItem, fill, outline);
-            }
-            label_bounds.left += MulDiv(field ? 6 : 8, dpi, 96);
-            if (item.itemID != static_cast<UINT>(-1)) {
-                paint_control_text(item.hDC, item.hwndItem, label_bounds, model_label(item.hwndItem, item.itemID),
-                    enabled ? colors.theme.tree.text : colors.disabled, DT_LEFT);
-            }
+        if (paint_classic_button(item)) {
+            if (saved) RestoreDC(item.hDC, saved);
+            return true;
         }
+        const auto& action = colors.theme.button;
+        const bool primary = item.hwndItem == controls_[CODUA_SEND] || item.hwndItem == controls_[CODUA_RENAME_SAVE];
+        const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+        const bool starter = item.hwndItem == controls_[CODUA_START_PROJECT] ||
+            item.hwndItem == controls_[CODUA_START_FEATURE] || item.hwndItem == controls_[CODUA_START_DEBUG];
+        const auto fill = !enabled ? colors.sidebar :
+            primary ? (pressed ? action.pressed : action.normal) :
+            pressed ? colors.theme.tree.selected : starter ? colors.theme.tree.hover : colors.field;
+        xui_win32_paint_rect(item.hDC, item.rcItem, fill,
+            focused ? colors.theme.tree.indicator : primary && enabled ? fill : colors.outline);
+        InflateRect(&label_bounds, -4, 0);
+        paint_control_text(item.hDC, item.hwndItem, label_bounds, control_text(item.hwndItem),
+            enabled ? (primary ? action.text : colors.theme.tree.text) : colors.disabled, DT_CENTER);
         if (saved) RestoreDC(item.hDC, saved);
         return true;
     }
@@ -2132,14 +2066,7 @@ private:
             verify(xui_win32_attach_close_button(control), "Could not configure the window close button");
         }
         if (spec.kind == CODUA_CHOICES) {
-            verify(SetWindowSubclass(control, model_field_proc, 0, reinterpret_cast<DWORD_PTR>(&colors_)),
-                "Could not style the model field");
-            COMBOBOXINFO info{};
-            info.cbSize = sizeof(info);
-            verify(GetComboBoxInfo(control, &info), "Could not find the model list");
-            model_list_ = {control, info.hwndList, &colors_};
-            verify(SetWindowSubclass(info.hwndList, model_list_proc, 0, reinterpret_cast<DWORD_PTR>(&model_list_)),
-                "Could not place the model list");
+            verify(xui_win32_attach_combo(control, model_combo_style(colors_)), "Could not style the model selector");
         }
         if (spec.kind == CODUA_FIELD || spec.kind == CODUA_MULTILINE) {
             verify(SetWindowSubclass(control, chat_edit_proc, 0, reinterpret_cast<DWORD_PTR>(this)),
@@ -2280,6 +2207,9 @@ private:
         search_brush_ = search_brush;
         theme_ = theme;
         colors_ = colors;
+        if (const HWND model = controls_[CODUA_MODELS]) {
+            verify(xui_win32_attach_combo(model, model_combo_style(colors)), "Could not update the model selector style");
+        }
         xui_win32_edit_set_frame(controls_[CODUA_SEARCH], sidebar_edit_frame(colors));
         xui_win32_edit_set_frame(controls_[CODUA_RENAME], {colors.background, colors.field, colors.outline});
         apply_inspector_theme();
@@ -3502,7 +3432,6 @@ private:
     codua_chat_theme theme_ = CODUA_THEME_DARK;
     codua_chat_palette colors_ = *codua_chat_colors(CODUA_THEME_DARK);
     std::array<PaletteOverrides, CODUA_THEME_COUNT> palette_overrides_{};
-    ModelListContext model_list_{};
     bool welcome_visible_ = false;
     bool sidebar_visible_ = true;
     Inspector inspector_ = Inspector::closed;

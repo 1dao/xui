@@ -77,6 +77,18 @@ void xui_win32_repaint_popup_outline(HWND popup, UINT message, WPARAM wparam, LP
                                      xui_win32_popup_style style);
 
 typedef struct {
+    xui_color background, disabled_background, outline, text, disabled_text, selection, focus;
+    int radius; /* Logical pixels at 96 DPI. */
+} xui_win32_combo_style;
+
+/* Attach on the owning thread to a native combo box created with
+ * CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS. Reattaching
+ * updates the copied style. The combo box owns the attachment. */
+bool xui_win32_attach_combo(HWND combo, xui_win32_combo_style style);
+/* Forward the parent's WM_DRAWITEM. Returns false for unattached controls. */
+bool xui_win32_paint_combo_item(const DRAWITEMSTRUCT *item);
+
+typedef struct {
     UINT command;
     const wchar_t *label;
     bool checked;
