@@ -31,6 +31,8 @@ void codua_chat_packet_dispose(codua_chat_packet *packet)
     free(packet->catalog.profiles);
     free(packet->catalog.rows);
     free(packet->rows);
+    for (size_t i = 0; i < packet->reply.row_count; ++i) free((void *)packet->styles[i].bold);
+    free(packet->styles);
     free(packet->row_ids);
     free(packet->storage);
     *packet = (codua_chat_packet){0};
@@ -56,7 +58,7 @@ static bool is_line(const char *line, const char *expected)
     return line && strcmp(line, expected) == 0;
 }
 
-static bool unescape_user_text(char *text)
+static bool unescape_text(char *text, bool allow_tabs)
 {
     char *out = text;
     for (const char *in = text; *in; ++in) {
@@ -66,6 +68,8 @@ static bool unescape_user_text(char *text)
             *out++ = '\n';
         } else if (*in == '\\') {
             *out++ = '\\';
+        } else if (*in == 't' && allow_tabs) {
+            *out++ = '\t';
         } else {
             return false;
         }
@@ -83,6 +87,62 @@ static void *grow_array(void *items, size_t count, size_t *capacity, size_t elem
     void *grown = realloc(items, size * element_size);
     if (grown) *capacity = size;
     return grown;
+}
+
+static bool read_offset(const char **rest, size_t *value)
+{
+    const char *p = *rest;
+    if (*p < '0' || *p > '9') return false;
+    size_t n = 0;
+    do {
+        const unsigned digit = (unsigned)(*p++ - '0');
+        if (n > (SIZE_MAX - digit) / 10) return false;
+        n = n * 10 + digit;
+    } while (*p >= '0' && *p <= '9');
+    *rest = p;
+    *value = n;
+    return true;
+}
+
+static codua_chat_packet_result read_markdown(char **label, xui_text_style *style)
+{
+    static const char *const kinds[] = {"paragraph", "heading", "list", "quote", "rule", "code"};
+    char *fields = *label;
+    const char *kind = take_field(&fields, '\t');
+    const char *heading = take_field(&fields, '\t');
+    char *language = take_field(&fields, '\t');
+    const char *ranges = take_field(&fields, '\t');
+    if (!fields || !unescape_text(fields, true) || !unescape_text(language, false) ||
+        strchr(language, '\n') || strchr(fields, '\r') || strchr(language, '\r')) return CODUA_CHAT_PACKET_INVALID;
+    size_t i = 0;
+    while (i < sizeof(kinds) / sizeof(*kinds) && strcmp(kind, kinds[i]) != 0) ++i;
+    if (i == sizeof(kinds) / sizeof(*kinds) || heading[0] < '0' || heading[0] > '6' || heading[1] ||
+        ((i == XUI_TEXT_HEADING) != (heading[0] != '0')) || (i != XUI_TEXT_CODE && *language)) {
+        return CODUA_CHAT_PACKET_INVALID;
+    }
+    if ((i == XUI_TEXT_CODE || i == XUI_TEXT_RULE) && *ranges) return CODUA_CHAT_PACKET_INVALID;
+    if (i == XUI_TEXT_RULE && *fields) return CODUA_CHAT_PACKET_INVALID;
+    const size_t length = strlen(fields);
+    size_t capacity = 0, previous_end = 0;
+    while (*ranges) {
+        xui_text_span span;
+        if (!read_offset(&ranges, &span.start) || *ranges++ != ':' || !read_offset(&ranges, &span.end) ||
+            span.start < previous_end || span.start >= span.end || span.end > length ||
+            ((unsigned char)fields[span.start] & 0xc0) == 0x80 ||
+            ((unsigned char)fields[span.end] & 0xc0) == 0x80 ||
+            (*ranges && (*ranges != ',' || !ranges[1]))) return CODUA_CHAT_PACKET_INVALID;
+        xui_text_span *spans = grow_array((void *)style->bold, style->bold_count, &capacity, sizeof(*spans));
+        if (!spans) return CODUA_CHAT_PACKET_NO_MEMORY;
+        style->bold = spans;
+        spans[style->bold_count++] = span;
+        previous_end = span.end;
+        if (*ranges) ++ranges;
+    }
+    style->kind = (xui_text_block_kind)i;
+    style->heading = (unsigned)(heading[0] - '0');
+    style->language = i == XUI_TEXT_CODE ? (*language ? language : "代码") : NULL;
+    *label = fields;
+    return CODUA_CHAT_PACKET_OK;
 }
 
 static codua_chat_packet_result read_catalog(char **rest, bool embedded, codua_chat_catalog *catalog)
@@ -144,14 +204,14 @@ static codua_chat_packet_result read_preview(char *rest, const char *expected_to
     reply->title = title + 2;
     reply->status = status + 2;
 
-    size_t row_capacity = 0;
+    size_t row_capacity = 0, style_capacity = 0;
     char *label_end = NULL;
     char *line = next_line(&rest);
     if (line && strncmp(line, "W\t", 2) == 0) {
         packet->workspace = line + 2;
         line = next_line(&rest);
     }
-    while (line && (line[0] == 'L' || line[0] == 'C' || line[0] == 'U') && line[1] == '\t') {
+    while (line && (line[0] == 'L' || line[0] == 'C' || line[0] == 'U' || line[0] == 'M') && line[1] == '\t') {
         char *label = line + 2;
         const size_t length = strlen(label);
         if (line[0] == 'C') {
@@ -160,13 +220,23 @@ static codua_chat_packet_result read_preview(char *rest, const char *expected_to
             memmove(label_end, label, length + 1);
             label_end += length;
         } else {
-            xui_tree_node *rows = grow_array(packet->rows, reply->row_count, &row_capacity, sizeof(*rows));
+            const size_t index = reply->row_count;
+            xui_tree_node *rows = grow_array(packet->rows, index, &row_capacity, sizeof(*rows));
             if (!rows) return CODUA_CHAT_PACKET_NO_MEMORY;
             packet->rows = rows;
+            xui_text_style *styles = grow_array(packet->styles, index, &style_capacity, sizeof(*styles));
+            if (!styles) return CODUA_CHAT_PACKET_NO_MEMORY;
+            packet->styles = styles;
+            styles[index] = (xui_text_style){0};
+            ++reply->row_count;
             const bool user = line[0] == 'U';
-            if (user && !unescape_user_text(label)) return CODUA_CHAT_PACKET_INVALID;
-            packet->rows[reply->row_count++] = (xui_tree_node){user ? "u" : NULL, label, 0, false};
-            label_end = user ? NULL : label + length;
+            if (user && !unescape_text(label, false)) return CODUA_CHAT_PACKET_INVALID;
+            if (line[0] == 'M') {
+                const codua_chat_packet_result result = read_markdown(&label, &styles[index]);
+                if (result != CODUA_CHAT_PACKET_OK) return result;
+            }
+            packet->rows[index] = (xui_tree_node){user ? "u" : NULL, label, 0, false};
+            label_end = line[0] == 'L' ? label + length : NULL;
         }
         line = next_line(&rest);
     }
@@ -193,6 +263,7 @@ static codua_chat_packet_result read_preview(char *rest, const char *expected_to
         }
     }
     reply->rows = packet->rows;
+    reply->styles = packet->styles;
     return CODUA_CHAT_PACKET_OK;
 }
 

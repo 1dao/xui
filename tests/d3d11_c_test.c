@@ -70,6 +70,42 @@ static void test_wrapped_text(xui_d3d11_renderer *renderer)
     xui_destroy(ui);
 }
 
+static void test_styled_text(xui_d3d11_renderer *renderer)
+{
+    const xui_text_layout layout = xui_d3d11_wrapped_text_layout(renderer);
+    const char mixed[] = "A中😀Z";
+    const xui_text_span bold_run = {1, 8};
+    const xui_text_style bold = {.bold = &bold_run, .bold_count = 1};
+    const xui_rect line = {12, 8, 180, 32};
+    xui_rect emoji = {0};
+    CHECK(layout.styled.range(renderer, mixed, 16, line, 4, 8, record_rect, &emoji, &bold));
+    CHECK(emoji.width > 0 && emoji.height > 0);
+    size_t offset = 0;
+    CHECK(layout.styled.hit(renderer, mixed, 16, line,
+        (xui_point){emoji.x + emoji.width / 4, emoji.y + emoji.height / 2}, &offset, &bold) && offset == 4);
+    CHECK(layout.styled.hit(renderer, mixed, 16, line,
+        (xui_point){emoji.x + emoji.width * 0.75f, emoji.y + emoji.height / 2}, &offset, &bold) && offset == 8);
+
+    const char heading_text[] = "Native markup changes wrapping";
+    const xui_tree_node row = {"heading", heading_text, 0, false};
+    const xui_text_style heading = {.kind = XUI_TEXT_HEADING, .heading = 1};
+    xui_ui *ui = xui_create((xui_color){12, 18, 24, 255});
+    CHECK(ui);
+    const xui_tree_style style = xui_get_theme(ui).tree;
+    const float width = layout.width(renderer, heading_text, style.text_size) + 2;
+    const float height = fmaxf(style.row_height, layout.height(renderer, heading_text, style.text_size, width));
+    xui_resize(ui, 640, 240);
+    const xui_widget_id tree = xui_add_tree(ui, XUI_ROOT, (xui_rect){0, 0, width + 36, height},
+        &row, 1, NULL, NULL, NULL);
+    CHECK(tree != XUI_INVALID_WIDGET && xui_tree_set_text_layout(ui, tree, &layout));
+    CHECK(xui_tree_at_end(ui, tree));
+    CHECK(xui_set_tree_styled_nodes(ui, tree, &row, 1, &heading, false, false));
+    CHECK(!xui_tree_at_end(ui, tree));
+    CHECK(xui_set_bounds(ui, tree, (xui_rect){0, 0, width + 36, 240}));
+    CHECK(xui_tree_at_end(ui, tree));
+    xui_destroy(ui);
+}
+
 int main(void)
 {
     ID3D11Device *device = NULL;
@@ -109,6 +145,7 @@ int main(void)
     CHECK(geometry.hit(geometry.context, mixed, 16, line,
         (xui_point){emoji.x + emoji.width * 0.75f, emoji.y + emoji.height / 2}, &offset) && offset == 8);
     test_wrapped_text(renderer);
+    test_styled_text(renderer);
     const uint8_t pixels[] = {255, 0, 0, 255, 0, 255, 0, 255};
     xui_texture texture = NULL;
     CHECK(FAILED(xui_d3d11_create_texture(renderer, pixels, 4, 2, 1, 8, &texture)) && !texture);

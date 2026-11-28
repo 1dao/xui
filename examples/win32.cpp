@@ -661,7 +661,7 @@ public:
             verify(xui_tree_set_text_layout(ui_.native_handle(), chat_.transcript, &layout),
                 "Could not enable transcript wrapping and selection");
             std::ofstream wrap(history_wrap_path_, std::ios::binary);
-            wrap << "user-bubbles\n";
+            wrap << "user-bubbles\nmarkdown-blocks\n";
             wrap.close();
             verify(static_cast<bool>(wrap), "Could not advertise transcript wrapping support");
         }
@@ -2517,6 +2517,8 @@ private:
             last_stream_ = std::move(bytes);
             InvalidateRect(window_, nullptr, FALSE);
             if (chat_test_ && !test_stream_seen_ && last_stream_.find("模拟流式片段") != std::string::npos) {
+                verify_markdown_preview(reply);
+                UpdateWindow(window_);
                 const auto log = settings_request(settings_port_, settings_route_, {L"logs"});
                 verify(log.size() == 6 && log[1] == L"pending" && log[2] == L"2" && log[4] == L"1",
                     "API requests must appear in newest-first order while streaming");
@@ -2546,6 +2548,24 @@ private:
             verify_history_preview(reply);
         }
         return true;
+    }
+
+    static void verify_markdown_preview(const codua_chat_reply& reply)
+    {
+        for (size_t i = 0; i + 3 < reply.row_count; ++i) {
+            if (std::string_view(reply.rows[i].label) != "模拟流式片段") continue;
+            const auto* styles = reply.styles + i;
+            verify(styles[0].kind == XUI_TEXT_HEADING && styles[0].heading == 2,
+                "The streamed heading must keep its level");
+            verify(std::string_view(reply.rows[i + 1].label) == "A 中😀" && styles[1].bold_count == 1 &&
+                styles[1].bold[0].start == 2 && styles[1].bold[0].end == 9,
+                "Chinese text and emoji must retain the bold byte range");
+            verify(styles[3].kind == XUI_TEXT_CODE && std::string_view(styles[3].language) == "lua" &&
+                std::string_view(reply.rows[i + 3].label) == "\tlocal 中文 =  1\n\n  return 中文",
+                "An unclosed code fence must preserve whitespace in the original code");
+            return;
+        }
+        verify(false, "The transcript must contain the Markdown fixture");
     }
 
     void verify_transcript_copy(const codua_chat_reply& reply)
@@ -2834,6 +2854,7 @@ private:
             const unsigned flags = codua_chat_history_flags(history_.get(), state.current_id);
             if (test_chat_stage_ == 1) {
                 ++test_chat_stage_;
+                verify_markdown_preview(reply);
                 verify(test_stream_seen_ && kind == CODUA_CHAT_SENT && status.find("已停止") != std::string_view::npos,
                     "The streamed turn did not stop and finish correctly");
                 verify(control_text(controls_[CODUA_EDITOR]).empty(), "The streamed turn did not clear the composer");
@@ -2859,6 +2880,7 @@ private:
             }
             if (test_chat_stage_ == 2) {
                 ++test_chat_stage_;
+                verify_markdown_preview(reply);
                 verify(std::string_view(state.title) == "重命名后的离线会话", "Rename did not update the title");
                 chat_request(CODUA_CHAT_PIN);
                 return;

@@ -72,12 +72,38 @@ typedef struct {
                   xui_text_rect_fn emit, void *emit_context);
 } xui_text_geometry;
 
+typedef enum {
+    XUI_TEXT_PARAGRAPH, XUI_TEXT_HEADING, XUI_TEXT_LIST, XUI_TEXT_QUOTE, XUI_TEXT_RULE, XUI_TEXT_CODE
+} xui_text_block_kind;
+
+/* Half-open UTF-8 byte range in the displayed text. */
+typedef struct { size_t start, end; } xui_text_span;
+
+typedef struct {
+    xui_text_block_kind kind;
+    unsigned heading;
+    const char *language;
+    const xui_text_span *bold;
+    size_t bold_count;
+} xui_text_style;
+
+typedef struct {
+    float (*height)(void *context, const char *text, float size, float width, const xui_text_style *style);
+    void (*draw)(void *context, const char *text, float size, xui_rect bounds, xui_color color,
+                 const xui_text_style *style);
+    bool (*hit)(void *context, const char *text, float size, xui_rect bounds, xui_point point, size_t *offset,
+                const xui_text_style *style);
+    bool (*range)(void *context, const char *text, float size, xui_rect bounds, size_t start, size_t end,
+                  xui_text_rect_fn emit, void *emit_context, const xui_text_style *style);
+} xui_styled_text_layout;
+
 /* Drawing and selection use the same wrapping in logical coordinates. */
 typedef struct {
     xui_text_geometry geometry;
     float (*height)(void *context, const char *text, float size, float width);
     void (*draw)(void *context, const char *text, float size, xui_rect bounds, xui_color color);
     float (*width)(void *context, const char *text, float size);
+    xui_styled_text_layout styled;
 } xui_text_layout;
 
 typedef struct {
@@ -141,6 +167,9 @@ bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id);
 bool xui_tree_set_text_geometry(xui_ui *ui, xui_widget_id id, const xui_text_geometry *geometry);
 /* Enables width-dependent wrapping. Pass NULL to restore single-line rows. */
 bool xui_tree_set_text_layout(xui_ui *ui, xui_widget_id id, const xui_text_layout *layout);
+/* Replaces rows and copies the optional style for each row. */
+bool xui_set_tree_styled_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
+                               const xui_text_style *styles, bool preserve_scroll, bool scroll_to_end);
 /* Matched rows use right-aligned bubbles with a wrapping text layout. NULL disables the style. */
 bool xui_tree_set_bubble_style(xui_ui *ui, xui_widget_id id, const xui_tree_bubble_style *style);
 /* A continued row joins the preceding row without a newline. */

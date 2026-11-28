@@ -333,17 +333,60 @@ HRESULT xui_d3d11_renderer::layout(const std::wstring& text, float size, float w
     return status;
 }
 
+static HRESULT make_text_layout(xui_d3d11_renderer& renderer, const char* utf8, float size,
+                                float width, float height, bool wrap, const xui_text_style* style,
+                                std::wstring& text, IDWriteTextLayout** out)
+{
+    auto status = decode(utf8, text);
+    if (FAILED(status)) return status;
+    status = renderer.layout(text, size, width, height, out, wrap);
+    if (FAILED(status) || !style || text.empty()) return status;
+    const DWRITE_TEXT_RANGE full{0, static_cast<UINT32>(text.size())};
+    if (style->kind == XUI_TEXT_CODE) {
+        status = (*out)->SetFontFamilyName(L"Consolas", full);
+        if (SUCCEEDED(status)) status = (*out)->SetIncrementalTabStop(size * 2.4f);
+        return status;
+    }
+    if (style->kind == XUI_TEXT_HEADING) return (*out)->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, full);
+    if (!style->bold_count) return status;
+
+    // Convert runs from the Lua UTF-8 byte offsets into DirectWrite UTF-16 units.
+    const size_t length = std::strlen(utf8);
+    size_t byte = 0;
+    UINT32 unit = 0;
+    for (size_t i = 0; i < style->bold_count; ++i) {
+        const auto span = style->bold[i];
+        if (span.start < byte || span.end <= span.start || span.end > length) return E_INVALIDARG;
+        if (span.start > byte) {
+            const int gap = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8 + byte,
+                static_cast<int>(span.start - byte), nullptr, 0);
+            if (!gap) return E_INVALIDARG;
+            unit += static_cast<UINT32>(gap);
+        }
+        const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8 + span.start,
+            static_cast<int>(span.end - span.start), nullptr, 0);
+        if (!count) return E_INVALIDARG;
+        const auto units = static_cast<UINT32>(count);
+        status = (*out)->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, {unit, units});
+        if (FAILED(status)) return status;
+        byte = span.end;
+        unit += units;
+    }
+    return status;
+}
+
 template<bool wrap>
-static bool hit_text(void* context, const char* utf8, float size, xui_rect bounds, xui_point point, size_t* offset)
+static bool hit_text_styled(void* context, const char* utf8, float size, xui_rect bounds,
+                            xui_point point, size_t* offset, const xui_text_style* style)
 {
     auto& renderer = *static_cast<xui_d3d11_renderer*>(context);
     try {
         *offset = 0;
         if (!*utf8) return true;
         std::wstring text;
-        if (FAILED(decode(utf8, text))) return false;
         ComPtr<IDWriteTextLayout> layout;
-        if (FAILED(renderer.layout(text, size, bounds.width, bounds.height, layout.GetAddressOf(), wrap))) return false;
+        if (FAILED(make_text_layout(renderer, utf8, size, bounds.width, bounds.height, wrap,
+            style, text, layout.GetAddressOf()))) return false;
         BOOL trailing = FALSE, inside = FALSE;
         DWRITE_HIT_TEST_METRICS hit{};
         if (FAILED(layout->HitTestPoint(point.x - bounds.x, point.y - bounds.y, &trailing, &inside, &hit))) {
@@ -361,8 +404,8 @@ static bool hit_text(void* context, const char* utf8, float size, xui_rect bound
 }
 
 template<bool wrap>
-static bool text_range(void* context, const char* utf8, float size, xui_rect bounds, size_t start, size_t end,
-                       xui_text_rect_fn emit, void* emit_context)
+static bool text_range_styled(void* context, const char* utf8, float size, xui_rect bounds, size_t start, size_t end,
+                              xui_text_rect_fn emit, void* emit_context, const xui_text_style* style)
 {
     auto& renderer = *static_cast<xui_d3d11_renderer*>(context);
     try {
@@ -373,9 +416,9 @@ static bool text_range(void* context, const char* utf8, float size, xui_rect bou
         const int last = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, static_cast<int>(end), nullptr, 0);
         if ((start && !first) || last <= first) return false;
         std::wstring text;
-        if (FAILED(decode(utf8, text))) return false;
         ComPtr<IDWriteTextLayout> layout;
-        if (FAILED(renderer.layout(text, size, bounds.width, bounds.height, layout.GetAddressOf(), wrap))) return false;
+        if (FAILED(make_text_layout(renderer, utf8, size, bounds.width, bounds.height, wrap,
+            style, text, layout.GetAddressOf()))) return false;
 
         DWRITE_HIT_TEST_METRICS local[8];
         auto* rectangles = local;
@@ -396,19 +439,30 @@ static bool text_range(void* context, const char* utf8, float size, xui_rect bou
     } catch (...) { return false; }
 }
 
+template<bool wrap>
+static bool hit_text(void* context, const char* utf8, float size, xui_rect bounds, xui_point point, size_t* offset)
+{
+    return hit_text_styled<wrap>(context, utf8, size, bounds, point, offset, nullptr);
+}
+
+template<bool wrap>
+static bool text_range(void* context, const char* utf8, float size, xui_rect bounds, size_t start, size_t end,
+                       xui_text_rect_fn emit, void* emit_context)
+{
+    return text_range_styled<wrap>(context, utf8, size, bounds, start, end, emit, emit_context, nullptr);
+}
+
 xui_text_geometry xui_d3d11_text_geometry(xui_d3d11_renderer* renderer)
 {
     return renderer ? xui_text_geometry{renderer, hit_text<false>, text_range<false>} : xui_text_geometry{};
 }
 
 static HRESULT wrapped_layout(xui_d3d11_renderer& renderer, const char* utf8, float size, float width,
-                              float height, IDWriteTextLayout** out)
+                              float height, IDWriteTextLayout** out, const xui_text_style* style)
 {
     try {
         std::wstring text;
-        const auto status = decode(utf8, text);
-        if (FAILED(status)) return status;
-        return renderer.layout(text, size, width, height, out, true);
+        return make_text_layout(renderer, utf8, size, width, height, true, style, text, out);
     } catch (const std::bad_alloc&) {
         return E_OUTOFMEMORY;
     } catch (...) {
@@ -416,26 +470,37 @@ static HRESULT wrapped_layout(xui_d3d11_renderer& renderer, const char* utf8, fl
     }
 }
 
-static float wrapped_height(void* context, const char* utf8, float size, float width)
+static float styled_height(void* context, const char* utf8, float size, float width, const xui_text_style* style)
 {
     auto& renderer = *static_cast<xui_d3d11_renderer*>(context);
     ComPtr<IDWriteTextLayout> layout;
     DWRITE_TEXT_METRICS metrics{};
-    if (FAILED(wrapped_layout(renderer, utf8, size, width, FLT_MAX, layout.GetAddressOf())) ||
+    if (FAILED(wrapped_layout(renderer, utf8, size, width, FLT_MAX, layout.GetAddressOf(), style)) ||
         FAILED(layout->GetMetrics(&metrics))) return 0;
     return std::ceil(metrics.height);
 }
 
-static void draw_wrapped(void* context, const char* utf8, float size, xui_rect bounds, xui_color color)
+static void draw_styled(void* context, const char* utf8, float size, xui_rect bounds, xui_color color,
+                        const xui_text_style* style)
 {
     auto& renderer = *static_cast<xui_d3d11_renderer*>(context);
     if (!*utf8 || FAILED(renderer.result)) return;
     ComPtr<IDWriteTextLayout> layout;
-    renderer.result = wrapped_layout(renderer, utf8, size, bounds.width, bounds.height, layout.GetAddressOf());
+    renderer.result = wrapped_layout(renderer, utf8, size, bounds.width, bounds.height, layout.GetAddressOf(), style);
     if (FAILED(renderer.result)) return;
     renderer.brush->SetColor(device_color(color));
     renderer.context->DrawTextLayout(D2D1::Point2F(bounds.x, bounds.y), layout.Get(), renderer.brush.Get(),
         D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+static float wrapped_height(void* context, const char* utf8, float size, float width)
+{
+    return styled_height(context, utf8, size, width, nullptr);
+}
+
+static void draw_wrapped(void* context, const char* utf8, float size, xui_rect bounds, xui_color color)
+{
+    draw_styled(context, utf8, size, bounds, color, nullptr);
 }
 
 static float unwrapped_width(void* context, const char* text, float size)
@@ -447,7 +512,8 @@ static float unwrapped_width(void* context, const char* text, float size)
 
 xui_text_layout xui_d3d11_wrapped_text_layout(xui_d3d11_renderer* renderer)
 {
-    return renderer ? xui_text_layout{{renderer, hit_text<true>, text_range<true>}, wrapped_height, draw_wrapped, unwrapped_width}
+    return renderer ? xui_text_layout{{renderer, hit_text<true>, text_range<true>}, wrapped_height, draw_wrapped,
+                        unwrapped_width, {styled_height, draw_styled, hit_text_styled<true>, text_range_styled<true>}}
                     : xui_text_layout{};
 }
 

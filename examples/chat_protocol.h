@@ -33,6 +33,7 @@ typedef struct {
     char *storage;
     char *row_ids;
     xui_tree_node *rows;
+    xui_text_style *styles;
 } codua_chat_packet;
 
 /* Decode into an empty packet. Fields are valid until the packet is disposed.
