@@ -64,7 +64,6 @@ typedef struct {
     xui_color code_background;
     xui_texture texture;
     xui_rect source;
-    xui_layout_rules layout;
 } widget;
 
 typedef struct {
