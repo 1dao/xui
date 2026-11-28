@@ -10,7 +10,7 @@ extern "C" {
 typedef struct codua_chat_history codua_chat_history;
 typedef bool (*codua_chat_history_match_fn)(void *context, const char *label);
 
-enum { CODUA_HISTORY_SESSION = 1, CODUA_HISTORY_ARCHIVED = 2, CODUA_HISTORY_PINNED = 4 };
+enum { CODUA_HISTORY_SESSION = 1, CODUA_HISTORY_PINNED = 2 };
 
 /* The model copies the catalog so the input packet can be released. */
 codua_chat_history *codua_chat_history_create(const codua_chat_catalog *catalog);
@@ -23,7 +23,7 @@ unsigned codua_chat_history_flags(const codua_chat_history *history, const char 
 /* With a matcher, show workspaces that contain matching sessions or match
  * themselves. Without one, preserve expansion, scroll, and selection. */
 bool codua_chat_history_show(const codua_chat_history *history, xui_ui *ui, xui_widget_id tree,
-    bool archived, const char *selected_id, codua_chat_history_match_fn matches, void *context);
+    const char *selected_id, codua_chat_history_match_fn matches, void *context);
 
 #ifdef __cplusplus
 }

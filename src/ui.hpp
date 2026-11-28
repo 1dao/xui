@@ -65,6 +65,7 @@ public:
     Ui(const Ui&) = delete;
     Ui& operator=(const Ui&) = delete;
     xui_ui* native_handle() { return instance_; }
+    const xui_ui* native_handle() const { return instance_; }
 
     static constexpr WidgetId root = XUI_ROOT;
 

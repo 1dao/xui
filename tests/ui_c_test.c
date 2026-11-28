@@ -1,4 +1,4 @@
-#include "ui.h"
+#include "layout.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -419,6 +419,150 @@ static void test_folder_row(void)
     xui_destroy(ui);
 }
 
+typedef struct {
+    xui_widget_id default_button, native_button, tree;
+    int default_clicks, native_clicks, selections;
+} event_fixture;
+
+static bool accept_layout_event(void *context, xui_action_source source, xui_action_event type, const char *name)
+{
+    (void)context;
+    if (type == XUI_ACTION_CLICK)
+        return source != XUI_ACTION_LUA && strcmp(name, "shared.open") == 0;
+    return source == XUI_ACTION_LUA && strcmp(name, "shared.open") == 0;
+}
+
+static void record_layout_event(void *context, const xui_layout_event *event)
+{
+    event_fixture *test = context;
+    CHECK(strcmp(event->name, "shared.open") == 0);
+    if (event->type == XUI_ACTION_SELECT) {
+        CHECK(event->source == XUI_ACTION_LUA && event->widget == test->tree);
+        CHECK(strcmp(event->node_id, "first") == 0 && strcmp(event->node_label, "第一行") == 0);
+        ++test->selections;
+    } else {
+        CHECK(event->node_id == NULL && event->node_label == NULL);
+        if (event->source == XUI_ACTION_C) {
+            CHECK(event->widget == test->native_button);
+            ++test->native_clicks;
+        } else {
+            CHECK(event->source == XUI_ACTION_DEFAULT && event->widget == test->default_button);
+            ++test->default_clicks;
+        }
+    }
+}
+
+static void test_layout_events(void)
+{
+    char json[] = "{\"type\":\"panel\",\"id\":\"page\",\"width\":180,\"height\":100,\"children\":["
+        "{\"type\":\"button\",\"id\":\"default\",\"width\":50,\"height\":25,\"on_click\":\"shared.open\"},"
+        "{\"type\":\"button\",\"id\":\"native\",\"left\":60,\"width\":50,\"height\":25,"
+        "\"on_click\":{\"source\":\"c\",\"name\":\"shared.open\"}},"
+        "{\"type\":\"tree\",\"id\":\"tree\",\"top\":30,\"width\":160,\"height\":60,"
+        "\"on_select\":{\"source\":\"lua\",\"name\":\"shared.open\"}}]}";
+    xui_ui *ui = xui_create((xui_color){0});
+    CHECK(ui);
+    xui_resize(ui, 200, 120);
+    event_fixture test = {0};
+    xui_layout_events events = {accept_layout_event, record_layout_event, &test};
+    xui_layout_error error;
+    CHECK(!xui_layout_load(ui, XUI_ROOT, json, strlen(json), &error));
+    CHECK(strstr(error.message, "default: on_click: unresolved") != NULL);
+    const char invalid[] = "{\"type\":\"panel\",\"id\":\"page\",\"children\":["
+        "{\"type\":\"button\",\"id\":\"ok\",\"on_click\":\"shared.open\"},"
+        "{\"type\":\"button\",\"id\":\"bad\",\"on_click\":{\"source\":\"lua\",\"name\":\"shared.open\"}}]}";
+    CHECK(!xui_layout_load_events(ui, XUI_ROOT, invalid, strlen(invalid), &events, &error));
+    CHECK(strstr(error.message, "bad: on_click: unresolved Lua action") != NULL);
+    const char *malformed[] = {
+        "{\"type\":\"label\",\"id\":\"bad\",\"on_click\":\"shared.open\"}",
+        "{\"type\":\"button\",\"id\":\"bad\",\"on_click\":{\"source\":\"c\",\"source\":\"lua\"}}",
+        "{\"type\":\"button\",\"id\":\"bad\",\"on_click\":\"\"}",
+    };
+    for (size_t i = 0; i < sizeof(malformed) / sizeof(*malformed); ++i) {
+        CHECK(!xui_layout_load_events(ui, XUI_ROOT, malformed[i], strlen(malformed[i]), &events, &error));
+        CHECK(strstr(error.message, "bad: on_click") != NULL);
+    }
+    xui_layout *layout = xui_layout_load_events(ui, XUI_ROOT, json, strlen(json), &events, &error);
+    CHECK(layout && xui_layout_find(layout, "page") == XUI_ROOT + 1);
+    test.default_button = xui_layout_find(layout, "default");
+    test.native_button = xui_layout_find(layout, "native");
+    test.tree = xui_layout_find(layout, "tree");
+    xui_layout_free(layout);
+    memset(json, 0, sizeof(json));
+    events = (xui_layout_events){0};
+
+    const xui_tree_node node = {"first", "第一行", 0, false};
+    CHECK(xui_set_tree_nodes(ui, test.tree, &node, 1, false));
+    CHECK(test.default_clicks == 0 && test.native_clicks == 0 && test.selections == 0);
+    CHECK(xui_pointer_down(ui, (xui_point){10, 10}) && xui_pointer_up(ui, (xui_point){10, 10}));
+    CHECK(xui_pointer_down(ui, (xui_point){65, 10}) && xui_pointer_up(ui, (xui_point){65, 10}));
+    CHECK(xui_pointer_down(ui, (xui_point){40, 44}) && xui_pointer_up(ui, (xui_point){40, 44}));
+    CHECK(test.default_clicks == 1 && test.native_clicks == 1 && test.selections == 1);
+    xui_destroy(ui);
+}
+
+static void test_resource_layout(void)
+{
+    const char json[] = "{\"type\":\"panel\",\"id\":\"card\",\"left\":4,\"right\":4,\"top\":5,\"bottom\":5,"
+        "\"children\":[{\"type\":\"button\",\"id\":\"open\",\"right\":3,\"top\":2,\"width\":20,\"height\":12,"
+        "\"text\":\"\\u6253\\u5f00\"},{\"type\":\"tree\",\"id\":\"items\",\"left\":2,\"right\":2,\"top\":18,\"bottom\":2}]}";
+    xui_ui *ui = xui_create((xui_color){0});
+    CHECK(ui);
+    xui_resize(ui, 300, 200);
+    const xui_widget_id first = xui_add_panel(ui, XUI_ROOT, (xui_rect){10, 10, 100, 80}, (xui_color){0});
+    const xui_widget_id second = xui_add_panel(ui, XUI_ROOT, (xui_rect){160, 10, 100, 80}, (xui_color){0});
+    xui_layout_error error;
+    xui_layout *a = xui_layout_load(ui, first, json, sizeof(json) - 1, &error);
+    xui_layout *b = xui_layout_load(ui, second, json, sizeof(json) - 1, &error);
+    CHECK(a && b);
+    const xui_widget_id button_a = xui_layout_find(a, "open");
+    const xui_widget_id button_b = xui_layout_find(b, "open");
+    const xui_widget_id tree_a = xui_layout_find(a, "items");
+    CHECK(button_a != button_b && xui_layout_find(b, "missing") == XUI_INVALID_WIDGET);
+    fixture left = {0}, right = {0};
+    CHECK(xui_set_button_callback(ui, button_a, click, &left));
+    CHECK(xui_set_button_callback(ui, button_b, click, &right));
+    CHECK(!xui_set_button_callback(ui, tree_a, click, &left));
+    xui_layout_free(a);
+    xui_layout_free(b);
+
+    xui_rect bounds;
+    CHECK(xui_get_visible_bounds(ui, button_a, &bounds) && bounds.x == 83 && bounds.y == 17);
+    CHECK(xui_get_visible_bounds(ui, tree_a, &bounds) && bounds.width == 88 && bounds.height == 50);
+    CHECK(xui_set_bounds(ui, first, (xui_rect){10, 10, 130, 90}));
+    CHECK(xui_get_visible_bounds(ui, button_a, &bounds) && bounds.x == 113);
+    CHECK(xui_get_visible_bounds(ui, tree_a, &bounds) && bounds.width == 118 && bounds.height == 60);
+    CHECK(xui_pointer_down(ui, (xui_point){115, 20}) && xui_pointer_up(ui, (xui_point){115, 20}));
+    CHECK(xui_pointer_down(ui, (xui_point){240, 20}) && xui_pointer_up(ui, (xui_point){240, 20}));
+    CHECK(left.clicks == 1 && right.clicks == 1);
+
+    const char *invalid[] = {
+        "{\"type\":\"panel\",\"id\":\"same\",\"children\":[{\"type\":\"button\",\"id\":\"same\"}]}",
+        "{\"type\":\"panel\",\"id\":\"outer\",\"children\":[{\"type\":\"bad\",\"id\":\"bad\"}]}",
+        "{\"type\":\"panel\",\"id\":\"x\",\"width\":22,\"left\":0,\"right\":0}",
+        "{\"type\":\"panel\",\"id\":\"x\",\"width\":22,\"width\":32}",
+        "{\"type\":\"panel\",\"id\":\"x\\u0000y\"}",
+        "{\"type\":\"panel\",\"id\":\"x\",}"
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
+        CHECK(!xui_layout_load(ui, first, invalid[i], strlen(invalid[i]), &error) && error.message[0]);
+    }
+    CHECK(!xui_layout_load(ui, button_a, json, sizeof(json) - 1, &error));
+    const xui_widget_id after_failure = xui_add_panel(ui, first, (xui_rect){0}, (xui_color){0});
+    CHECK(after_failure == button_b + 2);
+    CHECK(xui_pointer_down(ui, (xui_point){115, 20}) && xui_pointer_up(ui, (xui_point){115, 20}));
+    CHECK(left.clicks == 2 && right.clicks == 1);
+    CHECK(xui_focus(ui, button_a) && xui_set_visible(ui, first, false));
+    CHECK(xui_focused_widget(ui) == XUI_INVALID_WIDGET && !xui_focus(ui, button_a));
+    CHECK(!xui_get_visible_bounds(ui, button_a, &bounds));
+    CHECK(xui_get_bounds(ui, button_a, &bounds) && bounds.x == 113);
+    CHECK(xui_set_bounds(ui, first, (xui_rect){10, 10, 100, 80}));
+    CHECK(!xui_pointer_down(ui, (xui_point){85, 20}));
+    CHECK(xui_set_visible(ui, first, true));
+    CHECK(xui_get_visible_bounds(ui, button_a, &bounds) && bounds.x == 83);
+    xui_destroy(ui);
+}
+
 int main(void)
 {
     const xui_color black = {0, 0, 0, 255};
@@ -488,6 +632,8 @@ int main(void)
     test_scrollbar();
     test_text_selection();
     test_folder_row();
+    test_resource_layout();
+    test_layout_events();
     puts("PASS pure C xui API");
     return 0;
 }

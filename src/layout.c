@@ -1,0 +1,342 @@
+#include "layout.h"
+#include "ui_internal.h"
+#include "yyjson.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { MAX_WIDGETS = 4096, MAX_DEPTH = 64, MAX_ID_BYTES = 128 };
+enum property {
+    TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
+    COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, PROPERTY_COUNT
+};
+
+static const char *const property_names[] = {
+    "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
+    "color", "radius", "align", "folders", "children", "on_click", "on_select"
+};
+
+typedef struct {
+    const char *name;
+    xui_widget_id widget;
+} layout_entry;
+
+struct xui_layout {
+    yyjson_doc *document;
+    layout_entry *entries;
+    size_t count, capacity;
+};
+
+typedef struct {
+    const xui_layout_events *events;
+    xui_layout_error *error;
+} layout_load_options;
+
+typedef struct {
+    xui_layout_events router;
+    xui_layout_event event;
+    char name[];
+} layout_event_binding;
+
+static bool fail(xui_layout_error *error, const char *id, const char *message)
+{
+    if (error) {
+        if (id) snprintf(error->message, sizeof(error->message), "%.80s: %.77s", id, message);
+        else snprintf(error->message, sizeof(error->message), "%s", message);
+    }
+    return false;
+}
+
+static const char *string_value(yyjson_val *value)
+{
+    const char *string = yyjson_get_str(value);
+    return string && strlen(string) == yyjson_get_len(value) ? string : NULL;
+}
+
+static bool read_number(yyjson_val *value, float *out)
+{
+    if (!value) return true;
+    if (!yyjson_is_num(value)) return false;
+    const double number = yyjson_get_num(value);
+    if (!isfinite(number) || number < 0 || number > 1000000) return false;
+    *out = (float)number;
+    return true;
+}
+
+static bool read_color(yyjson_val *value, xui_color *out)
+{
+    if (!value) return true;
+    const char *color = string_value(value);
+    const size_t length = yyjson_get_len(value);
+    if (!color || color[0] != '#' || (length != 7 && length != 9)) return false;
+    uint8_t components[] = {0, 0, 0, 255};
+    for (size_t i = 1; i < length; ++i) {
+        const unsigned char ch = (unsigned char)color[i];
+        unsigned digit;
+        if (ch >= '0' && ch <= '9') digit = ch - '0';
+        else if (ch >= 'a' && ch <= 'f') digit = ch - 'a' + 10;
+        else if (ch >= 'A' && ch <= 'F') digit = ch - 'A' + 10;
+        else return false;
+        const size_t channel = (i - 1) / 2;
+        components[channel] = (uint8_t)(i % 2 ? digit << 4 : components[channel] | digit);
+    }
+    *out = (xui_color){components[0], components[1], components[2], components[3]};
+    return true;
+}
+
+static bool collect_properties(yyjson_val *node, yyjson_val **values, xui_layout_error *error)
+{
+    if (!yyjson_is_obj(node)) return fail(error, NULL, "expected a widget object");
+    const char *id = string_value(yyjson_obj_get(node, "id"));
+    yyjson_obj_iter iterator = yyjson_obj_iter_with(node);
+    yyjson_val *key;
+    while ((key = yyjson_obj_iter_next(&iterator))) {
+        size_t index = 0;
+        while (index < PROPERTY_COUNT && !yyjson_equals_str(key, property_names[index])) ++index;
+        if (index == PROPERTY_COUNT) return fail(error, id, "unknown widget property");
+        if (values[index]) return fail(error, id, "duplicate widget property");
+        values[index] = yyjson_obj_iter_get_val(key);
+    }
+    return true;
+}
+
+static bool read_rules(yyjson_val **values, xui_layout_rules *rules)
+{
+    if ((values[LEFT] && values[RIGHT] && values[WIDTH]) ||
+        (values[TOP] && values[BOTTOM] && values[HEIGHT]) ||
+        (values[RIGHT] && !values[LEFT] && !values[WIDTH]) ||
+        (values[BOTTOM] && !values[TOP] && !values[HEIGHT])) return false;
+
+    if (values[LEFT]) rules->edges |= XUI_LAYOUT_LEFT;
+    if (values[TOP]) rules->edges |= XUI_LAYOUT_TOP;
+    if (values[RIGHT]) rules->edges |= XUI_LAYOUT_RIGHT;
+    if (values[BOTTOM]) rules->edges |= XUI_LAYOUT_BOTTOM;
+    return read_number(values[LEFT], &rules->left) && read_number(values[TOP], &rules->top) &&
+        read_number(values[RIGHT], &rules->right) && read_number(values[BOTTOM], &rules->bottom) &&
+        read_number(values[WIDTH], &rules->width) && read_number(values[HEIGHT], &rules->height);
+}
+
+static bool remember_widget(xui_layout *layout, const char *name, xui_widget_id widget)
+{
+    if (layout->count == layout->capacity) {
+        const size_t capacity = layout->capacity ? layout->capacity * 2 : 16;
+        layout_entry *entries = realloc(layout->entries, capacity * sizeof(*entries));
+        if (!entries) return false;
+        layout->entries = entries;
+        layout->capacity = capacity;
+    }
+    layout->entries[layout->count++] = (layout_entry){name, widget};
+    return true;
+}
+
+static bool read_action(yyjson_val *value, const char *widget, xui_action_event event,
+                        const layout_load_options *options, xui_layout_event *action)
+{
+    if (!value) return true;
+    const char *property = event == XUI_ACTION_CLICK ? "on_click" : "on_select";
+    const char *name = string_value(value);
+    xui_action_source source = XUI_ACTION_DEFAULT;
+    if (yyjson_is_obj(value)) {
+        const char *kind = string_value(yyjson_obj_get(value, "source"));
+        name = NULL;
+        if (yyjson_obj_size(value) == 2 && kind) {
+            name = string_value(yyjson_obj_get(value, "name"));
+            if (strcmp(kind, "c") == 0) source = XUI_ACTION_C;
+            else if (strcmp(kind, "lua") == 0) source = XUI_ACTION_LUA;
+            else name = NULL;
+        }
+    }
+    char message[96];
+    if (!name || !*name || strlen(name) > MAX_ID_BYTES) {
+        snprintf(message, sizeof(message), "%s: expected an action name or a {source, name} binding", property);
+        return fail(options->error, widget, message);
+    }
+    const xui_layout_events *router = options->events;
+    if (!router || !router->emit || (router->accept && !router->accept(router->context, source, event, name))) {
+        snprintf(message, sizeof(message), "%s: unresolved %saction '%.40s'", property,
+            source == XUI_ACTION_C ? "C " : source == XUI_ACTION_LUA ? "Lua " : "", name);
+        return fail(options->error, widget, message);
+    }
+    *action = (xui_layout_event){.type = event, .source = source, .name = name};
+    return true;
+}
+
+static void emit_click(void *context)
+{
+    const layout_event_binding *binding = context;
+    binding->router.emit(binding->router.context, &binding->event);
+}
+
+static void emit_selection(void *context, const char *id, const char *label)
+{
+    const layout_event_binding *binding = context;
+    xui_layout_event event = binding->event;
+    event.node_id = id;
+    event.node_label = label;
+    binding->router.emit(binding->router.context, &event);
+}
+
+static bool bind_event(xui_ui *ui, xui_widget_id widget, xui_layout_event event, const xui_layout_events *router)
+{
+    if (!event.name) return true;
+    const size_t bytes = strlen(event.name) + 1;
+    layout_event_binding *binding = malloc(sizeof(*binding) + bytes);
+    if (!binding) return false;
+    memcpy(binding->name, event.name, bytes);
+    event.name = binding->name;
+    event.widget = widget;
+    binding->event = event;
+    binding->router = *router;
+    xui_own_layout_event(ui, widget, binding);
+    if (event.type == XUI_ACTION_CLICK) return xui_set_button_callback(ui, widget, emit_click, binding);
+    return xui_set_tree_callback(ui, widget, emit_selection, binding);
+}
+
+static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yyjson_val *node,
+                        unsigned depth, const layout_load_options *options)
+{
+    xui_layout_error *error = options->error;
+    if (depth >= MAX_DEPTH || layout->count >= MAX_WIDGETS)
+        return fail(error, NULL, "layout exceeds widget count or nesting limit");
+
+    yyjson_val *values[PROPERTY_COUNT] = {0};
+    if (!collect_properties(node, values, error)) return false;
+    const char *name = string_value(values[ID]);
+    if (!name || !*name || strlen(name) > MAX_ID_BYTES)
+        return fail(error, NULL, "widget id must have 1 to 128 UTF-8 bytes");
+
+    const char *type = string_value(values[TYPE]);
+    if (!type) return fail(error, name, "expected a widget type");
+    const bool panel = strcmp(type, "panel") == 0;
+    const bool slot = strcmp(type, "slot") == 0;
+    const bool label = strcmp(type, "label") == 0;
+    const bool button = strcmp(type, "button") == 0;
+    const bool tree = strcmp(type, "tree") == 0;
+    const bool image = strcmp(type, "image") == 0;
+    if (!panel && !slot && !label && !button && !tree && !image)
+        return fail(error, name, "unknown widget type");
+    if (values[ON_CLICK] && !button) return fail(error, name, "on_click requires a button");
+    if (values[ON_SELECT] && !tree) return fail(error, name, "on_select requires a tree");
+
+    if ((values[CHILDREN] && (!panel || !yyjson_is_arr(values[CHILDREN]))) ||
+        (values[TEXT] && !label && !button) || (values[SIZE] && !label) ||
+        (values[COLOR] && !panel && !label) || (values[ALIGN] && !label) ||
+        (values[RADIUS] && !panel && !button && !tree) ||
+        (values[FOLDERS] && (!tree || !yyjson_is_bool(values[FOLDERS]))))
+        return fail(error, name, "invalid property for widget type");
+
+    xui_layout_rules rules = {0};
+    if (!read_rules(values, &rules)) return fail(error, name, "invalid bounds or conflicting edges");
+
+    const char *content = values[TEXT] ? string_value(values[TEXT]) : "";
+    const char *align = values[ALIGN] ? string_value(values[ALIGN]) : "leading";
+    xui_color color = label ? (xui_color){255, 255, 255, 255} : (xui_color){0};
+    float size = 14, radius = 0;
+    if (!content || !align || (strcmp(align, "leading") && strcmp(align, "center")) ||
+        !read_color(values[COLOR], &color) || !read_number(values[SIZE], &size) || size <= 0 ||
+        !read_number(values[RADIUS], &radius))
+        return fail(error, name, "invalid text, align, color, size or radius");
+
+    xui_layout_event action = {0};
+    if (!read_action(values[ON_CLICK], name, XUI_ACTION_CLICK, options, &action) ||
+        !read_action(values[ON_SELECT], name, XUI_ACTION_SELECT, options, &action)) return false;
+
+    const xui_rect bounds = {rules.left, rules.top, rules.width, rules.height};
+    xui_widget_id widget;
+    if (panel || slot) widget = xui_add_panel(ui, parent, bounds, color);
+    else if (label) widget = xui_add_label(ui, parent, bounds, content, size, color);
+    else if (button) widget = xui_add_button(ui, parent, bounds, content, NULL, NULL, NULL);
+    else if (tree) widget = xui_add_tree(ui, parent, bounds, NULL, 0, NULL, NULL, NULL);
+    else widget = xui_add_image(ui, parent, bounds, NULL, (xui_rect){0});
+
+    if (widget == XUI_INVALID_WIDGET || !remember_widget(layout, name, widget))
+        return fail(error, name, "could not create widget");
+    if (!bind_event(ui, widget, action, options->events))
+        return fail(error, name, "could not bind widget event");
+    if (rules.edges) xui_apply_layout_rules(ui, widget, rules);
+    if (values[RADIUS]) xui_set_corner_radius(ui, widget, radius);
+    if (label && strcmp(align, "center") == 0) xui_set_label_alignment(ui, widget, XUI_TEXT_CENTER);
+    if (values[FOLDERS]) xui_tree_show_folders(ui, widget, yyjson_get_bool(values[FOLDERS]));
+
+    if (values[CHILDREN]) {
+        yyjson_arr_iter iterator = yyjson_arr_iter_with(values[CHILDREN]);
+        yyjson_val *child;
+        while ((child = yyjson_arr_iter_next(&iterator))) {
+            if (!load_widget(layout, ui, widget, child, depth + 1, options)) return false;
+        }
+    }
+    return true;
+}
+
+static int compare_entries(const void *a, const void *b)
+{
+    return strcmp(((const layout_entry *)a)->name, ((const layout_entry *)b)->name);
+}
+
+xui_layout *xui_layout_load(xui_ui *ui, xui_widget_id parent,
+                            const char *json, size_t size, xui_layout_error *error)
+{
+    return xui_layout_load_events(ui, parent, json, size, NULL, error);
+}
+
+xui_layout *xui_layout_load_events(xui_ui *ui, xui_widget_id parent, const char *json, size_t size,
+                                   const xui_layout_events *events, xui_layout_error *error)
+{
+    if (error) *error = (xui_layout_error){.offset = SIZE_MAX};
+    if (!ui || !json || !size || size > XUI_LAYOUT_MAX_BYTES) {
+        fail(error, NULL, "expected a UI and 1 to 1048576 bytes of JSON");
+        return NULL;
+    }
+
+    yyjson_read_err parse_error;
+    yyjson_doc *document = yyjson_read_opts((char *)json, size, 0, NULL, &parse_error);
+    if (!document) {
+        if (error) error->offset = parse_error.pos;
+        fail(error, NULL, parse_error.msg);
+        return NULL;
+    }
+
+    xui_layout *layout = calloc(1, sizeof(*layout));
+    if (!layout) {
+        yyjson_doc_free(document);
+        fail(error, NULL, "could not allocate layout");
+        return NULL;
+    }
+    layout->document = document;
+    const size_t checkpoint = xui_widget_checkpoint(ui);
+    const layout_load_options options = {events, error};
+    if (load_widget(layout, ui, parent, yyjson_doc_get_root(document), 0, &options)) {
+        qsort(layout->entries, layout->count, sizeof(*layout->entries), compare_entries);
+        for (size_t i = 1; i < layout->count; ++i) {
+            if (compare_entries(&layout->entries[i - 1], &layout->entries[i]) == 0) {
+                fail(error, layout->entries[i].name, "duplicate widget id");
+                goto rollback;
+            }
+        }
+        return layout;
+    }
+
+rollback:
+    xui_rollback_widgets(ui, checkpoint);
+    xui_layout_free(layout);
+    return NULL;
+}
+
+xui_widget_id xui_layout_find(const xui_layout *layout, const char *id)
+{
+    if (!layout || !id) return XUI_INVALID_WIDGET;
+    const layout_entry key = {id, XUI_INVALID_WIDGET};
+    const layout_entry *entry = bsearch(&key, layout->entries, layout->count,
+        sizeof(*layout->entries), compare_entries);
+    return entry ? entry->widget : XUI_INVALID_WIDGET;
+}
+
+void xui_layout_free(xui_layout *layout)
+{
+    if (!layout) return;
+    yyjson_doc_free(layout->document);
+    free(layout->entries);
+    free(layout);
+}

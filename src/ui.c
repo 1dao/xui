@@ -1,4 +1,4 @@
-#include "ui.h"
+#include "ui_internal.h"
 #include <stdio.h>
 
 #include <float.h>
@@ -10,11 +10,7 @@
 
 #define NONE XUI_INVALID_WIDGET
 
-static const float tree_padding = 8.0f;
-static const float disclosure_width = 16.0f;
-static const float bubble_padding_x = 16.0f;
-static const float bubble_padding_y = 9.0f;
-static const float bubble_gap = 6.0f;
+/* Shared widget state and helpers */
 
 typedef struct {
     char *id, *label;
@@ -55,6 +51,7 @@ typedef struct {
     bool use_theme;
     bool show_folders;
     bool focus_disabled;
+    bool hidden;
     xui_click_fn click;
     xui_select_fn select;
     void *context;
@@ -66,6 +63,8 @@ typedef struct {
     xui_color code_background;
     xui_texture texture;
     xui_rect source;
+    xui_layout_rules layout;
+    void *layout_event;
 } widget;
 
 typedef struct {
@@ -86,6 +85,9 @@ struct xui_ui {
     xui_theme theme;
 };
 
+static void release_tree(tree_data *tree);
+static bool valid_tree_style(xui_tree_style style);
+
 static char *copy_text(const char *text)
 {
     if (!text) return NULL;
@@ -93,6 +95,439 @@ static char *copy_text(const char *text)
     char *copy = malloc(size);
     if (copy) memcpy(copy, text, size);
     return copy;
+}
+
+static bool valid_bounds(xui_rect rect)
+{
+    return isfinite(rect.x) && isfinite(rect.y) && isfinite(rect.width) && isfinite(rect.height);
+}
+
+static bool valid_font_size(float size) { return isfinite(size) && size > 0; }
+
+static xui_widget_id append_widget(xui_ui *ui, xui_widget_id parent, widget value)
+{
+    if (!ui || !valid_bounds(value.bounds) ||
+        (parent != NONE && (parent >= ui->count || ui->widgets[parent].kind != PANEL))) return NONE;
+
+    if (ui->count == ui->capacity) {
+        if (ui->capacity > SIZE_MAX / 2 / sizeof(widget)) return NONE;
+        const size_t capacity = ui->capacity ? ui->capacity * 2 : 8;
+        widget *items = realloc(ui->widgets, capacity * sizeof(*items));
+        if (!items) return NONE;
+        ui->widgets = items;
+        ui->capacity = capacity;
+    }
+
+    const xui_widget_id id = ui->count++;
+    value.parent = parent;
+    value.first_child = value.last_child = value.previous = value.next = NONE;
+    if (parent != NONE) {
+        widget *container = &ui->widgets[parent];
+        value.previous = container->last_child;
+        if (value.previous == NONE) container->first_child = id;
+        else ui->widgets[value.previous].next = id;
+        container->last_child = id;
+    }
+    ui->widgets[id] = value;
+    return id;
+}
+
+static xui_widget_id add_text_widget(xui_ui *ui, xui_widget_id parent, const char *text, widget value)
+{
+    if (parent == NONE || !valid_font_size(value.text_size)) return NONE;
+    value.text = copy_text(text);
+    if (!value.text) return NONE;
+    const xui_widget_id id = append_widget(ui, parent, value);
+    if (id == NONE) free(value.text);
+    return id;
+}
+
+bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text)
+{
+    if (!ui || id >= ui->count || !ui->widgets[id].text) return false;
+    char *replacement = copy_text(text);
+    if (!replacement) return false;
+    free(ui->widgets[id].text);
+    ui->widgets[id].text = replacement;
+    return true;
+}
+
+bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color)
+{
+    if (!ui || id >= ui->count) return false;
+    widget *value = &ui->widgets[id];
+    if (value->kind != PANEL && value->kind != LABEL) return false;
+    value->color = color;
+    return true;
+}
+
+bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius)
+{
+    if (!ui || id >= ui->count || !isfinite(radius) || radius < 0) return false;
+    widget *value = &ui->widgets[id];
+    if (value->kind != PANEL && value->kind != BUTTON && value->kind != TREE) return false;
+    value->corner_radius = radius;
+    return true;
+}
+
+static void update_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
+
+static void place_anchored_widget(xui_ui *ui, xui_widget_id id)
+{
+    const widget *value = &ui->widgets[id];
+    const xui_layout_rules rules = value->layout;
+    const xui_rect parent = ui->widgets[value->parent].bounds;
+    xui_rect bounds = {rules.left, rules.top, rules.width, rules.height};
+    if (rules.edges & XUI_LAYOUT_RIGHT) {
+        const float end = fmaxf(0, parent.width) - rules.right;
+        if (rules.edges & XUI_LAYOUT_LEFT) bounds.width = fmaxf(0, end - bounds.x);
+        else bounds.x = end - bounds.width;
+    }
+    if (rules.edges & XUI_LAYOUT_BOTTOM) {
+        const float end = fmaxf(0, parent.height) - rules.bottom;
+        if (rules.edges & XUI_LAYOUT_TOP) bounds.height = fmaxf(0, end - bounds.y);
+        else bounds.y = end - bounds.height;
+    }
+    update_bounds(ui, id, bounds);
+}
+
+static void update_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds)
+{
+    widget *value = &ui->widgets[id];
+    const bool resized = value->bounds.width != bounds.width || value->bounds.height != bounds.height;
+    value->bounds = bounds;
+    if (!resized) return;
+    for (xui_widget_id child = value->first_child; child != NONE; child = ui->widgets[child].next) {
+        if (ui->widgets[child].layout.edges) place_anchored_widget(ui, child);
+    }
+}
+
+void xui_apply_layout_rules(xui_ui *ui, xui_widget_id id, xui_layout_rules rules)
+{
+    ui->widgets[id].layout = rules;
+    place_anchored_widget(ui, id);
+}
+
+bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds)
+{
+    if (!ui || id >= ui->count || !valid_bounds(bounds)) return false;
+    ui->widgets[id].layout.edges = 0;
+    update_bounds(ui, id, bounds);
+    return true;
+}
+
+static bool within_widget(const xui_ui *ui, xui_widget_id id, xui_widget_id ancestor)
+{
+    for (; id != NONE; id = ui->widgets[id].parent) {
+        if (id == ancestor) return true;
+    }
+    return false;
+}
+
+bool xui_set_visible(xui_ui *ui, xui_widget_id id, bool visible)
+{
+    if (!ui || id >= ui->count) return false;
+    if (ui->widgets[id].hidden == !visible) return true;
+    ui->widgets[id].hidden = !visible;
+    if (!visible) {
+        if (within_widget(ui, ui->focused, id)) ui->focused = NONE;
+        if (within_widget(ui, ui->hovered.widget, id)) ui->hovered = no_hit;
+        if (within_widget(ui, ui->captured, id) || within_widget(ui, ui->pressed.widget, id))
+            xui_cancel_pointer(ui);
+    }
+    return true;
+}
+
+void xui_resize(xui_ui *ui, float width, float height)
+{
+    xui_set_bounds(ui, XUI_ROOT, (xui_rect){0, 0, width, height});
+}
+
+static xui_rect translate(xui_rect local, xui_rect parent)
+{
+    local.x += parent.x;
+    local.y += parent.y;
+    return local;
+}
+
+static xui_rect intersect(xui_rect a, xui_rect b)
+{
+    const float left = fmaxf(a.x, b.x), top = fmaxf(a.y, b.y);
+    const float right = fminf(a.x + a.width, b.x + b.width);
+    const float bottom = fminf(a.y + a.height, b.y + b.height);
+    return (xui_rect){left, top, right - left, bottom - top};
+}
+
+static bool widget_rect(const xui_ui *ui, xui_widget_id id, xui_rect *bounds, xui_rect *clip)
+{
+    const widget *value = &ui->widgets[id];
+    if (value->hidden) return false;
+    if (id == XUI_ROOT) {
+        *bounds = *clip = value->bounds;
+    } else {
+        if (!widget_rect(ui, value->parent, bounds, clip)) return false;
+        *bounds = translate(value->bounds, *bounds);
+        *clip = intersect(*bounds, *clip);
+    }
+    return clip->width > 0 && clip->height > 0;
+}
+
+bool xui_get_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *bounds)
+{
+    if (!ui || id >= ui->count || !bounds) return false;
+    *bounds = ui->widgets[id].bounds;
+    for (id = ui->widgets[id].parent; id != NONE; id = ui->widgets[id].parent)
+        *bounds = translate(*bounds, ui->widgets[id].bounds);
+    return true;
+}
+
+bool xui_get_visible_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *bounds)
+{
+    if (!bounds) return false;
+    *bounds = (xui_rect){0};
+    xui_rect window, clip;
+    if (!ui || id >= ui->count || !widget_rect(ui, id, &window, &clip)) return false;
+    *bounds = clip;
+    return true;
+}
+
+xui_rect xui_vertical_scrollbar_thumb(xui_rect gutter, float content, float viewport, float offset)
+{
+    const float limit = content - viewport;
+    if (!(limit > 0 && viewport > 0 && gutter.height > 0)) return (xui_rect){0};
+    const float height = fmaxf(fminf(gutter.height, 14), gutter.height * (viewport / content));
+    const float fraction = fminf(1, fmaxf(0, offset / limit));
+    return (xui_rect){gutter.x + gutter.width - 7, gutter.y + (gutter.height - height) * fraction, 3, height};
+}
+
+static void draw_focus(const xui_renderer *renderer, xui_rect bounds, xui_color color)
+{
+    if (bounds.width < 4 || bounds.height < 4) return;
+    void *context = renderer->context;
+    renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y, bounds.width, 1}, color);
+    renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y + bounds.height - 1, bounds.width, 1}, color);
+    renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y, 1, bounds.height}, color);
+    renderer->fill_rectangle(context, (xui_rect){bounds.x + bounds.width - 1, bounds.y, 1, bounds.height}, color);
+}
+
+static void fill_widget(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color)
+{
+    if (radius > 0 && renderer->fill_rounded_rectangle) {
+        const float capped = fminf(radius, fminf(bounds.width, bounds.height) / 2);
+        renderer->fill_rounded_rectangle(renderer->context, bounds, capped, color);
+    } else {
+        renderer->fill_rectangle(renderer->context, bounds, color);
+    }
+}
+
+bool xui_measure_text(const xui_renderer *renderer, const char *text, float size, xui_point *extent)
+{
+    if (!renderer || !renderer->measure_text || !text || !extent || !valid_font_size(size)) return false;
+    return renderer->measure_text(renderer->context, text, size, extent);
+}
+
+/* UI lifecycle and theme */
+
+xui_theme xui_default_theme(void)
+{
+    return (xui_theme){xui_default_button_style(), xui_default_tree_style()};
+}
+
+xui_ui *xui_create(xui_color background)
+{
+    xui_ui *ui = calloc(1, sizeof(*ui));
+    if (!ui) return NULL;
+    ui->hovered = ui->pressed = no_hit;
+    ui->focused = ui->captured = NONE;
+    ui->theme = xui_default_theme();
+    if (append_widget(ui, NONE, (widget){.kind = PANEL, .color = background}) == NONE) {
+        free(ui);
+        return NULL;
+    }
+    return ui;
+}
+
+bool xui_set_theme(xui_ui *ui, const xui_theme *theme)
+{
+    if (!ui) return false;
+    const xui_theme resolved = theme ? *theme : xui_default_theme();
+    if (!valid_font_size(resolved.button.text_size) || !valid_tree_style(resolved.tree)) return false;
+    ui->theme = resolved;
+    ui->hovered = ui->pressed = no_hit;
+    return true;
+}
+
+xui_theme xui_get_theme(const xui_ui *ui)
+{
+    return ui ? ui->theme : xui_default_theme();
+}
+
+void xui_destroy(xui_ui *ui)
+{
+    if (!ui) return;
+    for (size_t index = 0; index < ui->count; ++index) {
+        free(ui->widgets[index].text);
+        free(ui->widgets[index].layout_event);
+        release_tree(ui->widgets[index].tree);
+    }
+    free(ui->widgets);
+    free(ui);
+}
+
+size_t xui_widget_checkpoint(const xui_ui *ui)
+{
+    return ui->count;
+}
+
+void xui_rollback_widgets(xui_ui *ui, size_t checkpoint)
+{
+    while (ui->count > checkpoint) {
+        widget *value = &ui->widgets[--ui->count];
+        widget *parent = &ui->widgets[value->parent];
+        parent->last_child = value->previous;
+        if (value->previous == NONE) parent->first_child = NONE;
+        else ui->widgets[value->previous].next = NONE;
+        free(value->text);
+        free(value->layout_event);
+        release_tree(value->tree);
+    }
+}
+
+void xui_own_layout_event(xui_ui *ui, xui_widget_id id, void *binding)
+{
+    ui->widgets[id].layout_event = binding;
+}
+
+/* Panel */
+
+xui_widget_id xui_add_panel(xui_ui *ui, xui_widget_id parent, xui_rect bounds, xui_color color)
+{
+    if (parent == NONE) return NONE;
+    return append_widget(ui, parent, (widget){.kind = PANEL, .bounds = bounds, .color = color});
+}
+
+bool xui_set_panel_focus_target(xui_ui *ui, xui_widget_id panel, xui_widget_id target)
+{
+    if (!ui || panel >= ui->count || ui->widgets[panel].kind != PANEL ||
+        (target != XUI_INVALID_WIDGET && (target == XUI_ROOT || target >= ui->count))) return false;
+    ui->widgets[panel].paint_focus_target = target == XUI_INVALID_WIDGET ? XUI_ROOT : target;
+    return true;
+}
+
+static void draw_panel(const xui_ui *ui, const widget *value,
+                       const xui_renderer *renderer, xui_rect bounds)
+{
+    if (value->paint_focus_target == XUI_ROOT || value->paint_focus_target == ui->focused) {
+        fill_widget(renderer, bounds, value->corner_radius, value->color);
+    }
+}
+
+/* Label */
+
+xui_widget_id xui_add_label(xui_ui *ui, xui_widget_id parent, xui_rect bounds, const char *text,
+                            float size, xui_color color)
+{
+    return add_text_widget(ui, parent, text,
+        (widget){.kind = LABEL, .bounds = bounds, .color = color, .text_size = size});
+}
+
+bool xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment alignment)
+{
+    if (!ui || id >= ui->count || ui->widgets[id].kind != LABEL ||
+        (alignment != XUI_TEXT_LEADING && alignment != XUI_TEXT_CENTER)) return false;
+    ui->widgets[id].text_alignment = alignment;
+    return true;
+}
+
+static void draw_label(const widget *value, const xui_renderer *renderer, void *context, xui_rect bounds)
+{
+    renderer->draw_text(context, bounds, value->text, value->text_size, value->color, value->text_alignment);
+}
+
+/* Button */
+
+xui_button_style xui_default_button_style(void)
+{
+    return (xui_button_style){{33, 89, 162, 255}, {39, 109, 195, 255}, {25, 68, 124, 255},
+        {255, 255, 255, 255}, 16.0f};
+}
+
+xui_widget_id xui_add_button(xui_ui *ui, xui_widget_id parent, xui_rect bounds, const char *text,
+                             xui_click_fn click, void *context, const xui_button_style *style)
+{
+    const xui_button_style resolved = style ? *style : xui_default_button_style();
+    return add_text_widget(ui, parent, text, (widget){.kind = BUTTON, .bounds = bounds,
+        .text_size = resolved.text_size, .button_style = resolved, .use_theme = !style,
+        .click = click, .context = context});
+}
+
+bool xui_set_button_callback(xui_ui *ui, xui_widget_id id, xui_click_fn click, void *context)
+{
+    if (!ui || id >= ui->count || ui->widgets[id].kind != BUTTON) return false;
+    ui->widgets[id].click = click;
+    ui->widgets[id].context = context;
+    return true;
+}
+
+void xui_invoke_button_action(const xui_button_action *action)
+{
+    if (action && action->invoke) action->invoke(action->context);
+}
+
+bool xui_dispatch_button_shortcut(const xui_button_action *action, const xui_input_event *event, bool enabled)
+{
+    if (!action || !action->invoke || !event || action->key == XUI_KEY_UNKNOWN ||
+        event->type != XUI_INPUT_KEY_DOWN || event->data.key.code != action->key ||
+        event->modifiers != action->modifiers) return false;
+    if (enabled && !event->data.key.repeat) xui_invoke_button_action(action);
+    return true;
+}
+
+static void draw_button(const xui_ui *ui, xui_widget_id id, const widget *value,
+                        const xui_renderer *renderer, void *context, xui_rect bounds)
+{
+    const xui_button_style *style = value->use_theme ? &ui->theme.button : &value->button_style;
+    xui_color fill = style->normal;
+    if (id == ui->hovered.widget) fill = id == ui->pressed.widget ? style->pressed : style->hover;
+    fill_widget(renderer, bounds, value->corner_radius, fill);
+    renderer->draw_text(context, bounds, value->text, style->text_size, style->text, XUI_TEXT_CENTER);
+}
+
+static void activate_button(const widget *value)
+{
+    if (value->click) value->click(value->context);
+}
+
+static unsigned button_key(const widget *value, xui_key key, bool repeat)
+{
+    if (key != XUI_KEY_ENTER && key != XUI_KEY_SPACE) return 0;
+    if (!repeat) activate_button(value);
+    return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
+}
+
+/* Tree */
+
+static const float tree_padding = 8.0f;
+static const float disclosure_width = 16.0f;
+static const float bubble_padding_x = 16.0f;
+static const float bubble_padding_y = 9.0f;
+static const float bubble_gap = 6.0f;
+
+xui_tree_style xui_default_tree_style(void)
+{
+    return (xui_tree_style){{26, 35, 49, 255}, {40, 54, 73, 255}, {43, 77, 120, 255},
+        {225, 235, 248, 255}, {142, 165, 193, 255}, 24.0f, 16.0f, 15.0f};
+}
+
+static bool valid_tree_style(xui_tree_style style)
+{
+    return isfinite(style.row_height) && style.row_height >= 1 &&
+        isfinite(style.indent) && style.indent >= 0 && valid_font_size(style.text_size);
+}
+
+static const xui_tree_style *tree_style(const xui_ui *ui, const widget *value)
+{
+    return value->use_theme ? &ui->theme.tree : &value->tree_style;
 }
 
 static void release_tree(tree_data *tree)
@@ -239,141 +674,6 @@ failed:
     return NULL;
 }
 
-static bool valid_bounds(xui_rect rect)
-{
-    return isfinite(rect.x) && isfinite(rect.y) && isfinite(rect.width) && isfinite(rect.height);
-}
-
-static bool valid_font_size(float size) { return isfinite(size) && size > 0; }
-
-static bool valid_tree_style(xui_tree_style style)
-{
-    return isfinite(style.row_height) && style.row_height >= 1 &&
-        isfinite(style.indent) && style.indent >= 0 && valid_font_size(style.text_size);
-}
-
-static const xui_tree_style *tree_style(const xui_ui *ui, const widget *value)
-{
-    return value->use_theme ? &ui->theme.tree : &value->tree_style;
-}
-
-static xui_widget_id append_widget(xui_ui *ui, xui_widget_id parent, widget value)
-{
-    if (!ui || !valid_bounds(value.bounds) ||
-        (parent != NONE && (parent >= ui->count || ui->widgets[parent].kind != PANEL))) return NONE;
-
-    if (ui->count == ui->capacity) {
-        if (ui->capacity > SIZE_MAX / 2 / sizeof(widget)) return NONE;
-        const size_t capacity = ui->capacity ? ui->capacity * 2 : 8;
-        widget *items = realloc(ui->widgets, capacity * sizeof(*items));
-        if (!items) return NONE;
-        ui->widgets = items;
-        ui->capacity = capacity;
-    }
-
-    const xui_widget_id id = ui->count++;
-    value.parent = parent;
-    value.first_child = value.last_child = value.previous = value.next = NONE;
-    if (parent != NONE) {
-        widget *container = &ui->widgets[parent];
-        value.previous = container->last_child;
-        if (value.previous == NONE) container->first_child = id;
-        else ui->widgets[value.previous].next = id;
-        container->last_child = id;
-    }
-    ui->widgets[id] = value;
-    return id;
-}
-
-xui_button_style xui_default_button_style(void)
-{
-    return (xui_button_style){{33, 89, 162, 255}, {39, 109, 195, 255}, {25, 68, 124, 255},
-        {255, 255, 255, 255}, 16.0f};
-}
-
-xui_tree_style xui_default_tree_style(void)
-{
-    return (xui_tree_style){{26, 35, 49, 255}, {40, 54, 73, 255}, {43, 77, 120, 255},
-        {225, 235, 248, 255}, {142, 165, 193, 255}, 24.0f, 16.0f, 15.0f};
-}
-
-xui_theme xui_default_theme(void)
-{
-    return (xui_theme){xui_default_button_style(), xui_default_tree_style()};
-}
-
-xui_ui *xui_create(xui_color background)
-{
-    xui_ui *ui = calloc(1, sizeof(*ui));
-    if (!ui) return NULL;
-    ui->hovered = ui->pressed = no_hit;
-    ui->focused = ui->captured = NONE;
-    ui->theme = xui_default_theme();
-    if (append_widget(ui, NONE, (widget){.kind = PANEL, .color = background}) == NONE) {
-        free(ui);
-        return NULL;
-    }
-    return ui;
-}
-
-bool xui_set_theme(xui_ui *ui, const xui_theme *theme)
-{
-    if (!ui) return false;
-    const xui_theme resolved = theme ? *theme : xui_default_theme();
-    if (!valid_font_size(resolved.button.text_size) || !valid_tree_style(resolved.tree)) return false;
-    ui->theme = resolved;
-    ui->hovered = ui->pressed = no_hit;
-    return true;
-}
-
-xui_theme xui_get_theme(const xui_ui *ui)
-{
-    return ui ? ui->theme : xui_default_theme();
-}
-
-void xui_destroy(xui_ui *ui)
-{
-    if (!ui) return;
-    for (size_t index = 0; index < ui->count; ++index) {
-        free(ui->widgets[index].text);
-        release_tree(ui->widgets[index].tree);
-    }
-    free(ui->widgets);
-    free(ui);
-}
-
-xui_widget_id xui_add_panel(xui_ui *ui, xui_widget_id parent, xui_rect bounds, xui_color color)
-{
-    if (parent == NONE) return NONE;
-    return append_widget(ui, parent, (widget){.kind = PANEL, .bounds = bounds, .color = color});
-}
-
-static xui_widget_id add_text_widget(xui_ui *ui, xui_widget_id parent, const char *text, widget value)
-{
-    if (parent == NONE || !valid_font_size(value.text_size)) return NONE;
-    value.text = copy_text(text);
-    if (!value.text) return NONE;
-    const xui_widget_id id = append_widget(ui, parent, value);
-    if (id == NONE) free(value.text);
-    return id;
-}
-
-xui_widget_id xui_add_label(xui_ui *ui, xui_widget_id parent, xui_rect bounds, const char *text,
-                            float size, xui_color color)
-{
-    return add_text_widget(ui, parent, text,
-        (widget){.kind = LABEL, .bounds = bounds, .color = color, .text_size = size});
-}
-
-xui_widget_id xui_add_button(xui_ui *ui, xui_widget_id parent, xui_rect bounds, const char *text,
-                             xui_click_fn click, void *context, const xui_button_style *style)
-{
-    const xui_button_style resolved = style ? *style : xui_default_button_style();
-    return add_text_widget(ui, parent, text, (widget){.kind = BUTTON, .bounds = bounds,
-        .text_size = resolved.text_size, .button_style = resolved, .use_theme = !style,
-        .click = click, .context = context});
-}
-
 xui_widget_id xui_add_tree(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
                            const xui_tree_node *nodes, size_t count, xui_select_fn select, void *context,
                            const xui_tree_style *style)
@@ -388,75 +688,11 @@ xui_widget_id xui_add_tree(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
     return id;
 }
 
-static bool valid_source(xui_texture texture, xui_rect source)
+bool xui_set_tree_callback(xui_ui *ui, xui_widget_id id, xui_select_fn select, void *context)
 {
-    return !texture || (valid_bounds(source) && source.x >= 0 && source.y >= 0 &&
-        source.width > 0 && source.height > 0);
-}
-
-xui_widget_id xui_add_image(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
-                            xui_texture texture, xui_rect source)
-{
-    if (parent == NONE || !valid_source(texture, source)) return NONE;
-    return append_widget(ui, parent, (widget){.kind = IMAGE, .bounds = bounds, .texture = texture, .source = source});
-}
-
-bool xui_set_image(xui_ui *ui, xui_widget_id id, xui_texture texture, xui_rect source)
-{
-    if (!ui || id >= ui->count || ui->widgets[id].kind != IMAGE || !valid_source(texture, source)) return false;
-    ui->widgets[id].texture = texture;
-    ui->widgets[id].source = source;
-    return true;
-}
-
-bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text)
-{
-    if (!ui || id >= ui->count || !ui->widgets[id].text) return false;
-    char *replacement = copy_text(text);
-    if (!replacement) return false;
-    free(ui->widgets[id].text);
-    ui->widgets[id].text = replacement;
-    return true;
-}
-
-bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color)
-{
-    if (!ui || id >= ui->count) return false;
-    widget *value = &ui->widgets[id];
-    if (value->kind != PANEL && value->kind != LABEL) return false;
-    value->color = color;
-    return true;
-}
-
-bool xui_set_panel_focus_target(xui_ui *ui, xui_widget_id panel, xui_widget_id target)
-{
-    if (!ui || panel >= ui->count || ui->widgets[panel].kind != PANEL ||
-        (target != XUI_INVALID_WIDGET && (target == XUI_ROOT || target >= ui->count))) return false;
-    ui->widgets[panel].paint_focus_target = target == XUI_INVALID_WIDGET ? XUI_ROOT : target;
-    return true;
-}
-
-bool xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment alignment)
-{
-    if (!ui || id >= ui->count || ui->widgets[id].kind != LABEL ||
-        (alignment != XUI_TEXT_LEADING && alignment != XUI_TEXT_CENTER)) return false;
-    ui->widgets[id].text_alignment = alignment;
-    return true;
-}
-
-bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius)
-{
-    if (!ui || id >= ui->count || !isfinite(radius) || radius < 0) return false;
-    widget *value = &ui->widgets[id];
-    if (value->kind != PANEL && value->kind != BUTTON && value->kind != TREE) return false;
-    value->corner_radius = radius;
-    return true;
-}
-
-bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds)
-{
-    if (!ui || id >= ui->count || !valid_bounds(bounds)) return false;
-    ui->widgets[id].bounds = bounds;
+    if (!ui || id >= ui->count || ui->widgets[id].kind != TREE) return false;
+    ui->widgets[id].select = select;
+    ui->widgets[id].context = context;
     return true;
 }
 
@@ -609,9 +845,10 @@ bool xui_tree_set_text_layout(xui_ui *ui, xui_widget_id id, const xui_text_layou
     if (!ui || id >= ui->count || !ui->widgets[id].tree) return false;
     if (layout && ((!!layout->geometry.hit != !!layout->geometry.range) ||
         (!!layout->height != !!layout->draw) ||
-        ((layout->styled.height || layout->styled.draw || layout->styled.hit || layout->styled.range) &&
-         (!layout->height || !layout->geometry.hit || !layout->styled.height || !layout->styled.draw ||
-          !layout->styled.hit || !layout->styled.range)))) return false;
+        (!!layout->styled.height != !!layout->styled.draw) ||
+        (!!layout->styled.hit != !!layout->styled.range) ||
+        (layout->styled.height && (!layout->height || (!!layout->geometry.hit != !!layout->styled.hit))) ||
+        (layout->styled.hit && !layout->styled.height))) return false;
     ui->widgets[id].text_layout = layout ? *layout : (xui_text_layout){0};
     ui->widgets[id].tree->layout_ready = false;
     ui->widgets[id].tree->layout_width = 0;
@@ -672,38 +909,7 @@ size_t xui_tree_copy_text(const xui_ui *ui, xui_widget_id id, char *buffer, size
     return required;
 }
 
-void xui_resize(xui_ui *ui, float width, float height)
-{
-    xui_set_bounds(ui, XUI_ROOT, (xui_rect){0, 0, width, height});
-}
-
-static xui_rect translate(xui_rect local, xui_rect parent)
-{
-    local.x += parent.x;
-    local.y += parent.y;
-    return local;
-}
-
-static xui_rect intersect(xui_rect a, xui_rect b)
-{
-    const float left = fmaxf(a.x, b.x), top = fmaxf(a.y, b.y);
-    const float right = fminf(a.x + a.width, b.x + b.width);
-    const float bottom = fminf(a.y + a.height, b.y + b.height);
-    return (xui_rect){left, top, right - left, bottom - top};
-}
-
-static bool widget_rect(const xui_ui *ui, xui_widget_id id, xui_rect *bounds, xui_rect *clip)
-{
-    const widget *value = &ui->widgets[id];
-    if (id == XUI_ROOT) {
-        *bounds = *clip = value->bounds;
-    } else {
-        if (!widget_rect(ui, value->parent, bounds, clip)) return false;
-        *bounds = translate(value->bounds, *bounds);
-        *clip = intersect(*bounds, *clip);
-    }
-    return clip->width > 0 && clip->height > 0;
-}
+/* Tree layout and drawing */
 
 static float tree_row_top(const tree_data *tree, float row_height, size_t row)
 {
@@ -829,15 +1035,6 @@ bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id)
     return limit - value->tree->scroll <= 0.5f;
 }
 
-xui_rect xui_vertical_scrollbar_thumb(xui_rect gutter, float content, float viewport, float offset)
-{
-    const float limit = content - viewport;
-    if (!(limit > 0 && viewport > 0 && gutter.height > 0)) return (xui_rect){0};
-    const float height = fmaxf(fminf(gutter.height, 14), gutter.height * (viewport / content));
-    const float fraction = fminf(1, fmaxf(0, offset / limit));
-    return (xui_rect){gutter.x + gutter.width - 7, gutter.y + (gutter.height - height) * fraction, 3, height};
-}
-
 typedef struct { float limit, scroll, travel; xui_rect thumb; } scroll_metrics;
 
 static scroll_metrics tree_scroll_metrics(const widget *value, const xui_tree_style *style, xui_rect bounds, xui_rect clip)
@@ -851,16 +1048,6 @@ static scroll_metrics tree_scroll_metrics(const widget *value, const xui_tree_st
     const xui_rect gutter = {bounds.x + bounds.width - XUI_SCROLLBAR_GUTTER, clip.y, XUI_SCROLLBAR_GUTTER, clip.height};
     const xui_rect thumb = xui_vertical_scrollbar_thumb(gutter, viewport + limit, viewport, scroll);
     return (scroll_metrics){limit, scroll, clip.height - thumb.height, thumb};
-}
-
-static void draw_focus(const xui_renderer *renderer, xui_rect bounds, xui_color color)
-{
-    if (bounds.width < 4 || bounds.height < 4) return;
-    void *context = renderer->context;
-    renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y, bounds.width, 1}, color);
-    renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y + bounds.height - 1, bounds.width, 1}, color);
-    renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y, 1, bounds.height}, color);
-    renderer->fill_rectangle(context, (xui_rect){bounds.x + bounds.width - 1, bounds.y, 1, bounds.height}, color);
 }
 
 static xui_rect tree_text_bounds(xui_rect bounds, const xui_tree_style *style, const tree_node *node,
@@ -887,16 +1074,6 @@ static void highlight_text(void *context, xui_rect bounds)
     const xui_rect clipped = intersect(bounds, highlight->clip);
     if (clipped.width > 0 && clipped.height > 0) {
         highlight->renderer->fill_rectangle(highlight->renderer->context, clipped, highlight->color);
-    }
-}
-
-static void fill_widget(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color)
-{
-    if (radius > 0 && renderer->fill_rounded_rectangle) {
-        const float capped = fminf(radius, fminf(bounds.width, bounds.height) / 2);
-        renderer->fill_rounded_rectangle(renderer->context, bounds, capped, color);
-    } else {
-        renderer->fill_rectangle(renderer->context, bounds, color);
     }
 }
 
@@ -1028,74 +1205,11 @@ static void draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *re
     if (id == ui->focused && tree->keyboard == NONE && !rounded_rows) draw_focus(renderer, clip, style->indicator);
 }
 
-static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer,
-                        xui_rect parent, xui_rect parent_clip)
+/* Tree hit testing and interaction */
+
+static hit hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
+                         xui_point position, xui_rect bounds, xui_rect clip)
 {
-    const widget *value = &ui->widgets[id];
-    const xui_rect bounds = translate(value->bounds, parent);
-    const xui_rect clip = intersect(bounds, parent_clip);
-    if (!(clip.width > 0 && clip.height > 0)) return;
-
-    void *context = renderer->context;
-    renderer->set_clip(context, clip);
-    switch (value->kind) {
-    case PANEL:
-        if (value->paint_focus_target == XUI_ROOT || value->paint_focus_target == ui->focused) {
-            fill_widget(renderer, bounds, value->corner_radius, value->color);
-        }
-        break;
-    case LABEL:
-        renderer->draw_text(context, bounds, value->text, value->text_size, value->color, value->text_alignment);
-        break;
-    case BUTTON: {
-        const xui_button_style *style = value->use_theme ? &ui->theme.button : &value->button_style;
-        xui_color fill = style->normal;
-        if (id == ui->hovered.widget) fill = id == ui->pressed.widget ? style->pressed : style->hover;
-        fill_widget(renderer, bounds, value->corner_radius, fill);
-        renderer->draw_text(context, bounds, value->text, style->text_size, style->text, XUI_TEXT_CENTER);
-        break;
-    }
-    case TREE:
-        draw_tree(ui, id, renderer, bounds, clip);
-        break;
-    case IMAGE:
-        if (value->texture && renderer->draw_texture) {
-            renderer->draw_texture(context, value->texture, value->source, bounds);
-        }
-        break;
-    }
-    if (id == ui->focused && value->kind != TREE) draw_focus(renderer, bounds, ui->theme.tree.indicator);
-    for (xui_widget_id child = value->first_child; child != NONE; child = ui->widgets[child].next) {
-        draw_widget(ui, child, renderer, bounds, clip);
-    }
-}
-
-void xui_draw(const xui_ui *ui, const xui_renderer *renderer)
-{
-    if (!ui || !renderer || !renderer->set_clip || !renderer->fill_rectangle || !renderer->draw_text) return;
-    draw_widget(ui, XUI_ROOT, renderer, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
-}
-
-bool xui_measure_text(const xui_renderer *renderer, const char *text, float size, xui_point *extent)
-{
-    if (!renderer || !renderer->measure_text || !text || !extent || !valid_font_size(size)) return false;
-    return renderer->measure_text(renderer->context, text, size, extent);
-}
-
-static hit hit_test(const xui_ui *ui, xui_widget_id id, xui_point position, xui_rect parent, xui_rect parent_clip)
-{
-    const widget *value = &ui->widgets[id];
-    const xui_rect bounds = translate(value->bounds, parent);
-    const xui_rect clip = intersect(bounds, parent_clip);
-    if (!(position.x >= clip.x && position.x < clip.x + clip.width &&
-          position.y >= clip.y && position.y < clip.y + clip.height)) return no_hit;
-
-    for (xui_widget_id child = value->last_child; child != NONE; child = ui->widgets[child].previous) {
-        const hit target = hit_test(ui, child, position, bounds, clip);
-        if (target.widget != NONE) return target;
-    }
-    if (!value->tree) return value->kind == BUTTON || value->input ? (hit){.widget = id, .node = NONE} : no_hit;
-
     const tree_data *tree = value->tree;
     const xui_tree_style *style = tree_style(ui, value);
     const float height = clip.y + clip.height - bounds.y;
@@ -1116,12 +1230,6 @@ static hit hit_test(const xui_ui *ui, xui_widget_id id, xui_point position, xui_
                 left + disclosure_width <= right));
     }
     return result;
-}
-
-static bool same_hit(hit a, hit b)
-{
-    return a.widget == b.widget && a.node == b.node && a.disclosure == b.disclosure &&
-        a.scrollbar == b.scrollbar && a.text == b.text;
 }
 
 static bool text_position(xui_ui *ui, xui_widget_id id, xui_point point, bool dragging, text_mark *mark)
@@ -1192,34 +1300,8 @@ static bool drag_scrollbar(xui_ui *ui, float y)
     return scroll != metrics.scroll;
 }
 
-bool xui_pointer_move(xui_ui *ui, xui_point position)
+static void tree_press_row(xui_ui *ui, xui_point position)
 {
-    if (!ui) return false;
-    const bool scrolled = drag_scrollbar(ui, position.y);
-    const bool selected = drag_text(ui, position);
-    const hit previous = ui->hovered;
-    ui->hovered = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
-    return scrolled || selected || !same_hit(previous, ui->hovered);
-}
-
-bool xui_pointer_leave(xui_ui *ui)
-{
-    if (!ui) return false;
-    const bool changed = ui->hovered.widget != NONE;
-    ui->hovered = no_hit;
-    return changed;
-}
-
-bool xui_pointer_down(xui_ui *ui, xui_point position)
-{
-    if (!ui) return false;
-    xui_pointer_move(ui, position);
-    ui->pressed = ui->hovered;
-    if (ui->pressed.widget != NONE && ui->widgets[ui->pressed.widget].tree &&
-        ui->pressed.node == NONE && !ui->pressed.scrollbar && !ui->pressed.text) {
-        ui->pressed = no_hit;
-    }
-    xui_focus(ui, ui->hovered.widget);
     if (ui->pressed.text) {
         text_mark hit;
         if (!text_position(ui, ui->pressed.widget, position, false, &hit)) {
@@ -1232,7 +1314,10 @@ bool xui_pointer_down(xui_ui *ui, xui_point position)
     } else if (ui->pressed.node != NONE) {
         ui->widgets[ui->pressed.widget].tree->keyboard = ui->pressed.node;
     }
-    ui->captured = ui->pressed.widget;
+}
+
+static void tree_press_scrollbar(xui_ui *ui, xui_point position)
+{
     if (ui->pressed.scrollbar) {
         xui_rect bounds, clip;
         if (widget_rect(ui, ui->pressed.widget, &bounds, &clip)) {
@@ -1248,7 +1333,6 @@ bool xui_pointer_down(xui_ui *ui, xui_point position)
             }
         }
     }
-    return ui->captured != NONE;
 }
 
 static void select_row(widget *value, size_t index)
@@ -1278,13 +1362,8 @@ static void expand_node(xui_ui *ui, hit target, xui_point position, bool expande
     xui_pointer_move(ui, position);
 }
 
-static void activate(xui_ui *ui, hit target, xui_point position)
+static void activate_tree(xui_ui *ui, widget *value, hit target, xui_point position)
 {
-    widget *value = &ui->widgets[target.widget];
-    if (!value->tree) {
-        if (value->click) value->click(value->context);
-        return;
-    }
     if (target.disclosure) {
         expand_node(ui, target, position, !value->tree->nodes[target.node].expanded);
     } else {
@@ -1292,23 +1371,17 @@ static void activate(xui_ui *ui, hit target, xui_point position)
     }
 }
 
-bool xui_pointer_up(xui_ui *ui, xui_point position)
+static bool tree_double_click(xui_ui *ui, hit target, xui_point position)
 {
-    if (!ui) return false;
-    const bool changed = xui_pointer_move(ui, position);
-    const hit pressed = ui->pressed;
-    const bool captured = xui_cancel_pointer(ui);
-    if (pressed.widget != NONE && !pressed.scrollbar && !pressed.text && same_hit(pressed, ui->hovered)) {
-        activate(ui, ui->hovered, position);
-    }
-    return changed || captured;
+    if (target.widget == NONE || target.node == NONE) return false;
+    const tree_data *tree = ui->widgets[target.widget].tree;
+    if (target.node + 1 >= tree->nodes[target.node].subtree_end) return false;
+    expand_node(ui, target, position, true);
+    return true;
 }
 
-bool xui_pointer_scroll(xui_ui *ui, xui_point position, float rows)
+static bool tree_scroll(xui_ui *ui, hit target, xui_point position, float rows)
 {
-    if (!ui || !isfinite(rows)) return false;
-    const hit target = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
-    if (target.widget == NONE) return false;
     const widget *value = &ui->widgets[target.widget];
     if (!value->tree) return false;
     const float row_height = tree_style(ui, value)->row_height;
@@ -1316,68 +1389,6 @@ bool xui_pointer_scroll(xui_ui *ui, xui_point position, float rows)
     const float previous = fminf(value->tree->scroll, limit);
     value->tree->scroll = fminf(limit, fmaxf(0, previous + rows * row_height));
     return xui_pointer_move(ui, position) || value->tree->scroll != previous;
-}
-
-bool xui_cancel_pointer(xui_ui *ui)
-{
-    if (!ui) return false;
-    const bool changed = ui->captured != NONE;
-    ui->pressed = no_hit;
-    ui->captured = NONE;
-    return changed;
-}
-
-static bool focusable(const xui_ui *ui, xui_widget_id id)
-{
-    const widget *value = &ui->widgets[id];
-    if (value->focus_disabled) return false;
-    if (value->kind != BUTTON && !value->tree && !value->input) return false;
-    xui_rect bounds, clip;
-    return widget_rect(ui, id, &bounds, &clip);
-}
-
-bool xui_set_input_handler(xui_ui *ui, xui_widget_id id, xui_input_fn handler, void *context)
-{
-    if (!ui || id >= ui->count) return false;
-    ui->widgets[id].input = handler;
-    ui->widgets[id].input_context = context;
-    if (ui->focused == id && !focusable(ui, id)) ui->focused = NONE;
-    return true;
-}
-
-bool xui_set_focus_enabled(xui_ui *ui, xui_widget_id id, bool enabled)
-{
-    if (!ui || id >= ui->count) return false;
-    ui->widgets[id].focus_disabled = !enabled;
-    if (!enabled && ui->focused == id) ui->focused = NONE;
-    return true;
-}
-
-bool xui_focus(xui_ui *ui, xui_widget_id id)
-{
-    if (!ui || (id != NONE && (id >= ui->count || !focusable(ui, id)))) return false;
-    ui->focused = id;
-    return true;
-}
-
-xui_widget_id xui_focused_widget(const xui_ui *ui)
-{
-    return ui ? ui->focused : NONE;
-}
-
-static unsigned cycle_focus(xui_ui *ui, bool reverse)
-{
-    size_t id = ui->focused;
-    if (id == NONE) id = reverse ? 0 : ui->count - 1;
-    for (size_t count = 0; count < ui->count; ++count) {
-        if (reverse) id = id == 0 ? ui->count - 1 : id - 1;
-        else id = id + 1 == ui->count ? 0 : id + 1;
-        if (focusable(ui, id)) {
-            ui->focused = id;
-            return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
-        }
-    }
-    return 0;
 }
 
 /* Visible nodes retain their preorder indices, so they can be searched by index. */
@@ -1483,6 +1494,226 @@ static unsigned tree_key(xui_ui *ui, xui_widget_id id, xui_key key, bool repeat)
     return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
 }
 
+/* Image */
+
+static bool valid_source(xui_texture texture, xui_rect source)
+{
+    return !texture || (valid_bounds(source) && source.x >= 0 && source.y >= 0 &&
+        source.width > 0 && source.height > 0);
+}
+
+xui_widget_id xui_add_image(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
+                            xui_texture texture, xui_rect source)
+{
+    if (parent == NONE || !valid_source(texture, source)) return NONE;
+    return append_widget(ui, parent, (widget){.kind = IMAGE, .bounds = bounds, .texture = texture, .source = source});
+}
+
+bool xui_set_image(xui_ui *ui, xui_widget_id id, xui_texture texture, xui_rect source)
+{
+    if (!ui || id >= ui->count || ui->widgets[id].kind != IMAGE || !valid_source(texture, source)) return false;
+    ui->widgets[id].texture = texture;
+    ui->widgets[id].source = source;
+    return true;
+}
+
+static void draw_image(const widget *value, const xui_renderer *renderer, void *context, xui_rect bounds)
+{
+    if (value->texture && renderer->draw_texture) {
+        renderer->draw_texture(context, value->texture, value->source, bounds);
+    }
+}
+
+/* Drawing traversal */
+
+static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer,
+                        xui_rect parent, xui_rect parent_clip)
+{
+    const widget *value = &ui->widgets[id];
+    if (value->hidden) return;
+    const xui_rect bounds = translate(value->bounds, parent);
+    const xui_rect clip = intersect(bounds, parent_clip);
+    if (!(clip.width > 0 && clip.height > 0)) return;
+
+    void *context = renderer->context;
+    renderer->set_clip(context, clip);
+    switch (value->kind) {
+    case PANEL:
+        draw_panel(ui, value, renderer, bounds);
+        break;
+    case LABEL:
+        draw_label(value, renderer, context, bounds);
+        break;
+    case BUTTON:
+        draw_button(ui, id, value, renderer, context, bounds);
+        break;
+    case TREE:
+        draw_tree(ui, id, renderer, bounds, clip);
+        break;
+    case IMAGE:
+        draw_image(value, renderer, context, bounds);
+        break;
+    }
+    if (id == ui->focused && value->kind != TREE) draw_focus(renderer, bounds, ui->theme.tree.indicator);
+    for (xui_widget_id child = value->first_child; child != NONE; child = ui->widgets[child].next) {
+        draw_widget(ui, child, renderer, bounds, clip);
+    }
+}
+
+void xui_draw(const xui_ui *ui, const xui_renderer *renderer)
+{
+    if (!ui || !renderer || !renderer->set_clip || !renderer->fill_rectangle || !renderer->draw_text) return;
+    draw_widget(ui, XUI_ROOT, renderer, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
+}
+
+/* Hit testing, focus, and input dispatch */
+
+static hit hit_test(const xui_ui *ui, xui_widget_id id, xui_point position, xui_rect parent, xui_rect parent_clip)
+{
+    const widget *value = &ui->widgets[id];
+    if (value->hidden) return no_hit;
+    const xui_rect bounds = translate(value->bounds, parent);
+    const xui_rect clip = intersect(bounds, parent_clip);
+    if (!(position.x >= clip.x && position.x < clip.x + clip.width &&
+          position.y >= clip.y && position.y < clip.y + clip.height)) return no_hit;
+
+    for (xui_widget_id child = value->last_child; child != NONE; child = ui->widgets[child].previous) {
+        const hit target = hit_test(ui, child, position, bounds, clip);
+        if (target.widget != NONE) return target;
+    }
+    if (!value->tree) return value->kind == BUTTON || value->input ? (hit){.widget = id, .node = NONE} : no_hit;
+    return hit_test_tree(ui, id, value, position, bounds, clip);
+}
+
+static bool same_hit(hit a, hit b)
+{
+    return a.widget == b.widget && a.node == b.node && a.disclosure == b.disclosure &&
+        a.scrollbar == b.scrollbar && a.text == b.text;
+}
+
+bool xui_pointer_move(xui_ui *ui, xui_point position)
+{
+    if (!ui) return false;
+    const bool scrolled = drag_scrollbar(ui, position.y);
+    const bool selected = drag_text(ui, position);
+    const hit previous = ui->hovered;
+    ui->hovered = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
+    return scrolled || selected || !same_hit(previous, ui->hovered);
+}
+
+bool xui_pointer_leave(xui_ui *ui)
+{
+    if (!ui) return false;
+    const bool changed = ui->hovered.widget != NONE;
+    ui->hovered = no_hit;
+    return changed;
+}
+
+bool xui_pointer_down(xui_ui *ui, xui_point position)
+{
+    if (!ui) return false;
+    xui_pointer_move(ui, position);
+    ui->pressed = ui->hovered;
+    if (ui->pressed.widget != NONE && ui->widgets[ui->pressed.widget].tree &&
+        ui->pressed.node == NONE && !ui->pressed.scrollbar && !ui->pressed.text) {
+        ui->pressed = no_hit;
+    }
+    xui_focus(ui, ui->hovered.widget);
+    tree_press_row(ui, position);
+    ui->captured = ui->pressed.widget;
+    tree_press_scrollbar(ui, position);
+    return ui->captured != NONE;
+}
+
+static void activate(xui_ui *ui, hit target, xui_point position)
+{
+    widget *value = &ui->widgets[target.widget];
+    if (value->tree) activate_tree(ui, value, target, position);
+    else activate_button(value);
+}
+
+bool xui_pointer_up(xui_ui *ui, xui_point position)
+{
+    if (!ui) return false;
+    const bool changed = xui_pointer_move(ui, position);
+    const hit pressed = ui->pressed;
+    const bool captured = xui_cancel_pointer(ui);
+    if (pressed.widget != NONE && !pressed.scrollbar && !pressed.text && same_hit(pressed, ui->hovered)) {
+        activate(ui, ui->hovered, position);
+    }
+    return changed || captured;
+}
+
+bool xui_pointer_scroll(xui_ui *ui, xui_point position, float rows)
+{
+    if (!ui || !isfinite(rows)) return false;
+    const hit target = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
+    if (target.widget == NONE) return false;
+    return tree_scroll(ui, target, position, rows);
+}
+
+bool xui_cancel_pointer(xui_ui *ui)
+{
+    if (!ui) return false;
+    const bool changed = ui->captured != NONE;
+    ui->pressed = no_hit;
+    ui->captured = NONE;
+    return changed;
+}
+
+static bool focusable(const xui_ui *ui, xui_widget_id id)
+{
+    const widget *value = &ui->widgets[id];
+    if (value->focus_disabled) return false;
+    if (value->kind != BUTTON && !value->tree && !value->input) return false;
+    xui_rect bounds, clip;
+    return widget_rect(ui, id, &bounds, &clip);
+}
+
+bool xui_set_input_handler(xui_ui *ui, xui_widget_id id, xui_input_fn handler, void *context)
+{
+    if (!ui || id >= ui->count) return false;
+    ui->widgets[id].input = handler;
+    ui->widgets[id].input_context = context;
+    if (ui->focused == id && !focusable(ui, id)) ui->focused = NONE;
+    return true;
+}
+
+bool xui_set_focus_enabled(xui_ui *ui, xui_widget_id id, bool enabled)
+{
+    if (!ui || id >= ui->count) return false;
+    ui->widgets[id].focus_disabled = !enabled;
+    if (!enabled && ui->focused == id) ui->focused = NONE;
+    return true;
+}
+
+bool xui_focus(xui_ui *ui, xui_widget_id id)
+{
+    if (!ui || (id != NONE && (id >= ui->count || !focusable(ui, id)))) return false;
+    ui->focused = id;
+    return true;
+}
+
+xui_widget_id xui_focused_widget(const xui_ui *ui)
+{
+    return ui ? ui->focused : NONE;
+}
+
+static unsigned cycle_focus(xui_ui *ui, bool reverse)
+{
+    size_t id = ui->focused;
+    if (id == NONE) id = reverse ? 0 : ui->count - 1;
+    for (size_t count = 0; count < ui->count; ++count) {
+        if (reverse) id = id == 0 ? ui->count - 1 : id - 1;
+        else id = id + 1 == ui->count ? 0 : id + 1;
+        if (focusable(ui, id)) {
+            ui->focused = id;
+            return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
+        }
+    }
+    return 0;
+}
+
 static bool dispatch_handler(xui_ui *ui, xui_widget_id id, const xui_input_event *event)
 {
     if (id == NONE) return false;
@@ -1534,20 +1765,6 @@ static unsigned pointer_button_input(xui_ui *ui, const xui_input_event *event)
     return moved || previous != ui->focused ? XUI_INPUT_REDRAW : 0;
 }
 
-void xui_invoke_button_action(const xui_button_action *action)
-{
-    if (action && action->invoke) action->invoke(action->context);
-}
-
-bool xui_dispatch_button_shortcut(const xui_button_action *action, const xui_input_event *event, bool enabled)
-{
-    if (!action || !action->invoke || !event || action->key == XUI_KEY_UNKNOWN ||
-        event->type != XUI_INPUT_KEY_DOWN || event->data.key.code != action->key ||
-        event->modifiers != action->modifiers) return false;
-    if (enabled && !event->data.key.repeat) xui_invoke_button_action(action);
-    return true;
-}
-
 static unsigned keyboard_input(xui_ui *ui, const xui_input_event *event)
 {
     xui_widget_id id = ui->focused;
@@ -1561,11 +1778,7 @@ static unsigned keyboard_input(xui_ui *ui, const xui_input_event *event)
     if (id == NONE) return 0;
     widget *value = &ui->widgets[id];
     if (value->tree) return tree_key(ui, id, key, event->data.key.repeat);
-    if (value->kind == BUTTON && (key == XUI_KEY_ENTER || key == XUI_KEY_SPACE)) {
-        if (!event->data.key.repeat && value->click) value->click(value->context);
-        return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
-    }
-    return 0;
+    return value->kind == BUTTON ? button_key(value, key, event->data.key.repeat) : 0;
 }
 
 unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event)
@@ -1588,12 +1801,8 @@ unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event)
     case XUI_INPUT_POINTER_DOUBLE_CLICK: {
         const xui_point position = event->data.pointer.position;
         const hit target = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
-        if (event->data.pointer.button == XUI_POINTER_PRIMARY && target.widget != NONE && target.node != NONE) {
-            const tree_data *tree = ui->widgets[target.widget].tree;
-            if (target.node + 1 < tree->nodes[target.node].subtree_end) {
-                expand_node(ui, target, position, true);
-                return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
-            }
+        if (event->data.pointer.button == XUI_POINTER_PRIMARY && tree_double_click(ui, target, position)) {
+            return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
         }
         xui_input_event down = *event;
         down.type = XUI_INPUT_POINTER_DOWN;

@@ -1,11 +1,21 @@
 #include "win32_controls.h"
 
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <windowsx.h>
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <new>
+#include <string>
+
+void xui_win32_confirm(HWND owner, const wchar_t* title, xui_click_fn on_confirm, void* context)
+{
+    if (on_confirm && MessageBoxW(owner, title, L"确认", MB_OKCANCEL | MB_DEFBUTTON2) == IDOK) {
+        on_confirm(context);
+    }
+}
 
 COLORREF xui_win32_color(xui_color color)
 {
@@ -30,6 +40,118 @@ void xui_win32_paint_rounded_rect(HDC dc, RECT bounds, int diameter, xui_color f
     RoundRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom, diameter, diameter);
     SelectObject(dc, pen);
     SelectObject(dc, brush);
+}
+
+struct named_edit {
+    std::wstring name;
+    bool framed;
+    xui_win32_edit_frame frame;
+};
+
+static void paint_edit_frame(HWND edit, HDC dc, const xui_win32_edit_frame& frame)
+{
+    RECT bounds{};
+    if (!GetWindowRect(edit, &bounds)) return;
+    OffsetRect(&bounds, -bounds.left, -bounds.top);
+    const auto dpi = GetDpiForWindow(edit);
+    const int horizontal = MulDiv(6, dpi, 96), vertical = MulDiv(4, dpi, 96);
+    const auto saved = SaveDC(dc);
+    if (!saved) return;
+    // Leave the EDIT client and any native scrollbars to the system.
+    ExcludeClipRect(dc, horizontal, vertical, bounds.right - horizontal, bounds.bottom - vertical);
+    xui_win32_paint_rect(dc, bounds, frame.surround, frame.surround);
+    xui_win32_paint_rounded_rect(dc, bounds, MulDiv(12, dpi, 96), frame.fill, frame.outline);
+    RestoreDC(dc, saved);
+}
+
+static LRESULT CALLBACK named_edit_proc(HWND edit, UINT message, WPARAM wparam, LPARAM lparam,
+                                        UINT_PTR id, DWORD_PTR context)
+{
+    auto* state = reinterpret_cast<named_edit*>(context);
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(edit, named_edit_proc, id);
+        delete state;
+        return DefSubclassProc(edit, message, wparam, lparam);
+    }
+    if (!state->framed) return DefSubclassProc(edit, message, wparam, lparam);
+    if (message == WM_NCCALCSIZE) {
+        auto& bounds = wparam ? reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam)->rgrc[0] :
+            *reinterpret_cast<RECT*>(lparam);
+        const auto dpi = GetDpiForWindow(edit);
+        const auto horizontal = std::min(MulDiv(6, dpi, 96), static_cast<int>(bounds.right - bounds.left) / 2);
+        const auto vertical = std::min(MulDiv(4, dpi, 96), static_cast<int>(bounds.bottom - bounds.top) / 2);
+        InflateRect(&bounds, -horizontal, -vertical);
+    }
+    const auto result = DefSubclassProc(edit, message, wparam, lparam);
+    if (message == WM_NCHITTEST && result != HTHSCROLL && result != HTVSCROLL) return HTCLIENT;
+    if (message == WM_NCPAINT) {
+        if (const auto dc = GetWindowDC(edit)) {
+            paint_edit_frame(edit, dc, state->frame);
+            ReleaseDC(edit, dc);
+        }
+    } else if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
+        paint_edit_frame(edit, reinterpret_cast<HDC>(wparam), state->frame);
+    }
+    return result;
+}
+
+static named_edit* edit_state(HWND edit)
+{
+    DWORD_PTR state = 0;
+    return edit && GetWindowSubclass(edit, named_edit_proc, 0, &state) ? reinterpret_cast<named_edit*>(state) : nullptr;
+}
+
+HWND xui_win32_edit_find(HWND parent, const wchar_t* name)
+{
+    if (!parent || !name || !*name) return nullptr;
+    for (auto child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+        if (const auto state = edit_state(child); state && state->name == name) return child;
+    }
+    return nullptr;
+}
+
+HWND xui_win32_edit_create(HWND parent, HINSTANCE instance, RECT bounds, const xui_win32_edit_spec* spec)
+{
+    if (!parent || !spec || !spec->name || !*spec->name || xui_win32_edit_find(parent, spec->name)) return nullptr;
+    try {
+        auto state = std::make_unique<named_edit>(named_edit{spec->name, spec->frame != nullptr,
+            spec->frame ? *spec->frame : xui_win32_edit_frame{}});
+        const auto edit = CreateWindowExW(0, L"EDIT", spec->text, WS_CHILD | WS_TABSTOP | spec->style,
+            bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, parent,
+            reinterpret_cast<HMENU>(static_cast<UINT_PTR>(spec->id)), instance, nullptr);
+        if (!edit) return nullptr;
+        if (!SetWindowSubclass(edit, named_edit_proc, 0, reinterpret_cast<DWORD_PTR>(state.get()))) {
+            DestroyWindow(edit);
+            return nullptr;
+        }
+        state.release();
+        if (spec->frame) SetWindowPos(edit, nullptr, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        if (spec->text_limit) SendMessageW(edit, EM_SETLIMITTEXT, spec->text_limit, 0);
+        if (spec->placeholder) SendMessageW(edit, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(spec->placeholder));
+        return edit;
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+void xui_win32_edit_set_frame(HWND edit, xui_win32_edit_frame frame)
+{
+    if (const auto state = edit_state(edit); state && state->framed) {
+        state->frame = frame;
+        RedrawWindow(edit, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE);
+    }
+}
+
+void xui_win32_paint_icon_button(const DRAWITEMSTRUCT* item, xui_win32_icon_button_style style)
+{
+    xui_win32_paint_rect(item->hDC, item->rcItem, style.background, style.background);
+    if (item->itemState & (ODS_DISABLED | ODS_GRAYED)) return;
+    if (item->itemState & (ODS_SELECTED | ODS_FOCUS)) {
+        const auto surface = item->itemState & ODS_SELECTED ? style.pressed : style.background;
+        xui_win32_paint_rounded_rect(item->hDC, item->rcItem,
+            MulDiv(12, GetDpiForWindow(item->hwndItem), 96), surface, style.outline);
+    }
 }
 
 void xui_win32_paint_control_text(HDC dc, HWND control, RECT bounds, const wchar_t* text, int length,
@@ -64,6 +186,52 @@ void xui_win32_paint_chevron(HDC dc, POINT center, int half_width, bool up, xui_
     LineTo(dc, center.x, center.y + dy);
     LineTo(dc, center.x + half_width + 1, center.y - dy + (up ? 1 : -1));
     SelectObject(dc, pen);
+}
+
+static LRESULT CALLBACK close_button_proc(HWND button, UINT message, WPARAM wparam, LPARAM lparam,
+                                          UINT_PTR id, DWORD_PTR hovered)
+{
+    if (message == WM_MOUSEMOVE) {
+        RECT bounds{};
+        GetClientRect(button, &bounds);
+        // A pressed button captures the mouse and still receives moves outside its bounds.
+        const bool inside = PtInRect(&bounds, {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)}) != FALSE;
+        if (inside != (hovered != 0)) {
+            SetWindowSubclass(button, close_button_proc, id, inside);
+            if (inside) {
+                TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, button, 0};
+                TrackMouseEvent(&tracking);
+            }
+            InvalidateRect(button, nullptr, FALSE);
+        }
+    } else if (message == WM_MOUSELEAVE && hovered) {
+        SetWindowSubclass(button, close_button_proc, id, 0);
+        InvalidateRect(button, nullptr, FALSE);
+    } else if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(button, close_button_proc, id);
+    }
+    return DefSubclassProc(button, message, wparam, lparam);
+}
+
+bool xui_win32_attach_close_button(HWND button)
+{
+    return SetWindowSubclass(button, close_button_proc, 0, 0) != FALSE;
+}
+
+void xui_win32_paint_close_button(const DRAWITEMSTRUCT* item, xui_win32_close_button_style style)
+{
+    const HWND button = item->hwndItem;
+    const bool enabled = IsWindowEnabled(button) && !(item->itemState & ODS_DISABLED);
+    DWORD_PTR hovered = 0;
+    GetWindowSubclass(button, close_button_proc, 0, &hovered);
+    const bool hot = enabled && hovered;
+    const xui_color close_red{196, 43, 28, 255};
+    const xui_color white{255, 255, 255, 255};
+    const auto fill = hot ? close_red : (item->itemState & ODS_SELECTED) ? style.pressed : style.background;
+    const auto ink = hot ? white : enabled ? style.text : style.disabled_text;
+    xui_win32_paint_rect(item->hDC, item->rcItem, fill, fill);
+    xui_win32_paint_control_text(item->hDC, button, item->rcItem, L"\u00d7", 1, ink, DT_CENTER);
+    if (item->itemState & ODS_FOCUS) DrawFocusRect(item->hDC, &item->rcItem);
 }
 
 void xui_win32_fit_dropdown(HWND popup, HWND anchor, HWND host, WINDOWPOS* position)
@@ -148,6 +316,148 @@ void xui_win32_repaint_popup_outline(HWND popup, UINT message, WPARAM wparam, LP
     } else if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
         paint_popup_outline(popup, reinterpret_cast<HDC>(wparam), dpi, style);
     }
+}
+
+struct popup_menu {
+    HWND font_source, popup;
+    const xui_win32_popup_menu_item* items;
+    size_t count;
+    xui_win32_popup_menu_style style;
+    UINT dpi;
+
+    const xui_win32_popup_menu_item* find(ULONG_PTR data) const
+    {
+        for (size_t i = 0; i < count; ++i) {
+            if (data == reinterpret_cast<ULONG_PTR>(&items[i])) return &items[i];
+        }
+        return nullptr;
+    }
+};
+
+static LRESULT CALLBACK popup_menu_proc(HWND popup, UINT message, WPARAM wparam, LPARAM lparam,
+                                        UINT_PTR id, DWORD_PTR context)
+{
+    auto& menu = *reinterpret_cast<popup_menu*>(context);
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(popup, popup_menu_proc, id);
+        menu.popup = nullptr;
+        return DefSubclassProc(popup, message, wparam, lparam);
+    }
+    const auto result = DefSubclassProc(popup, message, wparam, lparam);
+    xui_win32_repaint_popup_outline(popup, message, wparam, lparam, GetDpiForWindow(popup), menu.style.frame);
+    return result;
+}
+
+static void paint_popup_menu_item(const popup_menu& menu, const DRAWITEMSTRUCT& draw,
+                                  const xui_win32_popup_menu_item& item)
+{
+    const int saved = SaveDC(draw.hDC);
+    const auto& style = menu.style;
+    const auto background = style.frame.background;
+    xui_win32_paint_rect(draw.hDC, draw.rcItem, background, background);
+    if (draw.itemState & (ODS_SELECTED | ODS_CHECKED)) {
+        RECT highlight = draw.rcItem;
+        InflateRect(&highlight, -MulDiv(4, menu.dpi, 96), -MulDiv(2, menu.dpi, 96));
+        const auto fill = draw.itemState & ODS_SELECTED ? style.selected : style.checked;
+        xui_win32_paint_rounded_rect(draw.hDC, highlight, MulDiv(12, menu.dpi, 96), fill, fill);
+    }
+    RECT label = draw.rcItem;
+    label.left += MulDiv(22, menu.dpi, 96);
+    label.right -= MulDiv(12, menu.dpi, 96);
+    if (draw.itemState & ODS_CHECKED) {
+        RECT mark = draw.rcItem;
+        mark.left += MulDiv(5, menu.dpi, 96);
+        mark.right = label.left;
+        xui_win32_paint_control_text(draw.hDC, menu.font_source, mark, L"\u2713", 1, style.text, DT_LEFT);
+    }
+    xui_win32_paint_control_text(draw.hDC, menu.font_source, label, item.label, -1, style.text, DT_LEFT);
+    if (saved) RestoreDC(draw.hDC, saved);
+}
+
+static LRESULT CALLBACK popup_menu_owner_proc(HWND owner, UINT message, WPARAM wparam, LPARAM lparam,
+                                              UINT_PTR id, DWORD_PTR context)
+{
+    auto& menu = *reinterpret_cast<popup_menu*>(context);
+    if (message == WM_MEASUREITEM) {
+        auto& measure = *reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);
+        if (const auto* item = measure.CtlType == ODT_MENU ? menu.find(measure.itemData) : nullptr) {
+            SIZE text{};
+            if (const HDC dc = GetDC(owner)) {
+                const auto font = GetWindowFont(menu.font_source);
+                const auto previous = font ? SelectObject(dc, font) : nullptr;
+                GetTextExtentPoint32W(dc, item->label, lstrlenW(item->label), &text);
+                if (previous) SelectObject(dc, previous);
+                ReleaseDC(owner, dc);
+            }
+            measure.itemWidth = std::max<LONG>(MulDiv(112, menu.dpi, 96), text.cx + MulDiv(34, menu.dpi, 96));
+            measure.itemHeight = std::max<LONG>(MulDiv(28, menu.dpi, 96), text.cy + MulDiv(10, menu.dpi, 96));
+            return TRUE;
+        }
+    } else if (message == WM_DRAWITEM) {
+        const auto& draw = *reinterpret_cast<const DRAWITEMSTRUCT*>(lparam);
+        if (const auto* item = draw.CtlType == ODT_MENU ? menu.find(draw.itemData) : nullptr) {
+            paint_popup_menu_item(menu, draw, *item);
+            return TRUE;
+        }
+    } else if (message == WM_ENTERIDLE && wparam == MSGF_MENU && !menu.popup) {
+        const auto popup = reinterpret_cast<HWND>(lparam);
+        wchar_t name[12]{};
+        if (GetWindowThreadProcessId(popup, nullptr) == GetCurrentThreadId() &&
+            GetClassNameW(popup, name, 12) && lstrcmpW(name, L"#32768") == 0 &&
+            SetWindowSubclass(popup, popup_menu_proc, id, context)) {
+            if (xui_win32_round_popup(popup, GetDpiForWindow(popup), menu.style.frame.radius)) {
+                menu.popup = popup;
+                const COLORREF border = DWMWA_COLOR_NONE;
+                DwmSetWindowAttribute(popup, DWMWA_BORDER_COLOR, &border, sizeof(border));
+                RedrawWindow(popup, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+            } else {
+                RemoveWindowSubclass(popup, popup_menu_proc, id);
+            }
+        }
+    } else if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(owner, popup_menu_owner_proc, id);
+    }
+    return DefSubclassProc(owner, message, wparam, lparam);
+}
+
+UINT xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT alignment,
+                              const xui_win32_popup_menu_item* items, size_t count,
+                              xui_win32_popup_menu_style style)
+{
+    if (!items || !count) return 0;
+    const std::unique_ptr<std::remove_pointer_t<HBRUSH>, decltype(&DeleteObject)>
+        background(CreateSolidBrush(xui_win32_color(style.frame.background)), DeleteObject);
+    const std::unique_ptr<std::remove_pointer_t<HMENU>, decltype(&DestroyMenu)> handle(CreatePopupMenu(), DestroyMenu);
+    if (!background || !handle) return 0;
+    MENUINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = MIM_BACKGROUND;
+    info.hbrBack = background.get();
+    if (!SetMenuInfo(handle.get(), &info)) return 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (!items[i].command || !items[i].label) return 0;
+        MENUITEMINFOW entry{};
+        entry.cbSize = sizeof(entry);
+        entry.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING | MIIM_STATE;
+        entry.fType = MFT_OWNERDRAW;
+        entry.wID = items[i].command;
+        entry.fState = items[i].checked ? MFS_CHECKED : MFS_UNCHECKED;
+        entry.dwItemData = reinterpret_cast<ULONG_PTR>(&items[i]);
+        entry.dwTypeData = const_cast<wchar_t*>(items[i].label);
+        if (!InsertMenuItemW(handle.get(), static_cast<UINT>(i), TRUE, &entry)) return 0;
+    }
+    popup_menu menu{font_source, nullptr, items, count, style, GetDpiForWindow(owner)};
+    const auto id = reinterpret_cast<UINT_PTR>(&menu);
+    if (!SetWindowSubclass(owner, popup_menu_owner_proc, id, id)) return 0;
+    const UINT chosen = TrackPopupMenu(handle.get(), alignment | TPM_RETURNCMD, anchor.x, anchor.y, 0, owner, nullptr);
+    RemoveWindowSubclass(owner, popup_menu_owner_proc, id);
+    if (menu.popup) {
+        RemoveWindowSubclass(menu.popup, popup_menu_proc, id);
+        const COLORREF border = DWMWA_COLOR_DEFAULT;
+        DwmSetWindowAttribute(menu.popup, DWMWA_BORDER_COLOR, &border, sizeof(border));
+        SetWindowRgn(menu.popup, nullptr, FALSE);
+    }
+    return chosen;
 }
 
 HWND xui_win32_create_tooltip(HWND owner, HWND control, HINSTANCE instance, const wchar_t* text)

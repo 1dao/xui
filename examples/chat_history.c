@@ -64,7 +64,6 @@ codua_chat_history *codua_chat_history_create(const codua_chat_catalog *catalog)
             history_row *row = &history->rows[history->row_count++];
             if (source->flags) {
                 row->flags = CODUA_HISTORY_SESSION;
-                if (strchr(source->flags, 'a')) row->flags |= CODUA_HISTORY_ARCHIVED;
                 if (strchr(source->flags, 'p')) row->flags |= CODUA_HISTORY_PINNED;
                 ++history->session_count;
             }
@@ -114,7 +113,7 @@ unsigned codua_chat_history_flags(const codua_chat_history *history, const char 
 }
 
 bool codua_chat_history_show(const codua_chat_history *history, xui_ui *ui, xui_widget_id tree,
-    bool archived, const char *selected_id, codua_chat_history_match_fn matches, void *context)
+    const char *selected_id, codua_chat_history_match_fn matches, void *context)
 {
     xui_tree_node *visible = NULL;
     if (history->row_count) {
@@ -132,7 +131,7 @@ bool codua_chat_history_show(const codua_chat_history *history, xui_ui *ui, xui_
             show_workspace = true;
             continue;
         }
-        if (!workspace || ((row->flags & CODUA_HISTORY_ARCHIVED) != 0) != archived) continue;
+        if (!workspace) continue;
         const char *label = row->node.label;
         if (row->flags & CODUA_HISTORY_PINNED) label += sizeof(pinned_label) - 1;
         if (matches && !workspace_matches && !matches(context, label)) continue;

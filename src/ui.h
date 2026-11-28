@@ -154,7 +154,17 @@ bool xui_set_panel_focus_target(xui_ui *ui, xui_widget_id panel, xui_widget_id t
 bool xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment alignment);
 /* Sets the corner radius of a panel, button, or tree row highlight. */
 bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius);
+/* Explicit bounds override any layout rules on this widget. Rules on its
+ * children still respond to its size. */
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
+/* Hidden widgets keep their layout. Hiding a container also hides its children. */
+bool xui_set_visible(xui_ui *ui, xui_widget_id id, bool visible);
+/* Returns the unclipped rectangle in logical window coordinates, even when hidden. */
+bool xui_get_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *bounds);
+/* Returns the visible, clipped rectangle in logical window coordinates. */
+bool xui_get_visible_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *bounds);
+bool xui_set_button_callback(xui_ui *ui, xui_widget_id id, xui_click_fn click, void *context);
+bool xui_set_tree_callback(xui_ui *ui, xui_widget_id id, xui_select_fn select, void *context);
 /* Preserve scroll during a scrollbar or text selection drag. */
 bool xui_set_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
                         bool scroll_to_end);

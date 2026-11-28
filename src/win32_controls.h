@@ -8,6 +8,10 @@
 extern "C" {
 #endif
 
+/* Shows title as the prompt. Cancel is the default. The callback runs on the
+ * calling UI thread before this function returns, only after confirmation. */
+void xui_win32_confirm(HWND owner, const wchar_t *title, xui_click_fn on_confirm, void *context);
+
 /* The drawing functions take device-pixel coordinates. GDI ignores alpha. */
 COLORREF xui_win32_color(xui_color color);
 void xui_win32_paint_rect(HDC dc, RECT bounds, xui_color fill, xui_color outline);
@@ -16,6 +20,38 @@ void xui_win32_paint_control_text(HDC dc, HWND control, RECT bounds, const wchar
                                   xui_color color, UINT alignment);
 void xui_win32_paint_three_marks(HDC dc, POINT center, int width, int height, int step, xui_color color);
 void xui_win32_paint_chevron(HDC dc, POINT center, int half_width, bool up, xui_color color);
+
+typedef struct {
+    xui_color surround, fill, outline;
+} xui_win32_edit_frame;
+
+typedef struct {
+    const wchar_t *name, *text, *placeholder;
+    DWORD style;
+    UINT id, text_limit;
+    const xui_win32_edit_frame *frame;
+} xui_win32_edit_spec;
+
+/* Names are unique among the parent's edits. The native EDIT remains the input
+ * control. Its parent supplies client colors via the usual WM_CTLCOLOR messages. */
+HWND xui_win32_edit_create(HWND parent, HINSTANCE instance, RECT bounds, const xui_win32_edit_spec *spec);
+HWND xui_win32_edit_find(HWND parent, const wchar_t *name);
+void xui_win32_edit_set_frame(HWND edit, xui_win32_edit_frame frame);
+
+typedef struct {
+    xui_color background, pressed, outline;
+} xui_win32_icon_button_style;
+
+/* Paint the button surface before drawing its icon. Inactive buttons blend into the parent. */
+void xui_win32_paint_icon_button(const DRAWITEMSTRUCT *item, xui_win32_icon_button_style style);
+
+typedef struct {
+    xui_color background, pressed, text, disabled_text;
+} xui_win32_close_button_style;
+
+/* Attach to a BS_OWNERDRAW button. Forward its WM_DRAWITEM to the painter. */
+bool xui_win32_attach_close_button(HWND button);
+void xui_win32_paint_close_button(const DRAWITEMSTRUCT *item, xui_win32_close_button_style style);
 
 /* Call before the default window procedure handles WM_WINDOWPOSCHANGING. */
 void xui_win32_fit_dropdown(HWND popup, HWND anchor, HWND host, WINDOWPOS *position);
@@ -31,6 +67,23 @@ void xui_win32_clip_popup_client(HWND popup, HDC dc, UINT dpi, int radius);
 /* Call after native handling of WM_PAINT, WM_NCPAINT or WM_PRINT. */
 void xui_win32_repaint_popup_outline(HWND popup, UINT message, WPARAM wparam, LPARAM lparam, UINT dpi,
                                      xui_win32_popup_style style);
+
+typedef struct {
+    UINT command;
+    const wchar_t *label;
+    bool checked;
+} xui_win32_popup_menu_item;
+
+typedef struct {
+    xui_win32_popup_style frame;
+    xui_color selected, checked, text;
+} xui_win32_popup_menu_style;
+
+/* Show a native menu at a screen coordinate. The input is borrowed until dismissal.
+ * Returns the selected nonzero command, or zero on dismissal or failure. */
+UINT xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT alignment,
+                              const xui_win32_popup_menu_item *items, size_t count,
+                              xui_win32_popup_menu_style style);
 
 /* The tooltip follows the owner's lifetime. Keep its text valid until then. */
 HWND xui_win32_create_tooltip(HWND owner, HWND control, HINSTANCE instance, const wchar_t *text);

@@ -19,6 +19,8 @@ void xui_metal_destroy(xui_metal_renderer *renderer);
 bool xui_metal_draw(xui_metal_renderer *renderer, const xui_ui *ui, void *encoder,
     float logical_width, float logical_height, uint32_t pixel_width, uint32_t pixel_height);
 bool xui_metal_measure_text(const char *text, float size, xui_point *extent);
+/* The renderer and its layout must outlive any tree using these callbacks. */
+xui_text_layout xui_metal_text_layout(xui_metal_renderer *renderer);
 
 /* Uploads a copy of premultiplied RGBA8 data. Source rects use texture pixels.
  * Detach the texture from all widgets before destroying it. */

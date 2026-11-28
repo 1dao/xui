@@ -1,9 +1,7 @@
 #include "chat_view.h"
 
 #include <math.h>
-
-static const float margin = 16;
-static const float search_radius = 6;
+#include <stdio.h>
 
 static const codua_chat_palette palettes[CODUA_THEME_COUNT] = {
     [CODUA_THEME_DARK] = {
@@ -64,7 +62,6 @@ static const codua_control_spec controls[CODUA_CONTROL_COUNT] = {
     [CODUA_SEND] = {CODUA_BUTTON, "发送", NULL, 0, true, false},
     [CODUA_MODELS] = {CODUA_CHOICES, "", NULL, 0, true, true},
     [CODUA_SEARCH] = {CODUA_FIELD, "", "搜索会话或工作区", 240, true, true},
-    [CODUA_ARCHIVE] = {CODUA_BUTTON, "归档", NULL, 0, true, true},
     [CODUA_ACTIONS] = {CODUA_BUTTON, "会话操作", NULL, 0, true, false},
     [CODUA_RENAME] = {CODUA_FIELD, "", NULL, 240, false, true},
     [CODUA_RENAME_SAVE] = {CODUA_BUTTON, "保存名称", NULL, 0, false, true},
@@ -78,7 +75,6 @@ static const codua_control_spec controls[CODUA_CONTROL_COUNT] = {
     [CODUA_CLASSIC_MAXIMIZE] = {CODUA_BUTTON, "□", NULL, 0, false, true},
     [CODUA_CLASSIC_CLOSE] = {CODUA_BUTTON, "×", NULL, 0, false, true},
     [CODUA_CLASSIC_TAB] = {CODUA_BUTTON, "", NULL, 0, false, true},
-    [CODUA_CLASSIC_NEW_TAB] = {CODUA_BUTTON, "+", NULL, 0, false, true},
     [CODUA_CLASSIC_COLLAPSE] = {CODUA_BUTTON, "折叠", NULL, 0, false, true},
     [CODUA_CLASSIC_ATTACH] = {CODUA_BUTTON, "+", NULL, 0, false, true},
 };
@@ -97,7 +93,13 @@ static bool user_message(const char *id)
 
 bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_theme theme)
 {
-    const codua_chat_palette *palette = codua_chat_colors(theme);
+    return codua_chat_apply_palette(view, ui, theme, codua_chat_colors(theme));
+}
+
+bool codua_chat_apply_palette(const codua_chat_view *view, xui_ui *ui, codua_chat_theme theme,
+                              const codua_chat_palette *palette)
+{
+    if (!palette) return false;
     const xui_theme style = {
         .button = {palette->theme.button.normal, palette->theme.button.hover,
             palette->theme.button.pressed, palette->theme.button.text, 14},
@@ -114,8 +116,6 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
         xui_set_color(ui, view->activity, palette->secondary) &&
         xui_set_color(ui, view->sidebar, palette->sidebar) &&
         xui_set_color(ui, view->inspector, palette->sidebar) &&
-        xui_set_color(ui, view->search_frame, palette->outline) &&
-        xui_set_color(ui, view->search_fill, palette->sidebar) &&
         xui_set_color(ui, view->composer, palette->outline) &&
         xui_set_color(ui, view->composer_fill, palette->field) &&
         xui_set_color(ui, view->composer_hint, palette->secondary) &&
@@ -130,137 +130,140 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
         xui_set_color(ui, view->composer_mode, palette->heading);
 }
 
-xui_rect codua_chat_transcript_bounds(float width, float height, bool sidebar)
+static const char *const control_names[CODUA_CONTROL_COUNT] = {
+    [CODUA_EDITOR] = "editor", [CODUA_SEND] = "send", [CODUA_MODELS] = "models",
+    [CODUA_SEARCH] = "search", [CODUA_ACTIONS] = "actions",
+    [CODUA_RENAME] = "rename", [CODUA_RENAME_SAVE] = "rename_save", [CODUA_RENAME_CANCEL] = "rename_cancel",
+    [CODUA_START_PROJECT] = "start_project", [CODUA_START_FEATURE] = "start_feature", [CODUA_START_DEBUG] = "start_debug",
+    [CODUA_CLASSIC_SIDEBAR] = "show_sidebar", [CODUA_CLASSIC_MENU] = "main_menu",
+    [CODUA_CLASSIC_MINIMIZE] = "minimize", [CODUA_CLASSIC_MAXIMIZE] = "maximize", [CODUA_CLASSIC_CLOSE] = "close",
+    [CODUA_CLASSIC_TAB] = "chat_tab",
+    [CODUA_CLASSIC_COLLAPSE] = "collapse_sidebar", [CODUA_CLASSIC_ATTACH] = "attach",
+};
+
+const char *codua_chat_control_name(codua_chat_control control)
 {
-    const float x = sidebar ? (float)CODUA_CONVERSATION_X : 20.0f;
-    return (xui_rect){x, CODUA_TRANSCRIPT_TOP, fmaxf(0, width - 20 - x),
-        fmaxf(0, height - margin - 142 - CODUA_TRANSCRIPT_TOP - margin)};
+    return (unsigned)control < CODUA_CONTROL_COUNT ? control_names[control] : NULL;
 }
 
-xui_rect codua_chat_transcript_content_bounds(float width, float height, bool sidebar)
+static const char *const inspector_names[CODUA_INSPECTOR_CONTROL_COUNT] = {
+    [CODUA_INSPECTOR_TITLE] = "inspector_title", [CODUA_INSPECTOR_ACTION] = "inspector_action",
+    [CODUA_INSPECTOR_CLOSE] = "inspector_close", [CODUA_INSPECTOR_DESCRIPTION] = "inspector_description",
+    [CODUA_INSPECTOR_TREE] = "inspector_tree",
+};
+
+static bool find_widget(const xui_layout *layout, const char *name, xui_widget_id *out,
+                         xui_layout_error *error)
 {
-    const xui_rect outer = codua_chat_transcript_bounds(width, height, sidebar);
-    return (xui_rect){outer.x + 4, outer.y + 4, fmaxf(0, outer.width - 8), fmaxf(0, outer.height - 8)};
+    *out = xui_layout_find(layout, name);
+    if (*out != XUI_INVALID_WIDGET) return true;
+    if (error) snprintf(error->message, sizeof(error->message), "missing '%s' in chat layout", name);
+    return false;
 }
 
-bool codua_chat_build(codua_chat_view *view, xui_ui *ui, xui_click_fn new_chat,
-                      xui_select_fn select_chat, void *context)
+static bool bind_layout(codua_chat_view *view, const xui_layout *layout, xui_layout_error *error)
 {
-    const codua_chat_palette *palette = codua_chat_colors(CODUA_THEME_DARK);
-    const xui_rect unset = {0};
-    view->sidebar = xui_add_panel(ui, XUI_ROOT, unset, palette->sidebar);
-    view->inspector = xui_add_panel(ui, XUI_ROOT, unset, palette->sidebar);
-    view->search_frame = xui_add_panel(ui, XUI_ROOT, unset, palette->outline);
-    view->search_fill = xui_add_panel(ui, view->search_frame, unset, palette->sidebar);
-    view->title_bar = xui_add_panel(ui, XUI_ROOT, unset, palette->title);
-    view->tab_rule = xui_add_panel(ui, XUI_ROOT, unset, palette->tab_rule);
-    view->workspace_fill = xui_add_panel(ui, view->title_bar, unset, palette->title_badge);
-    view->workspace = xui_add_label(ui, view->workspace_fill, unset, "", 14, palette->heading);
-    view->readiness = xui_add_label(ui, view->title_bar, unset, "ready", 12, palette->secondary);
-    view->composer = xui_add_panel(ui, XUI_ROOT, unset, palette->outline);
-    view->composer_fill = xui_add_panel(ui, view->composer, unset, palette->field);
-    view->composer_mode_fill = xui_add_panel(ui, view->composer_fill, unset, palette->mode_badge);
-    view->composer_mode = xui_add_label(ui, view->composer_mode_fill, unset, "写入 · 自动执行", 14, palette->heading);
-    view->composer_hint = xui_add_label(ui, view->composer_fill, unset, "Enter 换行 · Ctrl+Enter 发送", 13,
-        palette->secondary);
-    view->caption = xui_add_label(ui, XUI_ROOT, unset, "历史会话", 15, palette->heading);
-    view->new_chat = xui_add_button(ui, XUI_ROOT, unset, "+ 新对话", new_chat, context, NULL);
-    view->heading = xui_add_label(ui, XUI_ROOT, unset, "新对话", 16, palette->heading);
-    view->activity = xui_add_label(ui, XUI_ROOT, unset, "", 14, palette->secondary);
-    view->history = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, select_chat, context, NULL);
-    view->transcript = xui_add_tree(ui, XUI_ROOT, unset, NULL, 0, NULL, NULL, NULL);
-    view->welcome = xui_add_label(ui, XUI_ROOT, unset, "从一个想法开始", 26, palette->heading);
-    view->welcome_hint = xui_add_label(ui, XUI_ROOT, unset, "读懂项目、修改代码，或一起解决一个问题。",
-        15, palette->secondary);
-    return view->caption != XUI_INVALID_WIDGET && view->new_chat != XUI_INVALID_WIDGET &&
-        view->heading != XUI_INVALID_WIDGET && view->activity != XUI_INVALID_WIDGET &&
-        view->history != XUI_INVALID_WIDGET && view->transcript != XUI_INVALID_WIDGET &&
-        xui_set_label_alignment(ui, view->welcome, XUI_TEXT_CENTER) &&
-        xui_set_label_alignment(ui, view->welcome_hint, XUI_TEXT_CENTER) &&
-        xui_set_label_alignment(ui, view->composer_mode, XUI_TEXT_CENTER) &&
-        xui_tree_show_folders(ui, view->history, true) &&
-        xui_set_corner_radius(ui, view->history, 7.0f) &&
-        xui_set_focus_enabled(ui, view->transcript, false) &&
-        xui_set_corner_radius(ui, view->new_chat, 9.0f) &&
-        xui_set_corner_radius(ui, view->search_frame, search_radius) &&
-        xui_set_corner_radius(ui, view->search_fill, search_radius - 1) &&
-        xui_set_corner_radius(ui, view->composer, 17.0f) &&
-        xui_set_corner_radius(ui, view->composer_fill, 16.0f) &&
-        xui_set_corner_radius(ui, view->composer_mode_fill, 12.0f) &&
-        xui_set_corner_radius(ui, view->workspace_fill, 6.0f) &&
+    const struct { const char *name; xui_widget_id *id; } widgets[] = {
+        {"caption", &view->caption}, {"heading", &view->heading},
+        {"activity", &view->activity}, {"history", &view->history}, {"transcript", &view->transcript},
+        {"sidebar", &view->sidebar},
+        {"composer", &view->composer}, {"composer_fill", &view->composer_fill}, {"composer_hint", &view->composer_hint},
+        {"welcome_title", &view->welcome}, {"welcome_hint", &view->welcome_hint}, {"title_bar", &view->title_bar},
+        {"tab_rule", &view->tab_rule}, {"workspace", &view->workspace}, {"workspace_badge", &view->workspace_fill},
+        {"readiness", &view->readiness}, {"composer_mode", &view->composer_mode},
+        {"composer_mode_badge", &view->composer_mode_fill}, {"inspector", &view->inspector},
+        {"conversation", &view->conversation}, {"conversation_content", &view->conversation_content},
+        {"transcript_frame", &view->transcript_frame}, {"welcome", &view->welcome_region},
+        {"welcome_actions", &view->welcome_actions},
+    };
+    for (size_t i = 0; i < sizeof(widgets) / sizeof(*widgets); ++i) {
+        if (!find_widget(layout, widgets[i].name, widgets[i].id, error)) return false;
+    }
+    for (size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
+        if (!find_widget(layout, codua_chat_control_name(i), &view->control_slots[i], error)) return false;
+    }
+    for (size_t i = 0; i < CODUA_INSPECTOR_CONTROL_COUNT; ++i) {
+        if (!find_widget(layout, inspector_names[i], &view->inspector_slots[i], error)) return false;
+    }
+    return true;
+}
+
+bool codua_chat_build(codua_chat_view *view, xui_ui *ui, const xui_layout_events *events, const char *json,
+                      size_t size, xui_layout_error *error)
+{
+    xui_layout *layout = xui_layout_load_events(ui, XUI_ROOT, json, size, events, error);
+    if (!layout) return false;
+    const bool bound = bind_layout(view, layout, error);
+    xui_layout_free(layout);
+    if (!bound) return false;
+
+    xui_rect region, row;
+    xui_get_bounds(ui, view->welcome_region, &region);
+    xui_get_bounds(ui, view->welcome_actions, &row);
+    view->welcome_row = (xui_rect){row.x - region.x, row.y - region.y, row.width, row.height};
+    for (int i = 0; i < 3; ++i) {
+        xui_rect button;
+        xui_get_bounds(ui, view->control_slots[CODUA_START_PROJECT + i], &button);
+        button.x -= row.x;
+        button.y -= row.y;
+        view->welcome_buttons[i] = button;
+    }
+
+    return xui_set_focus_enabled(ui, view->transcript, false) &&
         codua_chat_apply_theme(view, ui, CODUA_THEME_DARK);
 }
 
-void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
-                       xui_rect boxes[CODUA_CONTROL_COUNT], bool empty, bool sidebar, float inspector_width)
+static void layout_welcome_actions(const codua_chat_view *view, xui_ui *ui, float width)
 {
-    const xui_rect unset = {0};
-    const float chat_right = width - inspector_width;
-    const xui_rect transcript = codua_chat_transcript_bounds(chat_right, height, sidebar);
-    const float x = transcript.x;
-    const float right = chat_right - 20.0f;
-    const float chat_width = transcript.width;
-    const float composer = height - 155.0f;
-    const float welcome_top = CODUA_TABS_BOTTOM + fmaxf(12, (composer - CODUA_TABS_BOTTOM) * 0.32f - 32);
-    const bool show_welcome = empty && welcome_top + 70 <= composer;
-    const xui_rect search_frame = sidebar ? (xui_rect){12, 116, 169, 27} : unset;
-
-    xui_resize(ui, width, height);
-    xui_set_bounds(ui, view->sidebar, sidebar ?
-        (xui_rect){0, CODUA_TABS_BOTTOM, 300, fmaxf(0, height - CODUA_TABS_BOTTOM)} : unset);
-    xui_set_bounds(ui, view->inspector, inspector_width > 0 ?
-        (xui_rect){chat_right, CODUA_TABS_BOTTOM, inspector_width, fmaxf(0, height - CODUA_TABS_BOTTOM)} : unset);
-    xui_set_bounds(ui, view->search_frame, search_frame);
-    xui_set_bounds(ui, view->search_fill, sidebar ?
-        (xui_rect){1, 1, search_frame.width - 2, search_frame.height - 2} : unset);
-    xui_set_bounds(ui, view->title_bar, (xui_rect){0, 0, width, CODUA_TITLE_HEIGHT});
-    xui_set_bounds(ui, view->tab_rule, (xui_rect){0, CODUA_TABS_BOTTOM - 1, width, 1});
-    xui_set_bounds(ui, view->workspace_fill, (xui_rect){50, 8, 105, 22});
-    xui_set_bounds(ui, view->workspace, (xui_rect){8, 0, 89, 22});
-    xui_set_bounds(ui, view->readiness, (xui_rect){170, 0, 80, CODUA_TITLE_HEIGHT});
-    xui_set_bounds(ui, view->composer, (xui_rect){x, composer, chat_width, 142});
-    xui_set_bounds(ui, view->composer_fill, (xui_rect){1, 1, fmaxf(0, chat_width - 2), 140});
-    xui_set_bounds(ui, view->composer_mode_fill, (xui_rect){47, 93, 132, 30});
-    xui_set_bounds(ui, view->composer_mode, (xui_rect){0, 0, 132, 30});
-    xui_set_bounds(ui, view->composer_hint, (xui_rect){187, 93, fmaxf(0, chat_width - 330), 30});
-    xui_set_bounds(ui, view->history, sidebar ?
-        (xui_rect){12, CODUA_HISTORY_TOP, 276, fmaxf(0, height - CODUA_HISTORY_TOP - margin)} : unset);
-    xui_set_bounds(ui, view->caption, sidebar ? (xui_rect){15, 84, 102, 28} : unset);
-    xui_set_bounds(ui, view->new_chat, sidebar ? (xui_rect){188, 84, 100, 28} : unset);
-    xui_set_bounds(ui, view->heading, empty ? unset : (xui_rect){x, 84, fmaxf(0, chat_width - 40), 32});
-    xui_set_bounds(ui, view->activity, (xui_rect){x, 115, fmaxf(0, chat_width - 96), 24});
-    xui_set_bounds(ui, view->transcript, empty ? unset : codua_chat_transcript_content_bounds(chat_right, height, sidebar));
-    xui_set_bounds(ui, view->welcome, show_welcome ? (xui_rect){x, welcome_top, chat_width, 40} : unset);
-    xui_set_bounds(ui, view->welcome_hint, show_welcome ?
-        (xui_rect){x, welcome_top + 40, chat_width, 30} : unset);
-
-    boxes[CODUA_SEARCH] = sidebar ? (xui_rect){search_frame.x + search_radius, search_frame.y + 1,
-        search_frame.width - 2 * search_radius, search_frame.height - 2} : unset;
-    boxes[CODUA_ARCHIVE] = sidebar ? (xui_rect){187, 116, 48, 27} : unset;
-    boxes[CODUA_CLASSIC_COLLAPSE] = sidebar ? (xui_rect){239, 116, 49, 27} : unset;
-    boxes[CODUA_CLASSIC_SIDEBAR] = (xui_rect){0, 0, 46, CODUA_TITLE_HEIGHT};
-    boxes[CODUA_CLASSIC_MENU] = (xui_rect){width - 190, 0, 46, CODUA_TITLE_HEIGHT};
-    boxes[CODUA_CLASSIC_MINIMIZE] = (xui_rect){width - 138, 0, 46, CODUA_TITLE_HEIGHT};
-    boxes[CODUA_CLASSIC_MAXIMIZE] = (xui_rect){width - 92, 0, 46, CODUA_TITLE_HEIGHT};
-    boxes[CODUA_CLASSIC_CLOSE] = (xui_rect){width - 46, 0, 46, CODUA_TITLE_HEIGHT};
-    boxes[CODUA_CLASSIC_TAB] = (xui_rect){6, 41, 180, 36};
-    boxes[CODUA_CLASSIC_NEW_TAB] = (xui_rect){186, 41, 30, 36};
-    boxes[CODUA_CLASSIC_ATTACH] = (xui_rect){x + 10, composer + 94, 30, 30};
-    boxes[CODUA_EDITOR] = (xui_rect){x + 12, composer + 15, fmaxf(0, chat_width - 24), 74};
-    boxes[CODUA_SEND] = (xui_rect){right - 44, composer + 94, 32, 30};
-    boxes[CODUA_MODELS] = (xui_rect){right - 155, composer + 95, 102, 28};
-    boxes[CODUA_ACTIONS] = (xui_rect){right - 32, 86, 32, 28};
-    boxes[CODUA_RENAME] = (xui_rect){x, 115, fmaxf(0, chat_width - 142), 25};
-    boxes[CODUA_RENAME_SAVE] = (xui_rect){right - 134, 115, 72, 25};
-    boxes[CODUA_RENAME_CANCEL] = (xui_rect){right - 54, 115, 54, 25};
-
-    for (int id = CODUA_START_PROJECT; id <= CODUA_START_DEBUG; ++id) boxes[id] = unset;
-    if (empty && chat_width >= 260 && welcome_top + 137 <= composer) {
-        const float button_width = fminf(144, (chat_width - 20) / 3);
-        const float start_x = x + (chat_width - 3 * button_width - 20) / 2;
-        for (int id = CODUA_START_PROJECT; id <= CODUA_START_DEBUG; ++id) {
-            boxes[id] = (xui_rect){start_x + (id - CODUA_START_PROJECT) * (button_width + 10),
-                welcome_top + 99, button_width, 38};
-        }
+    const xui_rect preferred = view->welcome_row;
+    const float row_width = fminf(width, preferred.width);
+    float buttons_width = 0;
+    for (int i = 0; i < 3; ++i) buttons_width += view->welcome_buttons[i].width;
+    const float scale = buttons_width > 0 ? fmaxf(0, 1 - (preferred.width - row_width) / buttons_width) : 1;
+    xui_set_bounds(ui, view->welcome_actions, (xui_rect){(width - row_width) / 2 + preferred.x,
+        preferred.y, row_width, preferred.height});
+    float removed = 0;
+    for (int i = 0; i < 3; ++i) {
+        xui_rect button = view->welcome_buttons[i];
+        const float original_width = button.width;
+        button.x -= removed;
+        button.width *= scale;
+        removed += original_width - button.width;
+        xui_set_bounds(ui, view->control_slots[CODUA_START_PROJECT + i], button);
     }
+}
+
+void codua_chat_layout(const codua_chat_view *view, xui_ui *ui, float width, float height,
+                       xui_rect boxes[CODUA_CONTROL_COUNT], bool empty, bool sidebar, bool inspector)
+{
+    xui_resize(ui, width, height);
+    xui_set_visible(ui, view->sidebar, sidebar);
+    xui_set_visible(ui, view->inspector, inspector);
+    xui_rect left, right;
+    xui_get_bounds(ui, view->sidebar, &left);
+    xui_get_bounds(ui, view->inspector, &right);
+    const float conversation_left = sidebar ? left.x + left.width : 0;
+    const float conversation_right = inspector ? right.x : width;
+    xui_set_bounds(ui, view->conversation, (xui_rect){conversation_left, 0,
+        fmaxf(0, conversation_right - conversation_left), height});
+
+    xui_set_visible(ui, view->heading, !empty);
+    xui_set_visible(ui, view->transcript_frame, !empty);
+    xui_rect content, composer, welcome, hint;
+    xui_get_bounds(ui, view->conversation_content, &content);
+    xui_get_bounds(ui, view->composer, &composer);
+    xui_get_bounds(ui, view->welcome_region, &welcome);
+    xui_get_bounds(ui, view->welcome_hint, &hint);
+    const float top = left.y + fmaxf(12, (composer.y - left.y) * 0.32f - 32);
+    const float hint_end = hint.y - welcome.y + hint.height;
+    const float actions_end = view->welcome_row.y + view->welcome_row.height;
+    xui_set_bounds(ui, view->welcome_region, (xui_rect){0, top - content.y, content.width, fmaxf(hint_end, actions_end)});
+    const bool show_welcome = empty && top + hint_end <= composer.y;
+    xui_set_visible(ui, view->welcome_region, show_welcome);
+    const bool show_actions = show_welcome && content.width >= 260 && top + actions_end <= composer.y;
+    xui_set_visible(ui, view->welcome_actions, show_actions);
+    if (show_actions) layout_welcome_actions(view, ui, content.width);
+
+    for (int i = 0; i < CODUA_CONTROL_COUNT; ++i)
+        xui_get_visible_bounds(ui, view->control_slots[i], &boxes[i]);
 }

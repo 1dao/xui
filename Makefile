@@ -19,6 +19,7 @@ endif
 
 WARNINGS := -Wall -Wextra
 INCLUDES := -Isrc
+JSON_FLAGS := -I3rd/yyjson -DYYJSON_DISABLE_WRITER=1 -DYYJSON_DISABLE_UTILS=1 -DYYJSON_DISABLE_INCR_READER=1
 PLATFORM := native
 BIN_DIR := bin
 
@@ -32,6 +33,7 @@ ifeq ($(OS),Windows_NT)
     mkdir_if_needed = if not exist "$(subst /,\,$(1))\" mkdir "$(subst /,\,$(1))"
     remove_files = $(if $(wildcard $(1)),del /q $(foreach file,$(wildcard $(1)),"$(subst /,\,$(file))"))
     remove_empty_dir = if exist "$(subst /,\,$(1))\" rd "$(subst /,\,$(1))" 2>nul || exit /b 0
+    copy_file = copy /Y "$(subst /,\,$(1))" "$(subst /,\,$(2))" >nul
 else
     ifeq ($(shell uname -s),Darwin)
         PLATFORM := macos
@@ -39,14 +41,18 @@ else
     mkdir_if_needed = mkdir -p "$(1)"
     remove_files = rm -f $(1)
     remove_empty_dir = rmdir "$(1)" 2>/dev/null || true
+    copy_file = cp "$(1)" "$(2)"
 endif
 
 OBJ_DIR := obj/$(PLATFORM)-$(BUILD_MODE)
 CORE_LIB := $(BIN_DIR)/libxui$(SUFFIX).a
-TARGETS := $(CORE_LIB)
-OBJECTS := $(OBJ_DIR)/ui_c.o
+LAYOUT_LIB := $(BIN_DIR)/libxui_layout$(SUFFIX).a
+LAYOUT_OBJECTS := $(OBJ_DIR)/layout.o $(OBJ_DIR)/yyjson.o
+TARGETS := $(CORE_LIB) $(LAYOUT_LIB)
+OBJECTS := $(OBJ_DIR)/ui_c.o $(LAYOUT_OBJECTS)
 C_TEST := $(BIN_DIR)/xui_c_test$(SUFFIX)
 CHAT_TEST := $(BIN_DIR)/xui_chat_test$(SUFFIX)
+CHAT_LAYOUT_ASSET := $(BIN_DIR)/chat.layout.json
 CHAT_OBJECTS := $(OBJ_DIR)/chat_view.o $(OBJ_DIR)/chat_session.o $(OBJ_DIR)/chat_protocol.o $(OBJ_DIR)/chat_history.o
 OBJECTS += $(CHAT_OBJECTS)
 
@@ -55,7 +61,7 @@ ifeq ($(OS),Windows_NT)
     WIN32_LIB := $(BIN_DIR)/libxui_win32$(SUFFIX).a
     WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_controls.o
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX).exe
-    TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO)
+    TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/win32.o $(WIN32_OBJECTS)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe
@@ -67,8 +73,9 @@ ifeq ($(PLATFORM),macos)
     METAL_LIB := $(BIN_DIR)/libxui_metal$(SUFFIX).a
     METAL_TEST := $(BIN_DIR)/xui_metal_test$(SUFFIX)
     METAL_LIBS := -framework Foundation -framework CoreGraphics -framework CoreText -framework Metal
-    TARGETS += $(METAL_LIB)
-    OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o
+    DEMO := $(BIN_DIR)/xui_demo$(SUFFIX)
+    TARGETS += $(METAL_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
+    OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o
 endif
 
 .PHONY: all test clean
@@ -88,14 +95,27 @@ $(CORE_LIB): $(OBJ_DIR)/ui_c.o | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $<
 
-$(C_TEST): tests/ui_c_test.c $(CORE_LIB) src/ui.h Makefile
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $< $(CORE_LIB) -lm $(LDLIBS)
+$(OBJ_DIR)/layout.o: src/layout.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(JSON_FLAGS) -std=c11 -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/yyjson.o: 3rd/yyjson/yyjson.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(JSON_FLAGS) -std=c11 -MMD -MP -c $< -o $@
+
+$(LAYOUT_LIB): $(LAYOUT_OBJECTS) | $(BIN_DIR)
+	$(call remove_files,$@)
+	$(AR) rcs $@ $^
+
+$(C_TEST): tests/ui_c_test.c $(LAYOUT_LIB) $(CORE_LIB) src/ui.h src/layout.h Makefile
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $< $(LAYOUT_LIB) $(CORE_LIB) -lm $(LDLIBS)
 
 $(CHAT_OBJECTS): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
-$(CHAT_TEST): tests/chat_session_test.c $(CHAT_OBJECTS) $(CORE_LIB) examples/chat_history.h Makefile
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -Iexamples -std=c11 $(LDFLAGS) -o $@ $< $(CHAT_OBJECTS) $(CORE_LIB) -lm $(LDLIBS)
+$(CHAT_TEST): tests/chat_session_test.c $(CHAT_OBJECTS) $(LAYOUT_LIB) $(CORE_LIB) examples/chat_history.h Makefile
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -Iexamples -std=c11 $(LDFLAGS) -o $@ $< $(CHAT_OBJECTS) $(LAYOUT_LIB) $(CORE_LIB) -lm $(LDLIBS)
+
+$(CHAT_LAYOUT_ASSET): examples/chat.layout.json | $(BIN_DIR)
+	$(call copy_file,$<,$@)
 
 ifeq ($(OS),Windows_NT)
 $(OBJ_DIR)/win32.o: examples/win32.cpp Makefile | $(OBJ_DIR)
@@ -110,7 +130,7 @@ $(RENDER_LIB): $(OBJ_DIR)/d3d11_renderer.o | $(BIN_DIR)
 $(WIN32_LIB): $(WIN32_OBJECTS) | $(BIN_DIR)
 	$(AR) rcs $@ $^
 
-$(DEMO): $(OBJ_DIR)/win32.o $(CHAT_OBJECTS) $(WIN32_LIB) $(RENDER_LIB) $(CORE_LIB)
+$(DEMO): $(OBJ_DIR)/win32.o $(CHAT_OBJECTS) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
 	$(CXX) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -lcomdlg32 -ldwmapi -ladvapi32 -lwinhttp $(LDLIBS)
 
 $(OBJ_DIR)/d3d11_c_test.o: tests/d3d11_c_test.c Makefile | $(OBJ_DIR)
@@ -125,7 +145,7 @@ test: $(DEMO) $(C_TEST) $(CHAT_TEST) $(D3D_TEST)
 	$(subst /,\,$(D3D_TEST))
 	$(subst /,\,$(DEMO)) --self-test
 else
-test: $(C_TEST) $(CHAT_TEST) $(METAL_TEST)
+test: $(C_TEST) $(CHAT_TEST) $(METAL_TEST) $(DEMO)
 	./$(C_TEST)
 	./$(CHAT_TEST)
 ifeq ($(PLATFORM),macos)
@@ -134,6 +154,15 @@ endif
 endif
 
 ifeq ($(PLATFORM),macos)
+$(OBJ_DIR)/macos.o: examples/macos.m Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/macos_settings.o: examples/macos_settings.m Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
+
+$(DEMO): $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(CHAT_OBJECTS) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
+	$(CC) $(LDFLAGS) -o $@ $^ $(METAL_LIBS) -framework AppKit -framework MetalKit $(LDLIBS)
+
 $(OBJ_DIR)/metal_renderer.o: src/metal_renderer.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 

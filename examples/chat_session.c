@@ -22,9 +22,10 @@ struct codua_chat_session {
     bool models_enabled;
     bool has_transcript;
     codua_chat_send_state send;
+    codua_chat_action pending_action;
 };
 
-static const char *const action_names[] = {"open", "send", "rename", "pin", "archive"};
+static const char *const action_names[] = {"open", "send", "rename", "pin", "delete"};
 static const char *const send_labels[] = {"发送", "发送", "停止", "停止中"};
 
 static char *copy_text(const char *text)
@@ -93,10 +94,11 @@ static bool write_request(codua_chat_session *session, const char *id, codua_cha
 codua_chat_result codua_chat_request(codua_chat_session *session, codua_chat_action action,
                                      const char *value, unsigned profile)
 {
-    if (action < CODUA_CHAT_OPEN || action > CODUA_CHAT_ARCHIVE) return CODUA_CHAT_IGNORED;
+    if (action < CODUA_CHAT_OPEN || action > CODUA_CHAT_DELETE) return CODUA_CHAT_IGNORED;
     const char *id = action == CODUA_CHAT_OPEN ? value : session->current;
     const char *text = action == CODUA_CHAT_SEND || action == CODUA_CHAT_RENAME ? or_empty(value) : "";
     if (!id || !*id) return CODUA_CHAT_IGNORED;
+    if (action == CODUA_CHAT_DELETE && strcmp(id, "new") == 0) return CODUA_CHAT_IGNORED;
     if (session->pending) {
         if (action != CODUA_CHAT_OPEN || strcmp(id, "new") == 0) return CODUA_CHAT_IGNORED;
         char *queued = copy_text(id);
@@ -115,6 +117,7 @@ codua_chat_result codua_chat_request(codua_chat_session *session, codua_chat_act
         return CODUA_CHAT_FAILED;
     }
     session->pending = pending;
+    session->pending_action = action;
     session->send = action == CODUA_CHAT_SEND ? CODUA_CHAT_SEND_STOP : CODUA_CHAT_SEND_DISABLED;
     if (action == CODUA_CHAT_SEND) {
         session->editor_enabled = session->models_enabled = false;
@@ -176,6 +179,19 @@ static bool save_draft(codua_chat_session *session, const char *id, const char *
     return true;
 }
 
+static void discard_draft(codua_chat_session *session, const char *id)
+{
+    for (chat_draft **link = &session->drafts; *link; link = &(*link)->next) {
+        chat_draft *draft = *link;
+        if (strcmp(draft->id, id) != 0) continue;
+        *link = draft->next;
+        free(draft->id);
+        free(draft->text);
+        free(draft);
+        return;
+    }
+}
+
 static bool show_reply(codua_chat_session *session, const codua_chat_reply *reply)
 {
     if (!xui_set_text(session->ui, session->view.heading, reply->title) ||
@@ -203,17 +219,19 @@ codua_chat_result codua_chat_receive(codua_chat_session *session, const codua_ch
 
     const char *id = reply->resolved_id;
     const bool switching = !session->current || strcmp(session->current, id) != 0;
-    const bool open_queued = session->queued && strcmp(session->queued, id) != 0;
+    const bool deleted = session->pending_action == CODUA_CHAT_DELETE && strcmp(id, "new") == 0;
+    const bool open_queued = !deleted && session->queued && strcmp(session->queued, id) != 0;
     const bool sent = reply->kind == CODUA_CHAT_SENT;
     char *current = switching ? copy_text(id) : NULL;
     char *title = copy_text(reply->title);
     if ((switching && !current) || !title ||
-        (switching && !save_draft(session, session->current, sent ? "" : or_empty(editor_text)))) {
+        (switching && !deleted && !save_draft(session, session->current, sent ? "" : or_empty(editor_text)))) {
         free(current);
         free(title);
         return CODUA_CHAT_FAILED;
     }
     if (switching) {
+        if (deleted) discard_draft(session, session->current);
         free(session->current);
         session->current = current;
         const chat_draft *draft = find_draft(session, id);
@@ -226,6 +244,7 @@ codua_chat_result codua_chat_receive(codua_chat_session *session, const codua_ch
     session->pending = NULL;
     if (open_queued && write_request(session, session->queued, CODUA_CHAT_OPEN, profile, "")) {
         session->pending = session->queued;
+        session->pending_action = CODUA_CHAT_OPEN;
         session->queued = NULL;
         session->send = CODUA_CHAT_SEND_DISABLED;
         free(title);

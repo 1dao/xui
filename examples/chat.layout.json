@@ -1,0 +1,118 @@
+{
+  "type": "panel", "id": "chat_window", "left": 0, "right": 0, "top": 0, "bottom": 0,
+  "children": [
+    {
+      "type": "panel", "id": "title_bar", "left": 0, "right": 0, "top": 0, "height": 38,
+      "children": [
+        { "type": "slot", "id": "show_sidebar", "left": 0, "top": 0, "width": 46, "height": 38 },
+        {
+          "type": "panel", "id": "workspace_badge", "left": 50, "top": 8, "width": 105, "height": 22, "radius": 6,
+          "children": [
+            { "type": "label", "id": "workspace", "left": 8, "right": 8, "top": 0, "bottom": 0, "size": 14 }
+          ]
+        },
+        { "type": "label", "id": "readiness", "left": 170, "top": 0, "bottom": 0, "width": 80, "text": "ready", "size": 12 },
+        { "type": "slot", "id": "main_menu", "right": 144, "top": 0, "width": 46, "height": 38 },
+        { "type": "slot", "id": "minimize", "right": 92, "top": 0, "width": 46, "height": 38 },
+        { "type": "slot", "id": "maximize", "right": 46, "top": 0, "width": 46, "height": 38 },
+        { "type": "slot", "id": "close", "right": 0, "top": 0, "width": 46, "height": 38 }
+      ]
+    },
+    {
+      "type": "panel", "id": "tabs", "left": 0, "right": 0, "top": 38, "height": 40,
+      "children": [
+        { "type": "slot", "id": "chat_tab", "left": 6, "top": 3, "width": 180, "height": 36 },
+        { "type": "panel", "id": "tab_rule", "left": 0, "right": 0, "bottom": 0, "height": 1 }
+      ]
+    },
+
+    {
+      "type": "panel", "id": "sidebar", "left": 0, "top": 78, "bottom": 0, "width": 300,
+      "children": [
+        { "type": "label", "id": "caption", "left": 15, "top": 6, "width": 102, "height": 28, "text": "历史会话", "size": 15 },
+        { "type": "slot", "id": "search", "left": 12, "right": 67, "top": 38, "height": 27 },
+        { "type": "slot", "id": "collapse_sidebar", "right": 12, "top": 38, "width": 49, "height": 27 },
+        { "type": "tree", "id": "history", "left": 12, "right": 12, "top": 74, "bottom": 16, "folders": true, "radius": 7, "on_select": "chat.history.open" }
+      ]
+    },
+
+    {
+      "type": "panel", "id": "conversation",
+      "children": [
+        {
+          "type": "panel", "id": "conversation_content", "left": 20, "right": 20, "top": 0, "bottom": 0,
+          "children": [
+            {
+              "type": "panel", "id": "conversation_header", "left": 0, "right": 0, "top": 84, "height": 56,
+              "children": [
+                { "type": "label", "id": "heading", "left": 0, "right": 40, "top": 0, "height": 32, "text": "新对话", "size": 16 },
+                { "type": "label", "id": "activity", "left": 0, "right": 96, "top": 31, "height": 24, "size": 14 },
+                { "type": "slot", "id": "actions", "right": 0, "top": 2, "width": 32, "height": 28 },
+                { "type": "slot", "id": "rename", "left": 0, "right": 142, "top": 31, "height": 25 },
+                { "type": "slot", "id": "rename_save", "right": 62, "top": 31, "width": 72, "height": 25 },
+                { "type": "slot", "id": "rename_cancel", "right": 0, "top": 31, "width": 54, "height": 25 }
+              ]
+            },
+            {
+              "type": "panel", "id": "transcript_frame", "left": 0, "right": 0, "top": 140, "bottom": 174,
+              "children": [
+                { "type": "tree", "id": "transcript", "left": 4, "right": 4, "top": 4, "bottom": 4 }
+              ]
+            },
+            {
+              "type": "panel", "id": "welcome",
+              "children": [
+                { "type": "label", "id": "welcome_title", "left": 0, "right": 0, "top": 0, "height": 40,
+                  "text": "从一个想法开始", "size": 26, "align": "center" },
+                { "type": "label", "id": "welcome_hint", "left": 0, "right": 0, "top": 40, "height": 30,
+                  "text": "读懂项目、修改代码，或一起解决一个问题。", "size": 15, "align": "center" },
+                {
+                  "type": "panel", "id": "welcome_actions", "top": 99, "width": 452, "height": 38,
+                  "children": [
+                    { "type": "slot", "id": "start_project", "left": 0, "top": 0, "width": 144, "height": 38 },
+                    { "type": "slot", "id": "start_feature", "left": 154, "top": 0, "width": 144, "height": 38 },
+                    { "type": "slot", "id": "start_debug", "left": 308, "top": 0, "width": 144, "height": 38 }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "panel", "id": "composer", "left": 0, "right": 0, "bottom": 13, "height": 142, "radius": 17,
+              "children": [
+                {
+                  "type": "panel", "id": "composer_fill", "left": 1, "right": 1, "top": 1, "bottom": 1, "radius": 16,
+                  "children": [
+                    {
+                      "type": "panel", "id": "composer_mode_badge", "left": 47, "top": 93, "width": 132, "height": 30, "radius": 12,
+                      "children": [
+                        { "type": "label", "id": "composer_mode", "left": 0, "right": 0, "top": 0, "bottom": 0,
+                          "text": "写入 · 自动执行", "size": 14, "align": "center" }
+                      ]
+                    },
+                    { "type": "label", "id": "composer_hint", "left": 187, "right": 141, "top": 93, "height": 30,
+                      "text": "Enter 换行 · Ctrl+Enter 发送", "size": 13 }
+                  ]
+                },
+                { "type": "slot", "id": "editor", "left": 12, "right": 12, "top": 15, "height": 74 },
+                { "type": "slot", "id": "attach", "left": 10, "top": 94, "width": 30, "height": 30 },
+                { "type": "slot", "id": "models", "right": 53, "top": 95, "width": 102, "height": 28 },
+                { "type": "slot", "id": "send", "right": 12, "top": 94, "width": 32, "height": 30 }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+
+    {
+      "type": "panel", "id": "inspector", "right": 0, "top": 78, "bottom": 0, "width": 274,
+      "children": [
+        { "type": "slot", "id": "inspector_title", "left": 12, "top": 6, "width": 148, "height": 28 },
+        { "type": "slot", "id": "inspector_action", "right": 44, "top": 6, "width": 48, "height": 28 },
+        { "type": "slot", "id": "inspector_close", "right": 12, "top": 6, "width": 28, "height": 28 },
+        { "type": "slot", "id": "inspector_description", "left": 12, "right": 12, "top": 38, "height": 24 },
+        { "type": "slot", "id": "inspector_tree", "left": 8, "right": 8, "top": 70, "bottom": 8 }
+      ]
+    }
+  ]
+}
