@@ -14,8 +14,7 @@ typedef struct IDWriteFontFallback IDWriteFontFallback;
 typedef struct IDWriteTextFormat IDWriteTextFormat;
 typedef struct IDWriteTextLayout IDWriteTextLayout;
 
-/* The Microsoft SDK exposes these interfaces as C++ declarations. Keep the
- * native calls here so ownership, rendering policy and text offsets stay in C. */
+/* Keep the generated COM declarations private to the native implementation. */
 HRESULT xui_d2d_initialize(IDXGIDevice *dxgi, ID2D1DeviceContext **context,
     ID2D1SolidColorBrush **brush, IDWriteFactory **factory);
 HRESULT xui_d2d_bind(ID2D1DeviceContext *context, IDXGISurface *surface, float dpi);

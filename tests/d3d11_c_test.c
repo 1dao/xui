@@ -248,6 +248,10 @@ int main(void)
     ID3D11DeviceContext_Unmap(gpu, (ID3D11Resource *)staging, 0);
     xui_destroy(ui);
 
+    /* Exercise building and applying a fallback even if Noto Sans SC is absent. */
+    CHECK(xui_d3d11_set_han_fallback(renderer, L"Segoe UI") == S_OK);
+    OK(xui_d3d11_measure_text(renderer, "DirectWrite fallback", 16, &updated));
+    CHECK(updated.x > 0 && updated.y > 0);
     xui_d3d11_destroy_texture(texture);
     xui_d3d11_destroy(renderer);
     ID3D11Texture2D_Release(staging);

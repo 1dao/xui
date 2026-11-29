@@ -63,7 +63,7 @@ ifeq ($(OS),Windows_NT)
     WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_native.o
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX).exe
     TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
-    OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk.o $(OBJ_DIR)/win32.o $(WIN32_OBJECTS)
+    OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(OBJ_DIR)/win32.o $(WIN32_OBJECTS)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
@@ -138,10 +138,11 @@ $(OBJ_DIR)/win32_native.o: win32_native.c Makefile | $(OBJ_DIR)
 $(OBJ_DIR)/d3d11_renderer.o: d3d11_renderer.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/d3d11_sdk.o: d3d11_sdk.cpp Makefile | $(OBJ_DIR)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c++17 -fno-exceptions -fno-rtti -MMD -MP -c $< -o $@
+$(OBJ_DIR)/d3d11_sdk_c.o: d3d11_sdk.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
-$(RENDER_LIB): $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk.o | $(BIN_DIR)
+$(RENDER_LIB): $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o | $(BIN_DIR)
+	$(call remove_files,$@)
 	$(AR) rcs $@ $^
 
 $(WIN32_LIB): $(WIN32_OBJECTS) | $(BIN_DIR)
