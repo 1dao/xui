@@ -349,7 +349,6 @@ public:
         if (window_) {
             DestroyWindow(window_);
         }
-        xui_win32_inspector_dispose(&settings_inspector_);
         if (controls_font_) DeleteObject(controls_font_);
         if (inspector_font_) DeleteObject(inspector_font_);
         if (workspace_images_) ImageList_Destroy(workspace_images_);
@@ -1073,7 +1072,7 @@ private:
                         receive_history_preview(true);
                 }
                 if (test_tools_phase_) advance_test_tools();
-                xui_win32_inspector_poll(&settings_inspector_, inspector_, *codua_chat_get_state(session_.get()).pending_id != 0);
+                xui_win32_inspector_poll(settings_inspector_.get(), inspector_, *codua_chat_get_state(session_.get()).pending_id != 0);
             }
             return 0;
         case WM_DESTROY:
@@ -1298,7 +1297,7 @@ private:
 
     void sync_model_tab()
     {
-        verify(xui_win32_inspector_update_model_tab(&settings_inspector_), "Could not update the model title");
+        verify(xui_win32_inspector_update_model_tab(settings_inspector_.get()), "Could not update the model title");
     }
 
     void create_inspector_controls(HINSTANCE instance)
@@ -1320,18 +1319,13 @@ private:
         inspector_tree_ = create(WC_TREEVIEWW, L"", WS_TABSTOP | TVS_HASBUTTONS | TVS_LINESATROOT |
             TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_NOHSCROLL);
         TreeView_SetUnicodeFormat(inspector_tree_, TRUE);
-        settings_inspector_.owner = window_;
-        settings_inspector_.tree = inspector_tree_;
-        settings_inspector_.title = inspector_title_;
-        settings_inspector_.description = inspector_description_;
-        settings_inspector_.action = inspector_action_;
-        settings_inspector_.combo = controls_[CODUA_MODELS];
-        settings_inspector_.model_tab = controls_[CODUA_CLASSIC_TAB];
-        settings_inspector_.palette = &colors_;
-        settings_inspector_.port = settings_port_;
-        settings_inspector_.route = settings_route_.c_str();
-        settings_inspector_.settings = embedded_ ? settings_ : nullptr;
-        settings_inspector_.settings_context = settings_context_;
+        const xui_win32_inspector_config config{
+            window_, inspector_tree_, inspector_title_, inspector_description_, inspector_action_,
+            controls_[CODUA_MODELS], controls_[CODUA_CLASSIC_TAB], &colors_, settings_port_,
+            settings_route_.c_str(), embedded_ ? settings_ : nullptr, settings_context_,
+        };
+        settings_inspector_.reset(xui_win32_inspector_create(&config));
+        verify(settings_inspector_ != nullptr, "Could not create the settings inspector");
         apply_inspector_theme();
     }
 
@@ -1416,7 +1410,7 @@ private:
         selected.hItem = item;
         if (!item || !SendMessageW(inspector_tree_, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&selected)) || !selected.lParam) return;
         if (inspector_ != XUI_INSPECTOR_WORKSPACE) {
-            xui_win32_inspector_activate(&settings_inspector_, inspector_, selected.lParam);
+            xui_win32_inspector_activate(settings_inspector_.get(), inspector_, selected.lParam);
             return;
         }
         bool directory = false;
@@ -1498,7 +1492,7 @@ private:
     {
         inspector_ = panel;
         if (panel != XUI_INSPECTOR_WORKSPACE) TreeView_SetImageList(inspector_tree_, nullptr, TVSIL_NORMAL);
-        xui_win32_settings_dispose(&settings_inspector_.logs);
+        xui_win32_inspector_reset_logs(settings_inspector_.get());
         layout_composer();
         if (inspector_ != XUI_INSPECTOR_CLOSED) refresh_inspector();
         else SetFocus(IsWindowEnabled(controls_[CODUA_EDITOR]) ? controls_[CODUA_EDITOR] : window_);
@@ -1511,7 +1505,7 @@ private:
             SetWindowTextW(inspector_title_, L"工作区文件");
             refresh_workspace();
         } else {
-            xui_win32_inspector_refresh(&settings_inspector_, inspector_, from_button,
+            xui_win32_inspector_refresh(settings_inspector_.get(), inspector_, from_button,
                 *codua_chat_get_state(session_.get()).pending_id != 0);
         }
     }
@@ -2318,7 +2312,8 @@ private:
         if (result == CODUA_CHAT_CHANGED) {
             show_rename(false);
             sync_chat_controls();
-            if (inspector_ == XUI_INSPECTOR_LOGS && action == CODUA_CHAT_SEND) settings_inspector_.log_refresh_at = GetTickCount64() + 250;
+            if (inspector_ == XUI_INSPECTOR_LOGS && action == CODUA_CHAT_SEND)
+                xui_win32_inspector_schedule_logs(settings_inspector_.get());
         }
     }
 
@@ -3075,7 +3070,8 @@ private:
     bool welcome_visible_ = false;
     bool sidebar_visible_ = true;
     xui_win32_inspector_page inspector_ = XUI_INSPECTOR_CLOSED;
-    xui_win32_inspector settings_inspector_{};
+    std::unique_ptr<xui_win32_inspector, decltype(&xui_win32_inspector_destroy)> settings_inspector_{
+        nullptr, xui_win32_inspector_destroy};
     HWND inspector_title_ = nullptr;
     HWND inspector_description_ = nullptr;
     HWND inspector_action_ = nullptr;

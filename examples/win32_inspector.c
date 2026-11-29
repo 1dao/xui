@@ -1,4 +1,5 @@
 #include "win32_inspector.h"
+#include "win32_settings.h"
 
 #include <commctrl.h>
 #include <stdlib.h>
@@ -7,14 +8,27 @@
 
 #define COUNT(array) (sizeof(array) / sizeof((array)[0]))
 
+struct xui_win32_inspector {
+    xui_win32_inspector_config config;
+    xui_win32_settings_reply models, tools, logs;
+    ULONGLONG tools_refresh_at, log_refresh_at;
+};
+
+xui_win32_inspector *xui_win32_inspector_create(const xui_win32_inspector_config *config)
+{
+    xui_win32_inspector *inspector = calloc(1, sizeof(*inspector));
+    if (inspector) inspector->config = *config;
+    return inspector;
+}
+
 static xui_win32_settings_reply request_fields(const xui_win32_inspector *inspector,
     const wchar_t *const *fields, size_t count, bool warn)
 {
     xui_win32_settings_reply reply = {0};
-    xui_win32_settings_request(inspector->port, inspector->route, inspector->settings,
-        inspector->settings_context, fields, count, &reply);
+    xui_win32_settings_request(inspector->config.port, inspector->config.route, inspector->config.settings,
+        inspector->config.settings_context, fields, count, &reply);
     if (warn && (!reply.count || wcscmp(reply.fields[0], L"ok"))) {
-        MessageBoxW(inspector->owner, reply.count > 1 ? reply.fields[1] : L"无法连接 xui 设置服务。",
+        MessageBoxW(inspector->config.owner, reply.count > 1 ? reply.fields[1] : L"无法连接 xui 设置服务。",
             L"Codua", MB_OK | MB_ICONWARNING);
         xui_win32_settings_dispose(&reply);
     }
@@ -36,19 +50,31 @@ static wchar_t *copy_text(const wchar_t *text)
     return copy;
 }
 
-void xui_win32_inspector_dispose(xui_win32_inspector *inspector)
+void xui_win32_inspector_destroy(xui_win32_inspector *inspector)
 {
+    if (!inspector) return;
     xui_win32_settings_dispose(&inspector->models);
     xui_win32_settings_dispose(&inspector->tools);
     xui_win32_settings_dispose(&inspector->logs);
+    free(inspector);
+}
+
+void xui_win32_inspector_reset_logs(xui_win32_inspector *inspector)
+{
+    xui_win32_settings_dispose(&inspector->logs);
+}
+
+void xui_win32_inspector_schedule_logs(xui_win32_inspector *inspector)
+{
+    inspector->log_refresh_at = GetTickCount64() + 250;
 }
 
 bool xui_win32_inspector_update_model_tab(const xui_win32_inspector *inspector)
 {
-    wchar_t *name = xui_win32_read_control_text(inspector->combo);
+    wchar_t *name = xui_win32_read_control_text(inspector->config.combo);
     if (!name) return false;
-    SetWindowTextW(inspector->model_tab, *name ? name : L"选择模型");
-    InvalidateRect(inspector->model_tab, NULL, FALSE);
+    SetWindowTextW(inspector->config.model_tab, *name ? name : L"选择模型");
+    InvalidateRect(inspector->config.model_tab, NULL, FALSE);
     free(name);
     return true;
 }
@@ -66,7 +92,7 @@ static HTREEITEM add_item(HWND tree, HTREEITEM parent, const wchar_t *label, LPA
 
 static unsigned selected_profile(const xui_win32_inspector *inspector)
 {
-    LRESULT index = SendMessageW(inspector->combo, CB_GETCURSEL, 0, 0);
+    LRESULT index = SendMessageW(inspector->config.combo, CB_GETCURSEL, 0, 0);
     return index == CB_ERR ? 0 : (unsigned)index + 1;
 }
 
@@ -79,17 +105,17 @@ static const wchar_t *model_key(const xui_win32_inspector *inspector)
 static void show_models(xui_win32_inspector *inspector, xui_win32_settings_reply *reply, bool update_combo)
 {
     if (reply->count < 2 || reply->count % 2) return;
-    TreeView_DeleteAllItems(inspector->tree);
-    add_item(inspector->tree, TVI_ROOT, L"+ 添加模型", 1);
-    if (update_combo) SendMessageW(inspector->combo, CB_RESETCONTENT, 0, 0);
+    TreeView_DeleteAllItems(inspector->config.tree);
+    add_item(inspector->config.tree, TVI_ROOT, L"+ 添加模型", 1);
+    if (update_combo) SendMessageW(inspector->config.combo, CB_RESETCONTENT, 0, 0);
     for (size_t i = 2; i < reply->count; i += 2) {
-        add_item(inspector->tree, TVI_ROOT, reply->fields[i], (LPARAM)(i / 2 + 1));
-        if (update_combo) SendMessageW(inspector->combo, CB_ADDSTRING, 0, (LPARAM)reply->fields[i]);
+        add_item(inspector->config.tree, TVI_ROOT, reply->fields[i], (LPARAM)(i / 2 + 1));
+        if (update_combo) SendMessageW(inspector->config.combo, CB_ADDSTRING, 0, (LPARAM)reply->fields[i]);
     }
     retain_reply(&inspector->models, reply);
     if (update_combo) {
         long selected = wcstol(inspector->models.fields[1], NULL, 10);
-        SendMessageW(inspector->combo, CB_SETCURSEL, selected > 0 ? selected - 1 : 0, 0);
+        SendMessageW(inspector->config.combo, CB_SETCURSEL, selected > 0 ? selected - 1 : 0, 0);
         xui_win32_inspector_update_model_tab(inspector);
     }
 }
@@ -106,8 +132,8 @@ static xui_win32_form settings_form(const wchar_t *title, xui_win32_form_field *
 
 static INT_PTR show_form(const xui_win32_inspector *inspector, xui_win32_form *form)
 {
-    const xui_win32_form_style style = xui_win32_settings_form_style(inspector->palette);
-    return xui_win32_form_show(inspector->owner, form, &style);
+    const xui_win32_form_style style = xui_win32_settings_form_style(inspector->config.palette);
+    return xui_win32_form_show(inspector->config.owner, form, &style);
 }
 
 static void edit_model(xui_win32_inspector *inspector, const wchar_t *key)
@@ -140,15 +166,15 @@ static void edit_model(xui_win32_inspector *inspector, const wchar_t *key)
     form.alternate = remove ? L"删除模型" : restore ? L"恢复配置文件" : NULL;
     if (!adding) form.apply = L"在当前会话使用";
     INT_PTR result = show_form(inspector, &form);
-    if (result == IDYES && IsWindowEnabled(inspector->combo)) {
+    if (result == IDYES && IsWindowEnabled(inspector->config.combo)) {
         for (size_t i = 3; i < inspector->models.count; i += 2) {
             if (wcscmp(inspector->models.fields[i], key)) continue;
-            SendMessageW(inspector->combo, CB_SETCURSEL, (i - 3) / 2, 0);
+            SendMessageW(inspector->config.combo, CB_SETCURSEL, (i - 3) / 2, 0);
             xui_win32_inspector_update_model_tab(inspector);
             break;
         }
     } else if (result == IDOK || (result == IDRETRY &&
-        MessageBoxW(inspector->owner, remove ? L"删除此模型配置？" : L"清除对此模型的覆盖设置？",
+        MessageBoxW(inspector->config.owner, remove ? L"删除此模型配置？" : L"清除对此模型的覆盖设置？",
             L"模型设置", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)) {
         const wchar_t *operation = result == IDOK ? (adding ? L"model-add" : L"model-save")
             : (remove ? L"model-delete" : L"model-restore");
@@ -169,33 +195,33 @@ static void show_tools(xui_win32_inspector *inspector, xui_win32_settings_reply 
 {
     if (reply->count < 2 || (reply->count - 2) % 3 || wcscmp(reply->fields[0], L"ok")) {
         inspector->tools_refresh_at = 0;
-        EnableWindow(inspector->action, TRUE);
+        EnableWindow(inspector->config.action, TRUE);
         return;
     }
     bool connecting = wcscmp(reply->fields[1], L"connecting") == 0;
     inspector->tools_refresh_at = connecting ? GetTickCount64() + 750 : 0;
-    EnableWindow(inspector->action, !connecting);
-    SetWindowTextW(inspector->description, connecting ? L"正在连接 MCP 服务器…" : L"点击查看工具和服务器");
-    TreeView_DeleteAllItems(inspector->tree);
-    add_item(inspector->tree, TVI_ROOT, L"+ 添加 MCP 服务器", 1);
-    HTREEITEM servers = add_item(inspector->tree, TVI_ROOT, L"MCP 服务器", 0);
-    HTREEITEM builtin = add_item(inspector->tree, TVI_ROOT, L"内置工具", 0);
+    EnableWindow(inspector->config.action, !connecting);
+    SetWindowTextW(inspector->config.description, connecting ? L"正在连接 MCP 服务器…" : L"点击查看工具和服务器");
+    TreeView_DeleteAllItems(inspector->config.tree);
+    add_item(inspector->config.tree, TVI_ROOT, L"+ 添加 MCP 服务器", 1);
+    HTREEITEM servers = add_item(inspector->config.tree, TVI_ROOT, L"MCP 服务器", 0);
+    HTREEITEM builtin = add_item(inspector->config.tree, TVI_ROOT, L"内置工具", 0);
     HTREEITEM last_server = NULL;
     for (size_t i = 2; i < reply->count; i += 3) {
         const wchar_t *kind = reply->fields[i], *name = reply->fields[i + 1], *label = reply->fields[i + 2];
         if (wcscmp(kind, L"remote") == 0) {
-            if (last_server) add_item(inspector->tree, last_server, label, 0);
+            if (last_server) add_item(inspector->config.tree, last_server, label, 0);
         } else if (wcscmp(kind, L"builtin") == 0) {
-            add_item(inspector->tree, builtin, name, (LPARAM)i);
+            add_item(inspector->config.tree, builtin, name, (LPARAM)i);
         } else if (wcscmp(kind, L"mcp") == 0) {
-            last_server = add_item(inspector->tree, servers, label, (LPARAM)i);
+            last_server = add_item(inspector->config.tree, servers, label, (LPARAM)i);
         } else {
-            add_item(inspector->tree, TVI_ROOT, label, (LPARAM)i);
+            add_item(inspector->config.tree, TVI_ROOT, label, (LPARAM)i);
         }
     }
     retain_reply(&inspector->tools, reply);
-    TreeView_Expand(inspector->tree, servers, TVE_EXPAND);
-    TreeView_Expand(inspector->tree, builtin, TVE_EXPAND);
+    TreeView_Expand(inspector->config.tree, servers, TVE_EXPAND);
+    TreeView_Expand(inspector->config.tree, builtin, TVE_EXPAND);
 }
 
 static void edit_mcp(xui_win32_inspector *inspector, const wchar_t *name)
@@ -220,7 +246,7 @@ static void edit_mcp(xui_win32_inspector *inspector, const wchar_t *name)
     form.accept = project ? L"关闭" : L"保存并加载";
     INT_PTR result = show_form(inspector, &form);
     if (!project && (result == IDOK || (result == IDRETRY &&
-        MessageBoxW(inspector->owner, L"删除此 MCP 服务器？", L"工具与 MCP",
+        MessageBoxW(inspector->config.owner, L"删除此 MCP 服务器？", L"工具与 MCP",
             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES))) {
         wchar_t profile[16];
         swprintf(profile, COUNT(profile), L"%u", selected_profile(inspector));
@@ -264,18 +290,18 @@ static void show_logs(xui_win32_inspector *inspector, xui_win32_settings_reply *
 {
     if (reply->count < 2 || reply->count % 2 || wcscmp(reply->fields[0], L"ok")) {
         inspector->log_refresh_at = waiting ? GetTickCount64() + 800 : 0;
-        SetWindowTextW(inspector->description, L"无法读取请求记录");
+        SetWindowTextW(inspector->config.description, L"无法读取请求记录");
         return;
     }
     inspector->log_refresh_at = waiting || wcscmp(reply->fields[1], L"pending") == 0 ? GetTickCount64() + 800 : 0;
-    SetWindowTextW(inspector->description, L"点击查看请求和响应");
-    EnableWindow(inspector->action, reply->count > 2);
+    SetWindowTextW(inspector->config.description, L"点击查看请求和响应");
+    EnableWindow(inspector->config.action, reply->count > 2);
     if (same_fields(reply, &inspector->logs)) return;
-    TreeView_DeleteAllItems(inspector->tree);
+    TreeView_DeleteAllItems(inspector->config.tree);
     for (size_t i = 2; i < reply->count; i += 2) {
-        add_item(inspector->tree, TVI_ROOT, reply->fields[i + 1], (LPARAM)i);
+        add_item(inspector->config.tree, TVI_ROOT, reply->fields[i + 1], (LPARAM)i);
     }
-    if (reply->count == 2) add_item(inspector->tree, TVI_ROOT, L"（暂无请求记录）", 0);
+    if (reply->count == 2) add_item(inspector->config.tree, TVI_ROOT, L"（暂无请求记录）", 0);
     retain_reply(&inspector->logs, reply);
 }
 
@@ -289,7 +315,7 @@ static void copy_log(void *opaque, WORD button)
     const log_dialog *state = opaque;
     const wchar_t *read[] = {button == IDRETRY ? L"log-request" : L"log-response", state->id};
     xui_win32_settings_reply data = request_fields(state->inspector, read, COUNT(read), true);
-    if (data.count == 2 && !xui_win32_write_clipboard(state->inspector->owner, data.fields[1])) MessageBeep(MB_ICONWARNING);
+    if (data.count == 2 && !xui_win32_write_clipboard(state->inspector->config.owner, data.fields[1])) MessageBeep(MB_ICONWARNING);
     xui_win32_settings_dispose(&data);
 }
 
@@ -338,8 +364,8 @@ void xui_win32_inspector_refresh(xui_win32_inspector *inspector, xui_win32_inspe
 {
     switch (page) {
     case XUI_INSPECTOR_MODELS: {
-        SetWindowTextW(inspector->title, L"模型设置");
-        SetWindowTextW(inspector->description, L"选择模型查看或修改配置");
+        SetWindowTextW(inspector->config.title, L"模型设置");
+        SetWindowTextW(inspector->config.description, L"选择模型查看或修改配置");
         const wchar_t *fields[] = {L"models", model_key(inspector)};
         xui_win32_settings_reply reply = request_fields(inspector, fields, COUNT(fields), true);
         show_models(inspector, &reply, false);
@@ -347,15 +373,15 @@ void xui_win32_inspector_refresh(xui_win32_inspector *inspector, xui_win32_inspe
         break;
     }
     case XUI_INSPECTOR_TOOLS:
-        SetWindowTextW(inspector->action, L"重连");
-        SetWindowTextW(inspector->title, L"工具与 MCP");
+        SetWindowTextW(inspector->config.action, L"重连");
+        SetWindowTextW(inspector->config.title, L"工具与 MCP");
         refresh_tools(inspector, from_button, true);
         break;
     case XUI_INSPECTOR_LOGS:
-        SetWindowTextW(inspector->action, L"清空");
-        SetWindowTextW(inspector->title, L"API 请求记录");
-        SetWindowTextW(inspector->description, L"点击查看请求和响应");
-        if (!from_button || MessageBoxW(inspector->owner, L"清空本次运行的 API 请求记录？", L"API 请求记录",
+        SetWindowTextW(inspector->config.action, L"清空");
+        SetWindowTextW(inspector->config.title, L"API 请求记录");
+        SetWindowTextW(inspector->config.description, L"点击查看请求和响应");
+        if (!from_button || MessageBoxW(inspector->config.owner, L"清空本次运行的 API 请求记录？", L"API 请求记录",
                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
             refresh_logs(inspector, from_button, waiting);
         }

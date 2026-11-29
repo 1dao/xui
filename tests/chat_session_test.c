@@ -49,7 +49,7 @@ static void test_protocol(void)
         "L\txui-packet-end\nC\t 回覆\nC\t 😀\nL\t\nxui-preview-end\nxui-packet-end\n";
     for (size_t size = 0; size < sizeof(stream) - 1; ++size) {
         CHECK(codua_chat_decode_preview(stream, size, "7361", &packet) == CODUA_CHAT_PACKET_INCOMPLETE);
-        CHECK(packet.storage == NULL && packet.reply.row_count == 0);
+        CHECK(!packet.reply.token && packet.reply.row_count == 0);
     }
     CHECK(codua_chat_decode_preview(stream, sizeof(stream) - 1, "7362", &packet) == CODUA_CHAT_PACKET_STALE);
     CHECK(codua_chat_decode_preview(stream, sizeof(stream) - 1, "7361", &packet) == CODUA_CHAT_PACKET_OK);
@@ -86,7 +86,7 @@ static void test_protocol(void)
         "M\tparagraph\t0\t\t0:1,2:4\tA中\nxui-preview-end\nxui-packet-end\n";
     CHECK(codua_chat_decode_preview(bad_span, sizeof(bad_span) - 1, "7361", &packet) ==
         CODUA_CHAT_PACKET_INVALID);
-    CHECK(!packet.storage && !packet.styles);
+    CHECK(!packet.reply.token && !packet.reply.styles);
 
     const char final[] = "xui-preview-2\nnew\nsent\n7361\nT\t标题\nI\t\nxui-preview-end\n"
         "xui-history-2\nG\t6461\t工作区\nS\t7361\t\t新会话\nxui-history-end\nxui-packet-end\n";
@@ -98,7 +98,7 @@ static void test_protocol(void)
     const char invalid[] = "xui-preview-2\nnew\nsent\n7361\nT\t标题\nI\t\nxui-preview-end\n"
         "xui-history-2\nG\t6461\t工作区\nxui-packet-end\n";
     CHECK(codua_chat_decode_preview(invalid, sizeof(invalid) - 1, "new", &packet) == CODUA_CHAT_PACKET_INVALID);
-    CHECK(!packet.storage && !packet.has_catalog);
+    CHECK(!packet.has_catalog && !packet.catalog.rows && !packet.reply.token);
 
     char *request = codua_chat_encode_request("7361", "send", 12, "中文\n第二行");
     CHECK(request && strcmp(request, "XUI_SESSION 7361 send 12\n中文\n第二行\nXUI_REQUEST_END\n") == 0);

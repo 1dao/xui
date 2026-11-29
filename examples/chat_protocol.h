@@ -30,14 +30,11 @@ typedef struct {
     const char *workspace;
     bool has_catalog;
     codua_chat_catalog catalog;
-    char *storage;
-    char *row_ids;
-    xui_tree_node *rows;
-    xui_text_style *styles;
+    struct codua_chat_packet_storage *storage; /* Owned by the decoder. */
 } codua_chat_packet;
 
-/* Decode into an empty packet. Fields are valid until the packet is disposed.
- * On failure the destination is unchanged. */
+/* Decode into a zero-initialized or disposed packet. The packet owns its
+ * decoded data and must not be copied. On failure the destination is unchanged. */
 codua_chat_packet_result codua_chat_decode_catalog(const char *bytes, size_t size, codua_chat_packet *packet);
 codua_chat_packet_result codua_chat_decode_preview(const char *bytes, size_t size,
     const char *expected_token, codua_chat_packet *packet);

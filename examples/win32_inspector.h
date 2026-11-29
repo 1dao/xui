@@ -1,7 +1,9 @@
 #ifndef XUI_WIN32_INSPECTOR_H
 #define XUI_WIN32_INSPECTOR_H
 
-#include "win32_settings.h"
+#include "chat_view.h"
+#include "win32_chat.h"
+#include <windows.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,11 +20,15 @@ typedef struct {
     const wchar_t *route;
     xui_chat_settings_fn settings;
     void *settings_context;
-    xui_win32_settings_reply models, tools, logs;
-    ULONGLONG tools_refresh_at, log_refresh_at;
-} xui_win32_inspector;
+} xui_win32_inspector_config;
 
-void xui_win32_inspector_dispose(xui_win32_inspector *inspector);
+typedef struct xui_win32_inspector xui_win32_inspector;
+
+/* Copies the config. Its controls, palette, route and context are borrowed. */
+xui_win32_inspector *xui_win32_inspector_create(const xui_win32_inspector_config *config);
+void xui_win32_inspector_destroy(xui_win32_inspector *inspector);
+void xui_win32_inspector_reset_logs(xui_win32_inspector *inspector);
+void xui_win32_inspector_schedule_logs(xui_win32_inspector *inspector);
 bool xui_win32_inspector_update_model_tab(const xui_win32_inspector *inspector);
 void xui_win32_inspector_refresh(xui_win32_inspector *inspector, xui_win32_inspector_page page,
     bool from_button, bool waiting);
