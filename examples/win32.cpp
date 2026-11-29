@@ -6,6 +6,7 @@
 #include "win32_form.hpp"
 #include "win32_input.h"
 #include "win32_services.h"
+#include "win32_surface.hpp"
 
 #include <commctrl.h>
 #include <d2d1.h>
@@ -528,34 +529,9 @@ public:
             verify(SetTimer(window_, 1, 80, nullptr) != 0, "Could not monitor the Codua history window");
         }
 
-        constexpr UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-        HRESULT result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-            nullptr, 0, D3D11_SDK_VERSION, device_.GetAddressOf(), nullptr, d3d_context_.GetAddressOf());
-        if (FAILED(result)) {
-            result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
-                nullptr, 0, D3D11_SDK_VERSION, device_.ReleaseAndGetAddressOf(), nullptr,
-                d3d_context_.ReleaseAndGetAddressOf());
-        }
-        check(result, "D3D11CreateDevice");
-
         ComPtr<IDXGIDevice> dxgi_device;
-        check(device_.As(&dxgi_device), "Get DXGI device");
-        ComPtr<IDXGIAdapter> adapter;
-        check(dxgi_device->GetAdapter(adapter.GetAddressOf()), "Get DXGI adapter");
-        ComPtr<IDXGIFactory2> factory;
-        check(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf())), "Get DXGI factory");
-
-        DXGI_SWAP_CHAIN_DESC1 desc{};
-        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        desc.SampleDesc.Count = 1;
-        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        // The chat window mixes D3D rendering with native GDI child controls.
-        // Use a blt swap chain so presenting the parent preserves those controls.
-        desc.BufferCount = history ? 1 : 2;
-        desc.SwapEffect = history ? DXGI_SWAP_EFFECT_DISCARD : DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        check(factory->CreateSwapChainForHwnd(device_.Get(), window_, &desc, nullptr, nullptr,
-            swap_chain_.GetAddressOf()), "Create D3D11 swap chain");
-        check(factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER), "Configure swap chain window");
+        check(xui::create_window_surface(window_, history, device_, d3d_context_, dxgi_device, swap_chain_),
+            "Create D3D11 window surface");
         xui_d3d11_renderer* renderer = nullptr;
         check(xui_d3d11_create(dxgi_device.Get(), &renderer), "Initialize Direct2D and DirectWrite");
         renderer_.reset(renderer);
