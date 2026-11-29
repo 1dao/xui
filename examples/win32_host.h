@@ -3,6 +3,8 @@
 
 #include "win32_chat.h"
 #include "d3d11_renderer.h"
+#include "win32_controls.h"
+#include "chat_history.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -53,6 +55,55 @@ typedef struct {
     void *settings_context;
     bool embedded, self_test, conversation_test;
 } xui_win32_demo_config;
+
+typedef struct {
+    xui_win32_host host;
+    xui_win32_chat_controls controls;
+    xui_ui *ui;
+    xui_win32_input *input;
+    codua_chat_session *session;
+    codua_chat_history *history;
+    codua_chat_view view;
+    xui_win32_inspector *settings_inspector;
+    xui_win32_workspace *workspace;
+    wchar_t *workspace_root;
+    const xui_win32_history_paths *paths;
+    unsigned short settings_port;
+    xui_chat_settings_fn settings;
+    void *settings_context;
+    bool self_test, conversation_test, embedded, wrap_published;
+    xui_win32_palette palette_overrides[CODUA_THEME_COUNT];
+    bool welcome_visible, sidebar_visible, history_collapsed;
+    xui_win32_inspector_page inspector;
+    char *last_stream;
+    size_t last_stream_size;
+    float dpi;
+    int clicks, selections;
+    xui_widget_id counter, selection;
+    char *selected_node;
+    bool widget_failed;
+    int test_tools_phase, test_chat_stage;
+    ULONGLONG test_tools_deadline;
+    bool test_stream_seen, test_rounded_menu, rounded_menu_verified;
+} xui_win32_demo_state;
+
+/* The caller passes a zero-initialized state and disposes it even if init fails. */
+bool xui_win32_demo_state_init(xui_win32_demo_state *state, const xui_win32_demo_config *config,
+    xui_color background);
+void xui_win32_demo_state_dispose(xui_win32_demo_state *state);
+bool xui_win32_demo_configure_widgets(xui_win32_demo_state *state);
+bool xui_win32_demo_set_selected_node(xui_win32_demo_state *state, const char *id);
+bool xui_win32_demo_replace_history(xui_win32_demo_state *state, const codua_chat_catalog *catalog);
+bool xui_win32_demo_configure_chat(xui_win32_demo_state *state, const xui_win32_demo_config *config,
+    const xui_layout_events *events, xui_chat_error *error);
+void xui_win32_demo_layout(xui_win32_demo_state *state, float width, float height, UINT dpi);
+void xui_win32_demo_layout_window(xui_win32_demo_state *state);
+unsigned xui_win32_demo_selected_profile(const xui_win32_demo_state *state);
+bool xui_win32_demo_sync_chat(xui_win32_demo_state *state);
+bool xui_win32_demo_show_rename(xui_win32_demo_state *state, bool editing);
+bool xui_win32_demo_request_chat(xui_win32_demo_state *state, codua_chat_action action, const char *value,
+    xui_chat_error *error);
+void xui_win32_demo_insert_starter(xui_win32_demo_state *state, int id);
 
 xui_win32_chat *xui_win32_demo_create(HINSTANCE instance, const xui_win32_demo_config *config, xui_chat_error *error);
 void xui_win32_demo_destroy(xui_win32_chat *chat);

@@ -228,6 +228,301 @@ static void leave_dpi_context(DPI_AWARENESS_CONTEXT previous)
     if (previous) SetThreadDpiAwarenessContext(previous);
 }
 
+bool xui_win32_demo_state_init(xui_win32_demo_state *state, const xui_win32_demo_config *config,
+    xui_color background)
+{
+    state->self_test = config->self_test;
+    state->conversation_test = config->conversation_test;
+    state->embedded = config->embedded;
+    state->paths = config->paths;
+    state->settings_port = config->settings_port;
+    state->settings = config->settings;
+    state->settings_context = config->settings_context;
+    state->sidebar_visible = true;
+    state->controls.colors = *codua_chat_colors(CODUA_THEME_DARK);
+    state->ui = xui_create(background);
+    if (!state->ui) return false;
+    state->input = xui_win32_input_create();
+    return state->input != NULL;
+}
+
+void xui_win32_demo_state_dispose(xui_win32_demo_state *state)
+{
+    xui_win32_host_close(&state->host);
+    xui_win32_chat_controls_dispose(&state->controls);
+    if (state->wrap_published) DeleteFileW(state->paths->wrap);
+    free(state->last_stream);
+    free(state->selected_node);
+    if (state->session) codua_chat_session_destroy(state->session);
+    if (state->ui) xui_destroy(state->ui);
+    if (state->input) xui_win32_input_destroy(state->input);
+    if (state->workspace) xui_win32_workspace_destroy(state->workspace);
+    free(state->workspace_root);
+    if (state->settings_inspector) xui_win32_inspector_destroy(state->settings_inspector);
+    if (state->history) codua_chat_history_destroy(state->history);
+}
+
+bool xui_win32_demo_set_selected_node(xui_win32_demo_state *state, const char *id)
+{
+    char *copy = xui_copy_string(id);
+    if (!copy) {
+        state->widget_failed = true;
+        return false;
+    }
+    free(state->selected_node);
+    state->selected_node = copy;
+    return true;
+}
+
+static void demo_count_click(void *context)
+{
+    xui_win32_demo_state *state = context;
+    char text[48];
+    snprintf(text, sizeof(text), "点击次数  %d", ++state->clicks);
+    if (!xui_set_text(state->ui, state->counter, text)) state->widget_failed = true;
+}
+
+static void demo_select_node(void *context, const char *id, const char *label)
+{
+    xui_win32_demo_state *state = context;
+    if (!xui_win32_demo_set_selected_node(state, id)) return;
+    ++state->selections;
+    static const char prefix[] = "已选  ";
+    const size_t length = strlen(label);
+    char *text = length <= SIZE_MAX - sizeof(prefix) ? malloc(sizeof(prefix) + length) : NULL;
+    if (!text) {
+        state->widget_failed = true;
+        return;
+    }
+    memcpy(text, prefix, sizeof(prefix) - 1);
+    memcpy(text + sizeof(prefix) - 1, label, length + 1);
+    if (!xui_set_text(state->ui, state->selection, text)) state->widget_failed = true;
+    free(text);
+}
+
+bool xui_win32_demo_configure_widgets(xui_win32_demo_state *state)
+{
+    xui_ui *ui = state->ui;
+    const xui_color panel_color = {34, 45, 61, 255};
+    const xui_color foreground = {239, 246, 255, 255}, secondary = {169, 188, 211, 255};
+    xui_widget_id panel = xui_add_panel(ui, XUI_ROOT, (xui_rect){24, 24, 272, 182}, panel_color);
+    if (panel == XUI_INVALID_WIDGET ||
+        xui_add_label(ui, panel, (xui_rect){20, 14, 232, 36}, "xui 控件演示", 27, foreground) == XUI_INVALID_WIDGET) {
+        return false;
+    }
+    state->counter = xui_add_label(ui, panel, (xui_rect){20, 60, 232, 27}, "点击次数  0", 17, secondary);
+    const xui_button_style button_style = xui_default_button_style();
+    if (state->counter == XUI_INVALID_WIDGET ||
+        xui_add_button(ui, panel, (xui_rect){20, 108, 144, 42}, "增加一次", demo_count_click, state,
+            &button_style) == XUI_INVALID_WIDGET) return false;
+
+    xui_widget_id history = xui_add_panel(ui, XUI_ROOT, (xui_rect){316, 24, 332, 256}, panel_color);
+    if (history == XUI_INVALID_WIDGET ||
+        xui_add_label(ui, history, (xui_rect){16, 8, 300, 32}, "历史会话", 20, foreground) == XUI_INVALID_WIDGET) {
+        return false;
+    }
+    state->selection = xui_add_label(ui, XUI_ROOT, (xui_rect){24, 225, 272, 32},
+        "请选择一个节点", 16, secondary);
+    if (state->selection == XUI_INVALID_WIDGET) return false;
+    const xui_tree_node nodes[] = {
+        {"work", "工作区", 0, true},
+        {"planning", "项目计划", 1, false},
+        {"requirements", "需求整理", 2, false},
+        {"review", "方案评审", 2, false},
+        {"debug", "调试记录", 1, false},
+        {"theme", "配色调整", 1, false},
+        {"release", "发布检查", 1, false},
+        {"feature", "功能迭代", 1, false},
+        {"notes", "会议纪要", 1, false},
+        {"search", "搜索索引", 1, false},
+        {"tests", "测试记录", 1, false},
+        {"archive", "归档会话", 1, false},
+        {"personal", "个人项目", 0, false},
+        {"journal", "开发日志", 1, false},
+        {"reading", "阅读笔记", 1, false},
+    };
+    const xui_tree_style tree_style = xui_default_tree_style();
+    return xui_add_tree(ui, history, (xui_rect){16, 48, 300, 192}, nodes, sizeof(nodes) / sizeof(*nodes),
+        demo_select_node, state, &tree_style) != XUI_INVALID_WIDGET;
+}
+
+bool xui_win32_demo_replace_history(xui_win32_demo_state *state, const codua_chat_catalog *catalog)
+{
+    codua_chat_history *updated = codua_chat_history_create(catalog);
+    if (!updated) return false;
+    codua_chat_history_destroy(state->history);
+    state->history = updated;
+    return true;
+}
+
+static bool demo_send_request(void *context, const char *id, const char *action, unsigned profile, const char *text)
+{
+    xui_win32_demo_state *state = context;
+    char *request = codua_chat_encode_request(id, action, profile, text);
+    if (!request) return false;
+    const size_t size = strlen(request);
+    if (state->embedded) {
+        xui_win32_host_set_request(&state->host, request, size);
+        state->host.cancel_requested = false;
+        return true;
+    }
+    DeleteFileW(state->paths->cancel);
+    const bool written = xui_write_file_atomic(state->paths->selection, request, size);
+    free(request);
+    return written;
+}
+
+static bool demo_cancel_request(void *context)
+{
+    xui_win32_demo_state *state = context;
+    if (state->embedded) {
+        state->host.cancel_requested = true;
+        return true;
+    }
+    return xui_write_file_atomic(state->paths->cancel, NULL, 0);
+}
+
+bool xui_win32_demo_configure_chat(xui_win32_demo_state *state, const xui_win32_demo_config *config,
+    const xui_layout_events *events, xui_chat_error *error)
+{
+    codua_chat_packet *decoded = NULL;
+    if (codua_chat_decode_catalog(config->catalog, config->catalog_size, &decoded) != CODUA_CHAT_PACKET_OK) {
+        set_error(error, "Invalid Codua history");
+        return false;
+    }
+    bool loaded = xui_win32_demo_replace_history(state, codua_chat_packet_catalog(decoded));
+    codua_chat_packet_dispose(&decoded);
+    if (!loaded) {
+        set_error(error, "Could not allocate Codua history");
+        return false;
+    }
+    xui_layout_error layout_error = {0};
+    if (!codua_chat_build(&state->view, state->ui, events, config->layout, config->layout_size, &layout_error)) {
+        if (!layout_error.message[0]) {
+            set_error(error, "Could not build shared chat controls from chat.layout.json");
+        } else if (error && layout_error.offset != SIZE_MAX) {
+            snprintf(error->message, sizeof(error->message), "chat.layout.json at byte %zu: %s",
+                layout_error.offset, layout_error.message);
+        } else if (error) {
+            snprintf(error->message, sizeof(error->message), "chat.layout.json: %s", layout_error.message);
+        }
+        return false;
+    }
+    const codua_chat_transport transport = {state, demo_send_request, demo_cancel_request};
+    state->session = codua_chat_session_create(state->ui, &state->view, transport);
+    if (state->session) return true;
+    set_error(error, "Could not create shared chat session");
+    return false;
+}
+
+static bool welcome_visible(const xui_win32_demo_state *state)
+{
+    const codua_chat_state chat = codua_chat_get_state(state->session);
+    return !chat.has_transcript && !*chat.pending_id && chat.send == CODUA_CHAT_SEND_READY &&
+        strcmp(chat.current_id, "new") == 0;
+}
+
+void xui_win32_demo_layout(xui_win32_demo_state *state, float width, float height, UINT dpi)
+{
+    xui_rect panel = {0};
+    const bool inspector = state->inspector != XUI_INSPECTOR_CLOSED;
+    if (inspector) xui_get_bounds(state->ui, state->view.inspector, &panel);
+    const bool sidebar = state->sidebar_visible && (!inspector || width - panel.width >= 800.0f);
+    state->welcome_visible = welcome_visible(state);
+    const bool was_dragging = state->view.history_splitter.dragging;
+    codua_chat_layout(&state->view, state->ui, width, height, state->welcome_visible, sidebar, inspector);
+    if (was_dragging && !state->view.history_splitter.dragging && GetCapture() == state->host.window) {
+        ReleaseCapture();
+    }
+    xui_win32_chat_controls_layout(&state->controls, state->ui, &state->view, dpi, state->inspector);
+}
+
+void xui_win32_demo_layout_window(xui_win32_demo_state *state)
+{
+    RECT client = {0};
+    GetClientRect(state->host.window, &client);
+    const UINT dpi = GetDpiForWindow(state->host.window);
+    if (dpi) xui_win32_demo_layout(state, client.right * 96.0f / dpi, client.bottom * 96.0f / dpi, dpi);
+}
+
+unsigned xui_win32_demo_selected_profile(const xui_win32_demo_state *state)
+{
+    return (unsigned)(SendMessageW(state->controls.items[CODUA_MODELS], CB_GETCURSEL, 0, 0) + 1);
+}
+
+bool xui_win32_demo_sync_chat(xui_win32_demo_state *state)
+{
+    const codua_chat_state chat = codua_chat_get_state(state->session);
+    const HWND *items = state->controls.items;
+    const bool ready = chat.send == CODUA_CHAT_SEND_READY;
+    const bool can_stop = chat.send == CODUA_CHAT_SEND_STOP;
+    SetWindowTextW(items[CODUA_SEND], can_stop || chat.send == CODUA_CHAT_SEND_STOPPING ? L"■" : L"⬆");
+    if (!xui_set_text(state->ui, state->view.readiness, ready ? "ready" : "busy")) return false;
+    EnableWindow(items[CODUA_SEND], ready || can_stop);
+    EnableWindow(items[CODUA_EDITOR], chat.editor_enabled);
+    EnableWindow(items[CODUA_MODELS], chat.models_enabled);
+    EnableWindow(items[CODUA_ACTIONS], !*chat.pending_id &&
+        codua_chat_history_flags(state->history, chat.current_id) != 0);
+    if (state->welcome_visible != welcome_visible(state)) xui_win32_demo_layout_window(state);
+    InvalidateRect(state->host.window, NULL, FALSE);
+    return true;
+}
+
+bool xui_win32_demo_show_rename(xui_win32_demo_state *state, bool editing)
+{
+    const HWND *items = state->controls.items;
+    ShowWindow(items[CODUA_ACTIONS], editing ? SW_HIDE : SW_SHOWNA);
+    ShowWindow(items[CODUA_RENAME], editing ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(items[CODUA_RENAME_SAVE], editing ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(items[CODUA_RENAME_CANCEL], editing ? SW_SHOWNA : SW_HIDE);
+    if (editing) {
+        const char *title = codua_chat_get_state(state->session).title;
+        wchar_t *wide = xui_utf8_to_utf16_alloc(title, strlen(title));
+        if (!wide) return false;
+        SetWindowTextW(items[CODUA_RENAME], wide);
+        free(wide);
+        SendMessageW(items[CODUA_RENAME], EM_SETSEL, 0, -1);
+        SetFocus(items[CODUA_RENAME]);
+    }
+    return true;
+}
+
+bool xui_win32_demo_request_chat(xui_win32_demo_state *state, codua_chat_action action, const char *value,
+    xui_chat_error *error)
+{
+    const codua_chat_result result = codua_chat_request(state->session, action, value,
+        xui_win32_demo_selected_profile(state));
+    if (result == CODUA_CHAT_FAILED) {
+        set_error(error, "Could not request the conversation");
+        return false;
+    }
+    if (result == CODUA_CHAT_CHANGED) {
+        xui_win32_demo_show_rename(state, false);
+        if (!xui_win32_demo_sync_chat(state)) {
+            set_error(error, "Could not update chat status");
+            return false;
+        }
+        if (state->inspector == XUI_INSPECTOR_LOGS && action == CODUA_CHAT_SEND) {
+            xui_win32_inspector_schedule_logs(state->settings_inspector);
+        }
+    }
+    return true;
+}
+
+void xui_win32_demo_insert_starter(xui_win32_demo_state *state, int id)
+{
+    static const wchar_t *const prompts[] = {
+        L"\r\n\r\n请介绍当前项目的结构、主要模块和运行方式。",
+        L"\r\n\r\n我想实现一个新功能。请先查看现有实现，再和我一起明确需求。",
+        L"\r\n\r\n请根据下面的现象和日志，帮我定位问题：",
+    };
+    HWND editor = state->controls.items[CODUA_EDITOR];
+    int length = GetWindowTextLengthW(editor);
+    SetFocus(editor);
+    SendMessageW(editor, EM_SETSEL, length, length);
+    SendMessageW(editor, EM_REPLACESEL, TRUE, (LPARAM)(prompts[id - CODUA_START_PROJECT] + (length ? 0 : 4)));
+}
+
 xui_win32_chat *xui_win32_chat_open(const char *catalog, size_t catalog_size, const char *layout, size_t layout_size,
     xui_chat_settings_fn settings, void *context, xui_chat_mode mode, xui_chat_error *error)
 {
