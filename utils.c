@@ -72,6 +72,47 @@ static bool append_entry(xui_directory *out, size_t *capacity, const xui_path_ch
     return true;
 }
 
+static bool is_path_separator(xui_path_char ch)
+{
+#ifdef _WIN32
+    if (ch == '\\') return true;
+#endif
+    return ch == '/';
+}
+
+static size_t path_drive_prefix(const xui_path_char *path, size_t length)
+{
+#ifdef _WIN32
+    if (length >= 2 && path[1] == ':') return 2;
+#else
+    (void)path;
+    (void)length;
+#endif
+    return 0;
+}
+
+static size_t file_directory_length(const xui_path_char *path, size_t length)
+{
+    for (size_t i = length; i > 0; --i) {
+        if (is_path_separator(path[i - 1])) return i;
+    }
+    return path_drive_prefix(path, length);
+}
+
+/* Copy a directory portion and add a separator unless it is a bare drive. */
+static size_t copy_directory_prefix(xui_path_char *out, const xui_path_char *path, size_t length)
+{
+    memcpy(out, path, length * sizeof(*out));
+    if (length && !is_path_separator(path[length - 1]) && length != path_drive_prefix(path, length)) {
+#ifdef _WIN32
+        out[length++] = '\\';
+#else
+        out[length++] = '/';
+#endif
+    }
+    return length;
+}
+
 /* Uses the one-level enumeration approach in xnet2lua's xutils.list_dir. */
 #ifdef _WIN32
 static int read_directory(const wchar_t *path, xui_directory *out)
@@ -80,10 +121,7 @@ static int read_directory(const wchar_t *path, xui_directory *out)
     if (length > SIZE_MAX / sizeof(*path) - 3) return XUI_DIR_NO_MEMORY;
     wchar_t *pattern = malloc((length + 3) * sizeof(*pattern));
     if (!pattern) return XUI_DIR_NO_MEMORY;
-    memcpy(pattern, path, length * sizeof(*pattern));
-    size_t end = length;
-    if (path[length - 1] != L'\\' && path[length - 1] != L'/' && !(length == 2 && path[1] == L':'))
-        pattern[end++] = L'\\';
+    size_t end = copy_directory_prefix(pattern, path, length);
     pattern[end++] = L'*';
     pattern[end] = L'\0';
 
@@ -215,19 +253,6 @@ xui_file_result xui_read_file(const xui_path_char *path, size_t max_bytes, char 
 
 enum { TEMP_SUFFIX_CAPACITY = 40 };
 
-static size_t file_directory_length(const xui_path_char *path)
-{
-#ifdef _WIN32
-    const wchar_t *slash = wcsrchr(path, L'/');
-    const wchar_t *backslash = wcsrchr(path, L'\\');
-    if (backslash && (!slash || backslash > slash)) slash = backslash;
-    if (!slash && path[0] && path[1] == L':') return 2;
-#else
-    const char *slash = strrchr(path, '/');
-#endif
-    return slash ? (size_t)(slash - path) + 1 : 0;
-}
-
 #ifdef _WIN32
 static bool write_and_replace(const wchar_t *path, wchar_t *temporary, size_t prefix, const char *data, size_t size)
 {
@@ -297,12 +322,17 @@ static bool write_and_replace(const char *path, char *temporary, size_t prefix, 
 bool xui_write_file_atomic(const xui_path_char *path, const void *data, size_t size)
 {
     if (!path || !*path || (!data && size)) return false;
-    const size_t prefix = file_directory_length(path);
+#ifdef _WIN32
+    const size_t length = wcslen(path);
+#else
+    const size_t length = strlen(path);
+#endif
+    const size_t prefix = file_directory_length(path, length);
     if (!path[prefix] || prefix > SIZE_MAX / sizeof(*path) - TEMP_SUFFIX_CAPACITY) return false;
     xui_path_char *temporary = malloc((prefix + TEMP_SUFFIX_CAPACITY) * sizeof(*temporary));
     if (!temporary) return false;
-    memcpy(temporary, path, prefix * sizeof(*temporary));
-    const bool written = write_and_replace(path, temporary, prefix, data, size);
+    const size_t end = copy_directory_prefix(temporary, path, prefix);
+    const bool written = write_and_replace(path, temporary, end, data, size);
     free(temporary);
     return written;
 }
@@ -322,6 +352,69 @@ bool xui_parse_hex(const char *digits, size_t length, uint32_t *value)
     }
     *value = parsed;
     return true;
+}
+
+static bool utf8_continuation(unsigned char byte)
+{
+    return (byte & 0xc0) == 0x80;
+}
+
+bool xui_utf8_is_boundary(const char *text, size_t length, size_t offset)
+{
+    return offset <= length && (offset == length || !utf8_continuation((unsigned char)text[offset]));
+}
+
+static size_t utf8_sequence_width(const unsigned char *text, size_t length)
+{
+    const unsigned char lead = text[0];
+    if (lead < 0x80) return 1;
+    const size_t width = lead >= 0xc2 && lead <= 0xdf ? 2 :
+        lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
+    if (!width || width > length) return 0;
+    for (size_t i = 1; i < width; ++i) {
+        if (!utf8_continuation(text[i])) return 0;
+    }
+    if ((lead == 0xe0 && text[1] < 0xa0) || (lead == 0xed && text[1] > 0x9f) ||
+        (lead == 0xf0 && text[1] < 0x90) || (lead == 0xf4 && text[1] > 0x8f)) return 0;
+    return width;
+}
+
+bool xui_utf8_utf16_length(const char *text, size_t length, size_t *units)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < length;) {
+        const size_t width = utf8_sequence_width((const unsigned char *)text + i, length - i);
+        if (!width) return false;
+        count += width == 4 ? 2 : 1;
+        i += width;
+    }
+    *units = count;
+    return true;
+}
+
+bool xui_utf8_offset_from_utf16(const char *text, size_t length, size_t index, bool round_down, size_t *offset)
+{
+    size_t byte = 0;
+    while (index && byte < length) {
+        const size_t width = utf8_sequence_width((const unsigned char *)text + byte, length - byte);
+        if (!width) return false;
+        const size_t units = width == 4 ? 2 : 1;
+        if (index < units) {
+            if (!round_down) return false;
+            *offset = byte;
+            return true;
+        }
+        index -= units;
+        byte += width;
+    }
+    if (index) return false;
+    *offset = byte;
+    return true;
+}
+
+bool xui_valid_rgba8(const void *pixels, size_t byte_count, uint32_t width, uint32_t height, size_t pitch)
+{
+    return pixels && width && height && pitch / 4 >= width && byte_count / pitch >= height;
 }
 
 #ifdef _WIN32

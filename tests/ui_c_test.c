@@ -682,6 +682,38 @@ static void test_shared_utils(void)
 #endif
 }
 
+static void test_render_utils(void)
+{
+    const char text[] = "A\xe4\xb8\xad\xf0\x9f\x98\x80" "Z";
+    const size_t length = sizeof(text) - 1;
+    size_t count;
+    CHECK(xui_utf8_is_boundary(text, length, 4));
+    CHECK(!xui_utf8_is_boundary(text, length, 5));
+    CHECK(xui_utf8_is_boundary(text, length, length));
+    CHECK(!xui_utf8_is_boundary(text, length, length + 1));
+    CHECK(xui_utf8_utf16_length(text, length, &count) && count == 5);
+    CHECK(xui_utf8_utf16_length(text, 4, &count) && count == 2);
+    CHECK(!xui_utf8_utf16_length(text, 5, &count));
+    CHECK(!xui_utf8_utf16_length("\xc0\x80", 2, &count));
+    CHECK(!xui_utf8_utf16_length("\xed\xa0\x80", 3, &count));
+    CHECK(!xui_utf8_utf16_length("\xf4\x90\x80\x80", 4, &count));
+    CHECK(xui_utf8_offset_from_utf16(text, length, 2, false, &count) && count == 4);
+    CHECK(!xui_utf8_offset_from_utf16(text, length, 3, false, &count));
+    CHECK(xui_utf8_offset_from_utf16(text, length, 3, true, &count) && count == 4);
+    CHECK(xui_utf8_offset_from_utf16(text, length, 4, false, &count) && count == 8);
+    CHECK(xui_utf8_offset_from_utf16(text, length, 5, false, &count) && count == length);
+    CHECK(!xui_utf8_offset_from_utf16(text, length, 6, false, &count));
+
+    const char pixels[24] = {0};
+    CHECK(xui_valid_rgba8(pixels, sizeof(pixels), 2, 2, 12));
+    CHECK(!xui_valid_rgba8(pixels, sizeof(pixels), 2, 3, 12));
+    CHECK(!xui_valid_rgba8(pixels, sizeof(pixels), 2, 2, 7));
+    CHECK(!xui_valid_rgba8(pixels, sizeof(pixels), 2, 2, 0));
+    CHECK(!xui_valid_rgba8(pixels, sizeof(pixels), 0, 2, 12));
+    CHECK(!xui_valid_rgba8(NULL, sizeof(pixels), 2, 2, 12));
+    CHECK(!xui_valid_rgba8(pixels, SIZE_MAX, 2, UINT32_MAX, SIZE_MAX));
+}
+
 static void test_atomic_write(void)
 {
 #ifdef _WIN32
@@ -807,6 +839,7 @@ int main(void)
     test_layout_events();
     test_directory_listing();
     test_shared_utils();
+    test_render_utils();
     test_atomic_write();
     puts("PASS pure C xui API");
     return 0;

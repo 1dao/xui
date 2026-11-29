@@ -8,7 +8,6 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
-#include <limits>
 #include <map>
 #include <memory>
 #include <new>
@@ -416,15 +415,10 @@ static HRESULT make_text_layout(xui_d3d11_renderer& renderer, const char* utf8, 
     for (size_t i = 0; i < style->bold_count; ++i) {
         const auto span = style->bold[i];
         if (span.start < byte || span.end <= span.start || span.end > length) return E_INVALIDARG;
-        if (span.start > byte) {
-            const int gap = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8 + byte,
-                static_cast<int>(span.start - byte), nullptr, 0);
-            if (!gap) return E_INVALIDARG;
-            unit += static_cast<UINT32>(gap);
-        }
-        const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8 + span.start,
-            static_cast<int>(span.end - span.start), nullptr, 0);
-        if (!count) return E_INVALIDARG;
+        size_t gap, count;
+        if (!xui_utf8_utf16_length(utf8 + byte, span.start - byte, &gap) ||
+            !xui_utf8_utf16_length(utf8 + span.start, span.end - span.start, &count)) return E_INVALIDARG;
+        unit += static_cast<UINT32>(gap);
         const auto units = static_cast<UINT32>(count);
         status = (*out)->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, {unit, units});
         if (FAILED(status)) return status;
@@ -454,11 +448,7 @@ static bool hit_text_styled(void* context, const char* utf8, float size, xui_rec
         const size_t position = static_cast<size_t>(hit.textPosition) + (trailing ? hit.length : 0);
         if (!position) return true;
         if (position > text.size()) return false;
-        const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(position),
-            nullptr, 0, nullptr, nullptr);
-        if (!bytes) return false;
-        *offset = static_cast<size_t>(bytes);
-        return true;
+        return xui_utf8_offset_from_utf16(utf8, std::strlen(utf8), position, false, offset);
     } catch (...) { return false; }
 }
 
@@ -468,12 +458,10 @@ static bool text_range_styled(void* context, const char* utf8, float size, xui_r
 {
     auto& renderer = *static_cast<xui_d3d11_renderer*>(context);
     try {
-        if (!emit || start >= end || end > std::strlen(utf8) ||
-            end > static_cast<size_t>((std::numeric_limits<int>::max)())) return false;
-        const int first = start ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8,
-            static_cast<int>(start), nullptr, 0) : 0;
-        const int last = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, static_cast<int>(end), nullptr, 0);
-        if ((start && !first) || last <= first) return false;
+        if (!emit || start >= end || end > std::strlen(utf8)) return false;
+        size_t first, selected;
+        if (!xui_utf8_utf16_length(utf8, start, &first) ||
+            !xui_utf8_utf16_length(utf8 + start, end - start, &selected)) return false;
         std::wstring text;
         ComPtr<IDWriteTextLayout> layout;
         if (FAILED(make_text_layout(renderer, utf8, size, bounds.width, bounds.height, wrap,
@@ -482,12 +470,12 @@ static bool text_range_styled(void* context, const char* utf8, float size, xui_r
         DWRITE_HIT_TEST_METRICS local[8];
         auto* rectangles = local;
         UINT32 count = 0;
-        auto status = layout->HitTestTextRange(first, last - first, bounds.x, bounds.y, local, 8, &count);
+        auto status = layout->HitTestTextRange(static_cast<UINT32>(first), static_cast<UINT32>(selected), bounds.x, bounds.y, local, 8, &count);
         std::vector<DWRITE_HIT_TEST_METRICS> extra;
         if (status == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) && count > 8) {
             extra.resize(count);
             rectangles = extra.data();
-            status = layout->HitTestTextRange(first, last - first, bounds.x, bounds.y, rectangles, count, &count);
+            status = layout->HitTestTextRange(static_cast<UINT32>(first), static_cast<UINT32>(selected), bounds.x, bounds.y, rectangles, count, &count);
         }
         if (FAILED(status)) return false;
         for (UINT32 i = 0; i < count; ++i) {
@@ -581,8 +569,7 @@ HRESULT xui_d3d11_create_texture(xui_d3d11_renderer* renderer, const void* pixel
 {
     if (!out) return E_INVALIDARG;
     *out = nullptr;
-    if (!renderer || !pixels || width == 0 || height == 0 || pitch / 4 < width ||
-        byte_count / pitch < height) return E_INVALIDARG;
+    if (!renderer || !xui_valid_rgba8(pixels, byte_count, width, height, pitch)) return E_INVALIDARG;
 
     const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
         D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);

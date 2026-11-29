@@ -1,4 +1,5 @@
 #include "metal_renderer.h"
+#include "utils.h"
 
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
@@ -104,8 +105,8 @@ enum { MAX_TEXTURE_SIDE = 16384 };
 xui_texture xui_metal_create_texture(xui_metal_renderer *renderer, const void *pixels,
     size_t byte_count, uint32_t width, uint32_t height, size_t pitch)
 {
-    if (!renderer || !pixels || !width || !height || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE ||
-        pitch < (size_t)width * 4 || byte_count / pitch < height) return NULL;
+    if (!renderer || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE ||
+        !xui_valid_rgba8(pixels, byte_count, width, height, pitch)) return NULL;
     XUIMetalRenderer *backend = (__bridge XUIMetalRenderer *)(void *)renderer;
     id<MTLTexture> texture = upload_texture(backend->_device, MTLPixelFormatRGBA8Unorm, pixels, width, height, pitch);
     return (__bridge_retained void *)texture;
@@ -325,14 +326,12 @@ static NSAttributedString *styled_text(const char *utf8, float size, xui_color c
         for (size_t i = 0; i < style->bold_count; ++i) {
             const xui_text_span span = style->bold[i];
             if (span.start < previous_end || span.end <= span.start || span.end > length) continue;
-            NSString *prefix = [[NSString alloc] initWithBytes:utf8 + previous_end
-                length:span.start - previous_end encoding:NSUTF8StringEncoding];
-            NSString *emphasis = [[NSString alloc] initWithBytes:utf8 + span.start
-                length:span.end - span.start encoding:NSUTF8StringEncoding];
-            if (!prefix || !emphasis) continue;
-            index += prefix.length;
-            [styled addAttribute:font_key value:(__bridge id)bold range:NSMakeRange(index, emphasis.length)];
-            index += emphasis.length;
+            size_t prefix, emphasis;
+            if (!xui_utf8_utf16_length(utf8 + previous_end, span.start - previous_end, &prefix) ||
+                !xui_utf8_utf16_length(utf8 + span.start, span.end - span.start, &emphasis)) continue;
+            index += prefix;
+            [styled addAttribute:font_key value:(__bridge id)bold range:NSMakeRange(index, emphasis)];
+            index += emphasis;
             previous_end = span.end;
         }
     }
@@ -395,7 +394,8 @@ static bool wrapped_hit(void *context, const char *text, float size, xui_rect bo
     size_t *offset, const xui_text_style *style)
 {
     (void)context;
-    *offset = strlen(text);
+    const size_t text_length = strlen(text);
+    *offset = text_length;
     const float y = fmaxf(bounds.y, point.y);
     wrap_lines(text, size, bounds, geometry_color, style, ^bool(NSAttributedString *styled, NSRange range, xui_rect row) {
         if (y >= row.y + row.height) return true;
@@ -406,8 +406,7 @@ static bool wrapped_hit(void *context, const char *text, float size, xui_rect bo
         CFRelease(line);
         if (local == kCFNotFound) local = point.x <= row.x ? 0 : (CFIndex)range.length;
         NSUInteger index = range.location + MIN((NSUInteger)local, range.length);
-        if (index < styled.length && CFStringIsSurrogateLowCharacter([styled.string characterAtIndex:index])) --index;
-        *offset = [[styled.string substringToIndex:index] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        xui_utf8_offset_from_utf16(text, text_length, index, true, offset);
         return false;
     });
     return true;
@@ -418,10 +417,10 @@ static bool wrapped_range(void *context, const char *text, float size, xui_rect 
 {
     (void)context;
     if (start >= end || end > strlen(text)) return false;
-    NSString *prefix = [[NSString alloc] initWithBytes:text length:start encoding:NSUTF8StringEncoding];
-    NSString *selected = [[NSString alloc] initWithBytes:text + start length:end - start encoding:NSUTF8StringEncoding];
-    if (!prefix || !selected) return false;
-    const NSRange target = NSMakeRange(prefix.length, selected.length);
+    size_t prefix, selected;
+    if (!xui_utf8_utf16_length(text, start, &prefix) ||
+        !xui_utf8_utf16_length(text + start, end - start, &selected)) return false;
+    const NSRange target = NSMakeRange(prefix, selected);
     wrap_lines(text, size, bounds, geometry_color, style, ^bool(NSAttributedString *styled, NSRange range, xui_rect row) {
         if (range.location >= NSMaxRange(target)) return false;
         const NSRange visible = NSIntersectionRange(range, target);

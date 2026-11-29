@@ -48,6 +48,16 @@ bool xui_write_file_atomic(const xui_path_char *path, const void *data, size_t s
 /* Parses one to eight ASCII hex digits without a prefix. */
 bool xui_parse_hex(const char *digits, size_t length, uint32_t *value);
 
+/* A boundary never points into a UTF-8 continuation byte. The text may be a slice. */
+bool xui_utf8_is_boundary(const char *text, size_t length, size_t offset);
+/* Validate an entire UTF-8 slice and count the corresponding UTF-16 units. */
+bool xui_utf8_utf16_length(const char *text, size_t length, size_t *units);
+/* Locate a UTF-16 index in UTF-8 text. A surrogate midpoint may round down. */
+bool xui_utf8_offset_from_utf16(const char *text, size_t length, size_t index, bool round_down, size_t *offset);
+
+/* Validate a premultiplied RGBA8 buffer before platform-specific texture creation. */
+bool xui_valid_rgba8(const void *pixels, size_t byte_count, uint32_t width, uint32_t height, size_t pitch);
+
 #ifdef _WIN32
 /* Strict conversion of explicitly sized strings. Pass NULL and zero capacity
  * to query the required length. Lengths exclude any caller-added terminator.

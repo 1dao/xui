@@ -7,6 +7,9 @@
 #include <string_view>
 #include <vector>
 
+/* Read the current text of a native control. Empty controls return an empty string. */
+std::wstring xui_win32_control_text(HWND control);
+
 /* For native multiline edits and clipboard text. Existing CRLF is preserved. */
 std::wstring xui_win32_text_crlf(std::wstring_view text);
 

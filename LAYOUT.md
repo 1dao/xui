@@ -68,6 +68,8 @@ the C++ form, `d3d11_renderer.h` for the Win32 swap chain helpers, and
 `appkit.h` for the AppKit view and controls. Win32 programs using the native
 controls and services link the Windows user, GDI, common controls, DWM,
 Shell and COM libraries listed in the build scripts.
+AppKit consumers link `libxui_appkit.a` and `libxui_metal.a` with the
+frameworks listed in the Makefile.
 
 ## Handling layout events
 

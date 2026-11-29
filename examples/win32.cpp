@@ -816,7 +816,7 @@ public:
                     GetWindowLongW(controls_[i], GWL_STYLE) == initial_styles[i],
                     "Switching themes must preserve control positions and styles");
             }
-            verify(control_text(editor) == long_draft && SendMessageW(editor, EM_GETSEL, 0, 0) == selection &&
+            verify(xui_win32_control_text(editor) == long_draft && SendMessageW(editor, EM_GETSEL, 0, 0) == selection &&
                 Edit_GetFirstVisibleLine(editor) == first_line && scrollbar_visible(),
                 "Switching themes must preserve the composer text, selection and scroll");
         }
@@ -831,7 +831,7 @@ public:
             verify_rounded_chat_menu([this] { SendMessageW(controls_[CODUA_CLASSIC_MENU], BM_CLICK, 0, 0); });
             verify_rounded_chat_menu([this] { choose_chat_theme(); });
         }
-        verify(control_text(controls_[CODUA_CLASSIC_TAB]) == control_text(controls_[CODUA_MODELS]), "The active tab must display the selected model");
+        verify(xui_win32_control_text(controls_[CODUA_CLASSIC_TAB]) == xui_win32_control_text(controls_[CODUA_MODELS]), "The active tab must display the selected model");
         SendMessageW(controls_[CODUA_CLASSIC_SIDEBAR], BM_CLICK, 0, 0);
         verify(!sidebar_visible_ && !(GetWindowLongW(controls_[CODUA_SEARCH], GWL_STYLE) & WS_VISIBLE),
             "The title bar button must hide the history sidebar");
@@ -848,7 +848,7 @@ public:
         verify(named_edit_has_frame(controls_[CODUA_SEARCH], sidebar_edit_frame(colors_)),
             "Classic search must show the common rounded edit frame");
         SendMessageW(controls_[CODUA_START_PROJECT], BM_CLICK, 0, 0);
-        verify(control_text(editor) == L"请介绍当前项目的结构、主要模块和运行方式。" &&
+        verify(xui_win32_control_text(editor) == L"请介绍当前项目的结构、主要模块和运行方式。" &&
             !*codua_chat_get_state(session_.get()).pending_id, "The starter must fill the draft without sending");
         apply_chat_theme(CODUA_THEME_DARK);
         verify(welcome_visible_ && (GetWindowLongW(controls_[CODUA_START_PROJECT], GWL_STYLE) & WS_VISIBLE) &&
@@ -1418,7 +1418,7 @@ private:
     void sync_model_tab()
     {
         const HWND model = controls_[CODUA_MODELS];
-        auto name = control_text(model);
+        auto name = xui_win32_control_text(model);
         if (name.empty()) name = L"选择模型";
         SetWindowTextW(controls_[CODUA_CLASSIC_TAB], name.c_str());
         InvalidateRect(controls_[CODUA_CLASSIC_TAB], nullptr, FALSE);
@@ -1605,7 +1605,7 @@ private:
         }
         const HWND editor = controls_[CODUA_EDITOR];
         if (!IsWindowEnabled(editor)) return;
-        const auto input = control_text(editor);
+        const auto input = xui_win32_control_text(editor);
         const auto relative = entry.relative.generic_wstring();
         const auto reference = relative.find_first_of(L" \t") == std::wstring::npos ?
             L"@" + relative + L" " : L"@\"" + relative + L"\" ";
@@ -2044,12 +2044,12 @@ private:
             const int height = MulDiv(sidebar_icon || actions_button ? 2 : 3, dpi, 96);
             const int step = MulDiv(actions_button ? 5 : 6, dpi, 96);
             xui_win32_paint_three_marks(item.hDC, center, width, height, step, enabled ? ink : colors.disabled);
-        } else if (button == controls_[CODUA_SEND] && control_text(button) == L"⬆") {
+        } else if (button == controls_[CODUA_SEND] && xui_win32_control_text(button) == L"⬆") {
             const POINT center{(text.left + text.right) / 2, (text.top + text.bottom) / 2};
             xui_win32_paint_chevron(item.hDC, center, MulDiv(5, dpi, 96), true,
                 enabled ? ink : colors.disabled);
         } else {
-            paint_control_text(item.hDC, button, text, control_text(button), enabled ? ink : colors.disabled,
+            paint_control_text(item.hDC, button, text, xui_win32_control_text(button), enabled ? ink : colors.disabled,
                 active_tab ? DT_LEFT : DT_CENTER);
         }
         if (focused && !active_tab && !icon_button) DrawFocusRect(item.hDC, &item.rcItem);
@@ -2079,7 +2079,7 @@ private:
         xui_win32_paint_rect(item.hDC, item.rcItem, fill,
             focused ? colors.theme.tree.indicator : primary && enabled ? fill : colors.outline);
         InflateRect(&label_bounds, -4, 0);
-        paint_control_text(item.hDC, item.hwndItem, label_bounds, control_text(item.hwndItem),
+        paint_control_text(item.hDC, item.hwndItem, label_bounds, xui_win32_control_text(item.hwndItem),
             enabled ? (primary ? action.text : colors.theme.tree.text) : colors.disabled, DT_CENTER);
         if (saved) RestoreDC(item.hDC, saved);
         return true;
@@ -2209,14 +2209,6 @@ private:
         layout_inspector(dpi);
     }
 
-    static std::wstring control_text(HWND control)
-    {
-        const int length = GetWindowTextLengthW(control);
-        std::wstring value(length + 1, L'\0');
-        value.resize(GetWindowTextW(control, value.data(), length + 1));
-        return value;
-    }
-
     void replace_history(const codua_chat_catalog& catalog)
     {
         auto* updated = codua_chat_history_create(&catalog);
@@ -2229,7 +2221,7 @@ private:
         struct Search {
             std::wstring query;
             std::exception_ptr error;
-        } search{controls_[CODUA_SEARCH] ? control_text(controls_[CODUA_SEARCH]) : std::wstring{}, {}};
+        } search{controls_[CODUA_SEARCH] ? xui_win32_control_text(controls_[CODUA_SEARCH]) : std::wstring{}, {}};
         const codua_chat_history_match_fn match = [](void* context, const char* label) noexcept {
             auto& state = *static_cast<Search*>(context);
             if (state.error) return false;
@@ -2465,7 +2457,7 @@ private:
             step();
             verify(SendMessageW(combo, CB_GETCURSEL, 0, 0) == next &&
                 !SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) &&
-                control_text(controls_[CODUA_CLASSIC_TAB]) == control_text(combo),
+                xui_win32_control_text(controls_[CODUA_CLASSIC_TAB]) == xui_win32_control_text(combo),
                 "Clicking a model row must select it, update the tab and close the list");
             SendMessageW(combo, CB_SETCURSEL, previous, 0);
             sync_model_tab();
@@ -2532,7 +2524,7 @@ private:
             "The selected model must have a rounded highlight");
         verify(tab_painted && tab_corner == xui_win32_color(colors.field),
             "The pressed and focused tab must keep its corners clear");
-        verify(actions_painted && has_dots && control_text(controls_[CODUA_ACTIONS]) == L"会话操作",
+        verify(actions_painted && has_dots && xui_win32_control_text(controls_[CODUA_ACTIONS]) == L"会话操作",
             "The conversation actions button must show three dots and retain its label");
         verify(actions_idle_edge == xui_win32_color(colors.background) && pressed_painted && menu_pressed_painted &&
             actions_pressed_edge == xui_win32_color(colors.theme.tree.indicator) && actions_pressed_edge == menu_pressed_edge,
@@ -2612,7 +2604,7 @@ private:
             PaletteOverrides values{};
             for (size_t i = 0; i < values.size(); ++i) {
                 const auto edit = form.fields[i].control;
-                const auto value = parse_palette_color(control_text(edit));
+                const auto value = parse_palette_color(xui_win32_control_text(edit));
                 if (!value) {
                     if (saving) {
                         MessageBoxW(dialog, L"请输入 #RRGGBB 格式的颜色，或留空使用默认值。", L"配色",
@@ -2717,7 +2709,7 @@ private:
 
     void save_rename()
     {
-        chat_request(CODUA_CHAT_RENAME, utf8_text(control_text(controls_[CODUA_RENAME])).c_str());
+        chat_request(CODUA_CHAT_RENAME, utf8_text(xui_win32_control_text(controls_[CODUA_RENAME])).c_str());
     }
 
     void stop_prompt()
@@ -2729,7 +2721,7 @@ private:
 
     void send_prompt()
     {
-        chat_request(CODUA_CHAT_SEND, utf8_text(control_text(controls_[CODUA_EDITOR])).c_str());
+        chat_request(CODUA_CHAT_SEND, utf8_text(xui_win32_control_text(controls_[CODUA_EDITOR])).c_str());
     }
 
     unsigned selected_profile() const
@@ -2829,7 +2821,7 @@ private:
         const std::string_view current = state.current_id;
         const bool save_editor = reply.kind == CODUA_CHAT_IDLE && !current.empty() &&
             current != "new" && current != reply.resolved_id;
-        const auto editor = save_editor ? utf8_text(control_text(controls_[CODUA_EDITOR])) : std::string{};
+        const auto editor = save_editor ? utf8_text(xui_win32_control_text(controls_[CODUA_EDITOR])) : std::string{};
         const char* editor_update = nullptr;
         verify(codua_chat_receive(session_.get(), &reply, editor.c_str(),
             streaming ? 0 : selected_profile(), &editor_update) == CODUA_CHAT_CHANGED,
@@ -3000,7 +2992,7 @@ private:
         key.hdr.code = TVN_KEYDOWN;
         key.wVKey = VK_RETURN;
         SendMessageW(window_, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&key));
-        verify(control_text(editor) == L"查阅 @\"工作区测试/测试 文件.txt\" " && GetFocus() == editor,
+        verify(xui_win32_control_text(editor) == L"查阅 @\"工作区测试/测试 文件.txt\" " && GetFocus() == editor,
             "The workspace reference must append to the input and focus it");
         SetFocus(inspector_tree_);
         activate_inspector_item(child, true);
@@ -3009,7 +3001,7 @@ private:
             "Mouse activation must defer editor focus until the tree handles the click");
         DispatchMessageW(&deferred);
         verify(GetFocus() == editor, "Clicking a workspace file must return keyboard focus to the editor");
-        const auto contents = control_text(editor);
+        const auto contents = xui_win32_control_text(editor);
         const auto previous_theme = theme_;
         for (const auto theme : {CODUA_THEME_DARK, CODUA_THEME_LIGHT, CODUA_THEME_CLASSIC}) {
             apply_chat_theme(theme);
@@ -3067,7 +3059,7 @@ private:
         SendMessageW(inspector_close_, BM_CLICK, 0, 0);
         verify(inspector_ == Inspector::closed && !(GetWindowLongW(inspector_tree_, GWL_STYLE) & WS_VISIBLE) &&
             !(GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE) &&
-            control_text(editor) == contents && GetFocus() == editor,
+            xui_win32_control_text(editor) == contents && GetFocus() == editor,
             "Closing the inspector must hide it and leave the draft focused");
         SetWindowTextW(editor, L"");
     }
@@ -3109,7 +3101,7 @@ private:
         test_tools_phase_ = 0;
         for (const auto panel : {Inspector::models, Inspector::tools, Inspector::logs}) {
             set_inspector(panel);
-            verify((GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE) && control_text(inspector_close_) == L"×",
+            verify((GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE) && xui_win32_control_text(inspector_close_) == L"×",
                 "Each inspector panel must show an X close button");
             const bool show_action = (GetWindowLongW(inspector_action_, GWL_STYLE) & WS_VISIBLE) != 0;
             verify(show_action == (panel != Inspector::models),
@@ -3123,7 +3115,7 @@ private:
         SetWindowTextW(editor, L"");
         verify(!test_editor_shortcut(0), "Plain Enter must pass through to the editor");
         SendMessageW(editor, WM_CHAR, L'\r', 0);
-        verify(control_text(editor) == L"\r\n", "Plain Enter must insert a newline");
+        verify(xui_win32_control_text(editor) == L"\r\n", "Plain Enter must insert a newline");
         SetWindowTextW(editor, L"继续聊天测试");
         verify(!test_editor_shortcut(XUI_MOD_CONTROL | XUI_MOD_SHIFT), "Shortcut modifiers must match exactly");
         SendMessageW(editor, WM_IME_STARTCOMPOSITION, 0, 0);
@@ -3208,14 +3200,14 @@ private:
                 verify(std::string_view(state.current_id) == "new" && std::string_view(state.title) == "新对话" &&
                     status == "会话已删除。" && reply.row_count == 0 && welcome_visible_ &&
                     codua_chat_history_session_count(history_.get()) == 0 &&
-                    control_text(controls_[CODUA_EDITOR]).empty(), "Delete must replace the conversation with an empty one");
+                    xui_win32_control_text(controls_[CODUA_EDITOR]).empty(), "Delete must replace the conversation with an empty one");
                 SetWindowTextW(controls_[CODUA_EDITOR], L"切换前的草稿");
                 chat_request(CODUA_CHAT_WORKSPACE, utf8_text((workspace_root_ / L"missing").wstring()).c_str());
                 return;
             }
             if (test_chat_stage_ == 7) {
                 ++test_chat_stage_;
-                verify(status == "无法打开所选目录。" && control_text(controls_[CODUA_EDITOR]) == L"切换前的草稿",
+                verify(status == "无法打开所选目录。" && xui_win32_control_text(controls_[CODUA_EDITOR]) == L"切换前的草稿",
                     "An invalid workspace must preserve the current draft");
                 chat_request(CODUA_CHAT_WORKSPACE, utf8_text((workspace_root_ / L"选择 工作区").wstring()).c_str());
                 return;
@@ -3224,7 +3216,7 @@ private:
                 ++test_chat_stage_;
                 verify(kind == CODUA_CHAT_IDLE && std::string_view(state.current_id) == "new" &&
                     status.empty() && reply.row_count == 0 && workspace_root_.filename() == L"选择 工作区" &&
-                    control_text(controls_[CODUA_EDITOR]).empty(), "The selected workspace must open a fresh conversation");
+                    xui_win32_control_text(controls_[CODUA_EDITOR]).empty(), "The selected workspace must open a fresh conversation");
                 SetWindowTextW(controls_[CODUA_EDITOR], L"新增会话测试");
                 SendMessageW(controls_[CODUA_SEND], BM_CLICK, 0, 0);
                 verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP,
@@ -3237,7 +3229,7 @@ private:
                 verify_markdown_preview(reply);
                 verify(test_stream_seen_ && kind == CODUA_CHAT_SENT && status.find("已停止") != std::string_view::npos,
                     "The streamed turn did not stop and finish correctly");
-                verify(control_text(controls_[CODUA_EDITOR]).empty(), "The streamed turn did not clear the composer");
+                verify(xui_win32_control_text(controls_[CODUA_EDITOR]).empty(), "The streamed turn did not clear the composer");
                 const auto detail = settings_request({L"log-read", L"2"});
                 verify(detail.size() == 4 && detail[1].find(L"缓存命中 75%") != std::wstring::npos &&
                     detail[3].size() < 7100, "Request details must include usage and a bounded preview");
@@ -3282,7 +3274,7 @@ private:
                 SetWindowTextW(controls_[CODUA_EDITOR], L"删除前的草稿");
                 answer_history_delete_for_test(false);
                 verify(!*codua_chat_get_state(session_.get()).pending_id &&
-                    control_text(controls_[CODUA_EDITOR]) == L"删除前的草稿",
+                    xui_win32_control_text(controls_[CODUA_EDITOR]) == L"删除前的草稿",
                     "Cancel must be the default and preserve the draft without requesting deletion");
                 answer_history_delete_for_test(true);
                 return;
@@ -3290,7 +3282,7 @@ private:
             if (test_chat_stage_ == 5) {
                 ++test_chat_stage_;
                 verify(flags & CODUA_HISTORY_PINNED && status == "会话删除失败。" && reply.row_count > 0 &&
-                    control_text(controls_[CODUA_EDITOR]) == L"删除前的草稿", "A failed delete must keep the conversation and draft");
+                    xui_win32_control_text(controls_[CODUA_EDITOR]) == L"删除前的草稿", "A failed delete must keep the conversation and draft");
                 answer_history_delete_for_test(true);
                 return;
             }

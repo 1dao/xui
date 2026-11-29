@@ -1018,6 +1018,15 @@ bool xui_win32_write_clipboard(HWND owner, const wchar_t* text)
     return copied;
 }
 
+std::wstring xui_win32_control_text(HWND control)
+{
+    const int length = GetWindowTextLengthW(control);
+    if (length == INT_MAX) return {};
+    std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+    text.resize(GetWindowTextW(control, text.data(), length + 1));
+    return text;
+}
+
 // Modal form
 
 namespace {
@@ -1101,9 +1110,9 @@ struct FormWindow {
         const auto border = item.itemState & ODS_FOCUS ? style.focus : style.outline;
         xui_win32_paint_rect(item.hDC, item.rcItem, style.background, style.background);
         xui_win32_paint_rounded_rect(item.hDC, item.rcItem, MulDiv(8, GetDpiForWindow(window), 96), fill, border);
-        std::wstring label(static_cast<size_t>(GetWindowTextLengthW(item.hwndItem)) + 1, L'\0');
-        const int length = GetWindowTextW(item.hwndItem, label.data(), static_cast<int>(label.size()));
-        xui_win32_paint_control_text(item.hDC, item.hwndItem, item.rcItem, label.data(), length, style.heading, DT_CENTER);
+        const auto label = xui_win32_control_text(item.hwndItem);
+        xui_win32_paint_control_text(item.hDC, item.hwndItem, item.rcItem, label.data(),
+            static_cast<int>(label.size()), style.heading, DT_CENTER);
         return TRUE;
     }
 
@@ -1128,9 +1137,7 @@ struct FormWindow {
             } else {
                 for (auto& field : form.fields) {
                     if (field.style & ES_READONLY) continue;
-                    const int length = GetWindowTextLengthW(field.control);
-                    field.value.resize(static_cast<size_t>(length) + 1);
-                    field.value.resize(GetWindowTextW(field.control, field.value.data(), length + 1));
+                    field.value = xui_win32_control_text(field.control);
                 }
             }
         }
