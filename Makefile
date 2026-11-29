@@ -49,7 +49,8 @@ CORE_LIB := $(BIN_DIR)/libxui$(SUFFIX).a
 LAYOUT_LIB := $(BIN_DIR)/libxui_layout$(SUFFIX).a
 LAYOUT_OBJECTS := $(OBJ_DIR)/layout.o $(OBJ_DIR)/yyjson.o
 TARGETS := $(CORE_LIB) $(LAYOUT_LIB)
-OBJECTS := $(OBJ_DIR)/ui_c.o $(LAYOUT_OBJECTS)
+CORE_OBJECTS := $(OBJ_DIR)/ui_c.o $(OBJ_DIR)/utils.o
+OBJECTS := $(CORE_OBJECTS) $(LAYOUT_OBJECTS)
 C_TEST := $(BIN_DIR)/xui_c_test$(SUFFIX)
 CHAT_TEST := $(BIN_DIR)/xui_chat_test$(SUFFIX)
 CHAT_LAYOUT_ASSET := $(BIN_DIR)/chat.layout.json
@@ -92,9 +93,12 @@ $(OBJ_DIR)/%.o: %.cpp Makefile | $(OBJ_DIR)
 $(OBJ_DIR)/ui_c.o: ui.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
-$(CORE_LIB): $(OBJ_DIR)/ui_c.o | $(BIN_DIR)
+$(OBJ_DIR)/utils.o: utils.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
+
+$(CORE_LIB): $(CORE_OBJECTS) | $(BIN_DIR)
 	$(call remove_files,$@)
-	$(AR) rcs $@ $<
+	$(AR) rcs $@ $^
 
 $(OBJ_DIR)/layout.o: layout.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(JSON_FLAGS) -std=c11 -MMD -MP -c $< -o $@

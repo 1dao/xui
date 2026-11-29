@@ -1,8 +1,12 @@
 #include "layout.h"
+#include "utils.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <wchar.h>
+#endif
 
 #define CHECK(expr) do { \
     if (!(expr)) { fprintf(stderr, "C API check failed at line %d: %s\n", __LINE__, #expr); exit(1); } \
@@ -593,6 +597,41 @@ static void test_resource_layout(void)
     xui_destroy(ui);
 }
 
+static void test_directory_listing(void)
+{
+#ifdef _WIN32
+    const xui_path_char *root = L".";
+    const xui_path_char *source = L"tests/ui_c_test.c";
+    const xui_path_char *expected = L"tests";
+#else
+    const xui_path_char *root = ".";
+    const xui_path_char *source = "tests/ui_c_test.c";
+    const xui_path_char *expected = "tests";
+#endif
+    xui_directory listing = {0};
+    CHECK(xui_list_directory(root, &listing) == 0);
+    bool found_tests = false;
+    for (size_t i = 0; i < listing.count; ++i) {
+        const xui_directory_entry *entry = &listing.entries[i];
+        const xui_path_char *name = entry->name;
+        CHECK(!(name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2]))));
+#ifdef _WIN32
+        const bool is_tests = wcscmp(name, expected) == 0;
+#else
+        const bool is_tests = strcmp(name, expected) == 0;
+#endif
+        if (is_tests) {
+            CHECK(entry->directory && !entry->link);
+            found_tests = true;
+        }
+    }
+    CHECK(found_tests);
+    xui_free_directory(&listing);
+    CHECK(!listing.count && !listing.entries);
+    CHECK(xui_list_directory(source, &listing) != 0);
+    CHECK(!listing.count && !listing.entries);
+}
+
 int main(void)
 {
     const xui_color black = {0, 0, 0, 255};
@@ -665,6 +704,7 @@ int main(void)
     test_folder_row();
     test_resource_layout();
     test_layout_events();
+    test_directory_listing();
     puts("PASS pure C xui API");
     return 0;
 }

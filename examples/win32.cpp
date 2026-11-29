@@ -1,6 +1,7 @@
 #include "d3d11_renderer.h"
 #include "chat_history.h"
 #include "ui.hpp"
+#include "utils.h"
 #include "win32_chat.h"
 #include "win32.hpp"
 
@@ -1514,15 +1515,15 @@ private:
 
     bool add_workspace_children(HTREEITEM parent, const std::filesystem::path& relative)
     {
-        std::error_code error;
-        std::vector<WorkspaceEntry> children;
         const auto directory = workspace_root_ / relative;
-        for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
-            const DWORD attributes = GetFileAttributesW(it->path().c_str());
-            if (attributes == INVALID_FILE_ATTRIBUTES) continue;
-            const bool is_directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-            children.push_back({relative / it->path().filename(), is_directory,
-                is_directory && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)});
+        xui_directory listing{};
+        if (xui_list_directory(directory.c_str(), &listing)) return false;
+        const std::unique_ptr<xui_directory, decltype(&xui_free_directory)> owned_listing(&listing, xui_free_directory);
+        std::vector<WorkspaceEntry> children;
+        children.reserve(listing.count);
+        for (size_t i = 0; i < listing.count; ++i) {
+            const auto& entry = listing.entries[i];
+            children.push_back({relative / entry.name, entry.directory, entry.directory && !entry.link});
         }
         std::sort(children.begin(), children.end(), [](const WorkspaceEntry& a, const WorkspaceEntry& b) {
             if (a.directory != b.directory) return a.directory;
@@ -1548,7 +1549,7 @@ private:
                 TreeView_Expand(inspector_tree_, item, TVE_EXPAND);
             }
         }
-        return !error;
+        return true;
     }
 
     void refresh_workspace()

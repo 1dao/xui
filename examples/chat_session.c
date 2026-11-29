@@ -1,4 +1,5 @@
 #include "chat_session.h"
+#include "utils.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -28,14 +29,6 @@ struct codua_chat_session {
 static const char *const action_names[] = {"open", "send", "rename", "pin", "delete", "workspace"};
 static const char *const send_labels[] = {"发送", "发送", "停止", "停止中"};
 
-static char *copy_text(const char *text)
-{
-    const size_t length = strlen(text) + 1;
-    char *copy = malloc(length);
-    if (copy) memcpy(copy, text, length);
-    return copy;
-}
-
 static const char *or_empty(const char *text)
 {
     return text ? text : "";
@@ -50,8 +43,8 @@ codua_chat_session *codua_chat_session_create(xui_ui *ui, const codua_chat_view 
     session->ui = ui;
     session->view = *view;
     session->transport = transport;
-    session->current = copy_text("new");
-    session->title = copy_text("新对话");
+    session->current = xui_copy_string("new");
+    session->title = xui_copy_string("新对话");
     if (!session->current || !session->title) {
         codua_chat_session_destroy(session);
         return NULL;
@@ -102,7 +95,7 @@ codua_chat_result codua_chat_request(codua_chat_session *session, codua_chat_act
     if (action == CODUA_CHAT_DELETE && strcmp(id, "new") == 0) return CODUA_CHAT_IGNORED;
     if (session->pending) {
         if (action != CODUA_CHAT_OPEN || strcmp(id, "new") == 0) return CODUA_CHAT_IGNORED;
-        char *queued = copy_text(id);
+        char *queued = xui_copy_string(id);
         if (!queued) return CODUA_CHAT_FAILED;
         free(session->queued);
         session->queued = queued;
@@ -112,7 +105,7 @@ codua_chat_result codua_chat_request(codua_chat_session *session, codua_chat_act
     if (action == CODUA_CHAT_RENAME && text[strspn(text, " \t")] == '\0') return CODUA_CHAT_IGNORED;
     if (action == CODUA_CHAT_WORKSPACE && !*text) return CODUA_CHAT_IGNORED;
 
-    char *pending = copy_text(id);
+    char *pending = xui_copy_string(id);
     if (!pending) return CODUA_CHAT_FAILED;
     if (!write_request(session, id, action, profile, text)) {
         free(pending);
@@ -158,7 +151,7 @@ static bool save_draft(codua_chat_session *session, const char *id, const char *
     if (!id || strcmp(id, "new") == 0) return true;
     chat_draft *draft = find_draft(session, id);
     if (!draft && !*text) return true;
-    char *copy = copy_text(text);
+    char *copy = xui_copy_string(text);
     if (!copy) return false;
     if (!draft) {
         draft = malloc(sizeof(*draft));
@@ -166,7 +159,7 @@ static bool save_draft(codua_chat_session *session, const char *id, const char *
             free(copy);
             return false;
         }
-        draft->id = copy_text(id);
+        draft->id = xui_copy_string(id);
         if (!draft->id) {
             free(copy);
             free(draft);
@@ -224,8 +217,8 @@ codua_chat_result codua_chat_receive(codua_chat_session *session, const codua_ch
     const bool deleted = session->pending_action == CODUA_CHAT_DELETE && strcmp(id, "new") == 0;
     const bool open_queued = !deleted && session->queued && strcmp(session->queued, id) != 0;
     const bool sent = reply->kind == CODUA_CHAT_SENT;
-    char *current = switching ? copy_text(id) : NULL;
-    char *title = copy_text(reply->title);
+    char *current = switching ? xui_copy_string(id) : NULL;
+    char *title = xui_copy_string(reply->title);
     if ((switching && !current) || !title ||
         (switching && !deleted && !save_draft(session, session->current, sent ? "" : or_empty(editor_text)))) {
         free(current);

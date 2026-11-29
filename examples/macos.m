@@ -6,6 +6,7 @@
 #include "chat_history.h"
 #import "macos_settings.h"
 #include "metal_renderer.h"
+#include "utils.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -650,24 +651,35 @@ static bool history_matches(void *context, const char *label)
     if (![_workspaceDirectory isEqualToString:_workspace]) {
         [_inspectorRows addObject:@[@"directory", _workspaceDirectory.stringByDeletingLastPathComponent, @"↰ 上一级"]];
     }
-    NSURL *directory = [NSURL fileURLWithPath:_workspaceDirectory isDirectory:YES];
-    NSError *error;
-    NSArray<NSURL *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtURL:directory
-        includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey]
-        options:NSDirectoryEnumerationSkipsHiddenFiles error:&error];
-    if (!files) [_inspectorRows addObject:@[@"info", @"", error.localizedDescription ?: @"无法读取工作区"]];
-    NSMutableArray *folders = [NSMutableArray array], *documents = [NSMutableArray array];
-    files = [files sortedArrayUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) {
-        return [a.lastPathComponent localizedStandardCompare:b.lastPathComponent];
-    }];
-    for (NSURL *file in files) {
-        NSNumber *directoryFlag = nil, *symbolicLink = nil;
-        [file getResourceValue:&directoryFlag forKey:NSURLIsDirectoryKey error:NULL];
-        [file getResourceValue:&symbolicLink forKey:NSURLIsSymbolicLinkKey error:NULL];
-        BOOL folder = directoryFlag.boolValue && !symbolicLink.boolValue;
-        [folder ? folders : documents addObject:@[folder ? @"directory" : @"file", file.path,
-            folder ? [file.lastPathComponent stringByAppendingString:@"/"] : file.lastPathComponent]];
+    xui_directory listing = {0};
+    int status = xui_list_directory(_workspaceDirectory.fileSystemRepresentation, &listing);
+    if (status) {
+        NSError *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:status userInfo:nil];
+        [_inspectorRows addObject:@[@"info", @"", error.localizedDescription ?: @"无法读取工作区"]];
     }
+    NSMutableArray *folders = [NSMutableArray array], *documents = [NSMutableArray array];
+    for (size_t i = 0; i < listing.count; ++i) {
+        const xui_directory_entry *entry = &listing.entries[i];
+        if (entry->hidden) continue;
+        NSString *name = [NSFileManager.defaultManager stringWithFileSystemRepresentation:entry->name
+            length:strlen(entry->name)];
+        if (!name) continue;
+        NSString *path = [_workspaceDirectory stringByAppendingPathComponent:name];
+        BOOL folder = entry->directory;
+        NSURL *url = [NSURL fileURLWithPath:path isDirectory:folder];
+        NSNumber *hidden = nil;
+        [url getResourceValue:&hidden forKey:NSURLIsHiddenKey error:NULL];
+        if (hidden.boolValue) continue;
+        [folder ? folders : documents addObject:@[folder ? @"directory" : @"file", path,
+            folder ? [name stringByAppendingString:@"/"] : name]];
+    }
+    xui_free_directory(&listing);
+    NSComparator compare_names = ^NSComparisonResult(id left, id right) {
+        NSArray<NSString *> *a = left, *b = right;
+        return [a[1].lastPathComponent localizedStandardCompare:b[1].lastPathComponent];
+    };
+    [folders sortUsingComparator:compare_names];
+    [documents sortUsingComparator:compare_names];
     [_inspectorRows addObjectsFromArray:folders];
     [_inspectorRows addObjectsFromArray:documents];
     if (!_inspectorRows.count) [_inspectorRows addObject:@[@"info", @"", @"空目录"]];

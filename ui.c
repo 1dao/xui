@@ -1,8 +1,9 @@
 #include "ui_internal.h"
-#include <stdio.h>
+#include "utils.h"
 
 #include <float.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -98,15 +99,6 @@ struct xui_ui {
 static void release_tree(tree_data *tree);
 static bool valid_tree_style(xui_tree_style style);
 
-static char *copy_text(const char *text)
-{
-    if (!text) return NULL;
-    const size_t size = strlen(text) + 1;
-    char *copy = malloc(size);
-    if (copy) memcpy(copy, text, size);
-    return copy;
-}
-
 static bool valid_bounds(xui_rect rect)
 {
     return isfinite(rect.x) && isfinite(rect.y) && isfinite(rect.width) && isfinite(rect.height);
@@ -145,7 +137,7 @@ static xui_widget_id append_widget(xui_ui *ui, xui_widget_id parent, widget valu
 static xui_widget_id add_text_widget(xui_ui *ui, xui_widget_id parent, const char *text, widget value)
 {
     if (parent == NONE || !valid_font_size(value.text_size)) return NONE;
-    value.text = copy_text(text);
+    value.text = xui_copy_string(text);
     if (!value.text) return NONE;
     const xui_widget_id id = append_widget(ui, parent, value);
     if (id == NONE) free(value.text);
@@ -155,7 +147,7 @@ static xui_widget_id add_text_widget(xui_ui *ui, xui_widget_id parent, const cha
 bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text)
 {
     if (!ui || id >= ui->count || !ui->widgets[id].text) return false;
-    char *replacement = copy_text(text);
+    char *replacement = xui_copy_string(text);
     if (!replacement) return false;
     free(ui->widgets[id].text);
     ui->widgets[id].text = replacement;
@@ -660,7 +652,7 @@ static bool copy_text_style(xui_text_style *target, const xui_text_style *style,
         ((style->kind == XUI_TEXT_HEADING) != (style->heading != 0))) return false;
     target->kind = style->kind;
     target->heading = style->heading;
-    if (style->language && !(target->language = copy_text(style->language))) return false;
+    if (style->language && !(target->language = xui_copy_string(style->language))) return false;
     if (style->bold_count) {
         if (!style->bold || style->bold_count > SIZE_MAX / sizeof(*style->bold)) return false;
         const size_t length = strlen(label);
@@ -708,8 +700,8 @@ static tree_data *create_tree(const xui_tree_node *source, size_t count, const x
         }
         tree_node *node = &tree->nodes[index];
         ++tree->count;
-        node->id = copy_text(input->id);
-        node->label = copy_text(input->label);
+        node->id = xui_copy_string(input->id);
+        node->label = xui_copy_string(input->label);
         if (!node->id || !node->label) goto failed;
         if (styles && !copy_text_style(&node->style, &styles[index], node->label)) goto failed;
         node->depth = input->depth;
