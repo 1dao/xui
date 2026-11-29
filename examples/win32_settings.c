@@ -54,14 +54,9 @@ static bool decode_fields(const bytes *response, xui_win32_settings_reply *reply
     size_t start = 0;
     for (size_t i = 0; i <= response->size; ++i) {
         if (i != response->size && data[i] != '\0') continue;
-        size_t units;
-        if (xui_utf8_to_utf16(data + start, i - start, NULL, 0, &units) ||
-            units >= SIZE_MAX / sizeof(wchar_t)) return false;
-        wchar_t *field = malloc((units + 1) * sizeof(*field));
+        wchar_t *field = xui_utf8_to_utf16_alloc(data + start, i - start);
         if (!field) return false;
         reply->fields[reply->count++] = field;
-        if (xui_utf8_to_utf16(data + start, i - start, field, units, &units)) return false;
-        field[units] = L'\0';
         start = i + 1;
     }
     return true;

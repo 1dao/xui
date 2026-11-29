@@ -685,6 +685,21 @@ static void test_shared_utils(void)
     CHECK(length == sizeof(round_trip) && memcmp(text, round_trip, length) == 0);
     CHECK(xui_utf8_to_utf16("\xc0\x80", 2, NULL, 0, &length) != 0 && !length);
     CHECK(xui_utf16_to_utf8(wide + 1, 1, NULL, 0, &length) != 0 && !length);
+
+    wchar_t *owned_wide = xui_utf8_to_utf16_alloc(text, sizeof(text) - 1);
+    CHECK(owned_wide && memcmp(owned_wide, wide, 3 * sizeof(*wide)) == 0 && owned_wide[3] == L'\0');
+    char *owned_utf8 = xui_utf16_to_utf8_alloc(owned_wide, 3);
+    CHECK(owned_utf8 && memcmp(owned_utf8, text, sizeof(text)) == 0);
+    free(owned_utf8);
+    free(owned_wide);
+
+    owned_wide = xui_utf8_to_utf16_alloc(NULL, 0);
+    owned_utf8 = xui_utf16_to_utf8_alloc(NULL, 0);
+    CHECK(owned_wide && !*owned_wide && owned_utf8 && !*owned_utf8);
+    free(owned_utf8);
+    free(owned_wide);
+    CHECK(!xui_utf8_to_utf16_alloc("\xc0\x80", 2));
+    CHECK(!xui_utf16_to_utf8_alloc(wide + 1, 1));
 #endif
 }
 

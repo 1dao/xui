@@ -64,6 +64,10 @@ bool xui_valid_rgba8(const void *pixels, size_t byte_count, uint32_t width, uint
  * Returns zero or a native Win32 error code. */
 int xui_utf8_to_utf16(const char *text, size_t length, wchar_t *out, size_t capacity, size_t *written);
 int xui_utf16_to_utf8(const wchar_t *text, size_t length, char *out, size_t capacity, size_t *written);
+/* Convert a slice to a malloc-owned, NUL-terminated string. Return NULL on
+ * invalid input or allocation failure. An empty slice returns an empty string. */
+wchar_t *xui_utf8_to_utf16_alloc(const char *text, size_t length);
+char *xui_utf16_to_utf8_alloc(const wchar_t *text, size_t length);
 #endif
 
 /* Returns a malloc-owned copy or NULL on failure or NULL input. */

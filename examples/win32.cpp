@@ -31,13 +31,11 @@
 #include <iterator>
 #include <memory>
 #include <new>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace {
 
@@ -72,16 +70,17 @@ xui_widget_id checked_widget(xui_widget_id id)
     return id;
 }
 
-std::optional<std::string> read_file(const wchar_t* path, size_t max_bytes)
-{
-    char* bytes;
+struct ByteView {
+    const char* data;
     size_t size;
-    if (xui_read_file(path, max_bytes, &bytes, &size) != XUI_FILE_OK) return std::nullopt;
-    const std::unique_ptr<char, decltype(&std::free)> owned(bytes, std::free);
-    return bytes ? std::string(bytes, size) : std::string{};
-}
+};
 
-std::string load_chat_layout()
+struct OwnedBytes {
+    char* data;
+    size_t size;
+};
+
+xui_file_result load_chat_layout(OwnedBytes* data)
 {
     wchar_t executable[32768];
     const DWORD length = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
@@ -90,9 +89,7 @@ std::string load_chat_layout()
     const size_t parent = xui_win32_path_name(executable) - executable;
     verify(parent && parent + std::size(layout_name) <= std::size(executable), "Could not locate chat.layout.json");
     std::memcpy(executable + parent, layout_name, sizeof(layout_name));
-    auto data = read_file(executable, XUI_LAYOUT_MAX_BYTES);
-    verify(data && !data->empty(), "Missing or invalid chat.layout.json beside xui_demo.exe");
-    return std::move(*data);
+    return xui_read_file(executable, XUI_LAYOUT_MAX_BYTES, &data->data, &data->size);
 }
 
 struct Pixels {
@@ -115,9 +112,9 @@ std::uint32_t rgb(xui_color color)
     return (color.r << 16) | (color.g << 8) | color.b;
 }
 
-void paint_control_text(HDC dc, HWND control, RECT bounds, std::wstring_view text, xui_color color, UINT alignment)
+void paint_control_text(HDC dc, HWND control, RECT bounds, const wchar_t* text, xui_color color, UINT alignment)
 {
-    xui_win32_paint_control_text(dc, control, bounds, text.data(), static_cast<int>(text.size()), color, alignment);
+    xui_win32_paint_control_text(dc, control, bounds, text, static_cast<int>(std::wcslen(text)), color, alignment);
 }
 
 xui_win32_edit_frame sidebar_edit_frame(const codua_chat_palette& colors)
@@ -132,24 +129,20 @@ xui_win32_combo_style model_combo_style(const codua_chat_palette& colors)
         tree.selected, tree.indicator, popup_radius};
 }
 
-std::wstring wide_text(std::string_view utf8)
+using OwnedText = std::unique_ptr<char, decltype(&std::free)>;
+using NativeText = std::unique_ptr<wchar_t, decltype(&std::free)>;
+
+NativeText wide_text(const char* utf8)
 {
-    if (utf8.empty()) return {};
-    size_t length;
-    verify(!xui_utf8_to_utf16(utf8.data(), utf8.size(), nullptr, 0, &length), "Invalid UTF-8 in xui data");
-    std::wstring wide(length, L'\0');
-    verify(!xui_utf8_to_utf16(utf8.data(), utf8.size(), wide.data(), wide.size(), &length),
-        "Could not decode UTF-8");
+    NativeText wide(xui_utf8_to_utf16_alloc(utf8, std::strlen(utf8)), std::free);
+    verify(wide != nullptr, "Could not decode UTF-8");
     return wide;
 }
 
-std::string utf8_text(std::wstring_view wide)
+OwnedText utf8_text(const wchar_t* wide)
 {
-    if (wide.empty()) return {};
-    size_t length;
-    verify(!xui_utf16_to_utf8(wide.data(), wide.size(), nullptr, 0, &length), "Could not encode UTF-8");
-    std::string text(length, '\0');
-    verify(!xui_utf16_to_utf8(wide.data(), wide.size(), text.data(), text.size(), &length), "Could not encode UTF-8");
+    OwnedText text(xui_utf16_to_utf8_alloc(wide, std::wcslen(wide)), std::free);
+    verify(text != nullptr, "Could not encode UTF-16");
     return text;
 }
 
@@ -161,15 +154,41 @@ struct ChatPacket {
     ~ChatPacket() { codua_chat_packet_dispose(&value); }
 };
 
-using SettingsFields = std::vector<std::wstring>;
+struct SettingsReply {
+    xui_win32_settings_reply value{};
+    SettingsReply() = default;
+    SettingsReply(const SettingsReply&) = delete;
+    SettingsReply& operator=(const SettingsReply&) = delete;
+    SettingsReply(SettingsReply&& reply) noexcept : value(std::exchange(reply.value, {})) {}
+    ~SettingsReply() { xui_win32_settings_dispose(&value); }
 
-using NativeText = std::unique_ptr<wchar_t, decltype(&std::free)>;
+    size_t size() const { return value.count; }
+    bool empty() const { return !value.count; }
+    const wchar_t* operator[](size_t index) const { return value.fields[index]; }
 
-std::wstring control_text(HWND control)
+    bool contains(const wchar_t* field) const
+    {
+        for (size_t i = 0; i < value.count; ++i) {
+            if (std::wcscmp(value.fields[i], field) == 0) return true;
+        }
+        return false;
+    }
+
+    bool operator==(const SettingsReply& other) const
+    {
+        if (value.count != other.value.count) return false;
+        for (size_t i = 0; i < value.count; ++i) {
+            if (std::wcscmp(value.fields[i], other.value.fields[i])) return false;
+        }
+        return true;
+    }
+};
+
+NativeText control_text(HWND control)
 {
-    const NativeText text(xui_win32_read_control_text(control), std::free);
+    NativeText text(xui_win32_read_control_text(control), std::free);
     if (!text) throw std::bad_alloc();
-    return std::wstring(text.get());
+    return text;
 }
 
 xui_win32_form_field form_field(const wchar_t* label, const wchar_t* value, DWORD style = ES_AUTOHSCROLL, int height = 27)
@@ -199,7 +218,7 @@ struct FormResults {
 };
 
 struct EmbeddedChat {
-    std::string_view catalog, layout;
+    ByteView catalog, layout;
     xui_chat_settings_fn settings;
     void* context;
 };
@@ -237,17 +256,21 @@ public:
                 history_wrap_path_ = history_path_;
                 history_wrap_path_ += L".wrap";
             }
-            std::string file_catalog, file_layout;
+            OwnedBytes file_catalog{}, file_layout{};
+            OwnedText catalog_owner(nullptr, std::free), layout_owner(nullptr, std::free);
             if (!embedded) {
-                auto catalog = read_file(history_path_.c_str(), SIZE_MAX);
-                verify(catalog.has_value(), "Could not read the Codua history");
-                file_catalog = std::move(*catalog);
-                file_layout = load_chat_layout();
+                verify(xui_read_file(history_path_.c_str(), SIZE_MAX, &file_catalog.data, &file_catalog.size) == XUI_FILE_OK,
+                    "Could not read the Codua history");
+                catalog_owner.reset(file_catalog.data);
+                const auto loaded = load_chat_layout(&file_layout);
+                layout_owner.reset(file_layout.data);
+                verify(loaded == XUI_FILE_OK && file_layout.size,
+                    "Missing or invalid chat.layout.json beside xui_demo.exe");
             }
-            const std::string_view bytes = embedded ? embedded->catalog : file_catalog;
-            const std::string_view layout = embedded ? embedded->layout : file_layout;
+            const ByteView bytes = embedded ? embedded->catalog : ByteView{file_catalog.data, file_catalog.size};
+            const ByteView layout = embedded ? embedded->layout : ByteView{file_layout.data, file_layout.size};
             ChatPacket decoded;
-            verify(codua_chat_decode_catalog(bytes.data(), bytes.size(), &decoded.value) == CODUA_CHAT_PACKET_OK,
+            verify(codua_chat_decode_catalog(bytes.data, bytes.size, &decoded.value) == CODUA_CHAT_PACKET_OK,
                 "Invalid Codua history");
             replace_history(*codua_chat_packet_catalog(decoded.value));
             xui_layout_error layout_error{};
@@ -271,7 +294,7 @@ public:
                 },
                 this,
             };
-            const bool built = codua_chat_build(&chat_, ui_.get(), &events, layout.data(), layout.size(),
+            const bool built = codua_chat_build(&chat_, ui_.get(), &events, layout.data, layout.size,
                 &layout_error);
             if (!built && layout_error.message[0]) {
                 std::string location = "chat.layout.json";
@@ -358,6 +381,8 @@ public:
         if (instance_) UnregisterClassW(window_class, instance_);
         renderer_.reset();
         if (swap_chain_) swap_chain_->Release();
+        clear_request();
+        std::free(last_stream_.data);
     }
 
     void initialize(HINSTANCE instance)
@@ -411,7 +436,7 @@ public:
             const size_t profiles = codua_chat_history_profile_count(history_.get());
             for (size_t i = 0; i < profiles; ++i) {
                 const auto name = wide_text(codua_chat_history_profile(history_.get(), i));
-                SendMessageW(controls_[CODUA_MODELS], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+                SendMessageW(controls_[CODUA_MODELS], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.get()));
             }
             SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 0, 0);
             sync_model_tab();
@@ -454,8 +479,12 @@ public:
     }
     bool closed() const { return !window_; }
     bool test_passed() const { return test_passed_; }
-    const std::string& pending_request() const { return pending_request_; }
-    void clear_request() { pending_request_.clear(); }
+    ByteView pending_request() const { return {pending_request_.data, pending_request_.size}; }
+    void clear_request()
+    {
+        std::free(pending_request_.data);
+        pending_request_ = {};
+    }
     bool take_cancel() { return std::exchange(cancel_requested_, false); }
 
     void step()
@@ -470,9 +499,9 @@ public:
         if (window_failed_) throw std::runtime_error(window_error_);
     }
 
-    bool push_preview(std::string_view bytes, bool streaming)
+    bool push_preview(ByteView bytes, bool streaming)
     {
-        return apply_preview(std::string(bytes), streaming, {});
+        return apply_preview(bytes, streaming, nullptr);
     }
 
     int run(int show)
@@ -700,7 +729,7 @@ public:
                     GetWindowLongW(controls_[i], GWL_STYLE) == initial_styles[i],
                     "Switching themes must preserve control positions and styles");
             }
-            verify(control_text(editor) == long_draft && SendMessageW(editor, EM_GETSEL, 0, 0) == selection &&
+            verify(std::wcscmp(control_text(editor).get(), long_draft.c_str()) == 0 && SendMessageW(editor, EM_GETSEL, 0, 0) == selection &&
                 Edit_GetFirstVisibleLine(editor) == first_line && scrollbar_visible(),
                 "Switching themes must preserve the composer text, selection and scroll");
         }
@@ -715,7 +744,7 @@ public:
             verify_rounded_chat_menu([this] { SendMessageW(controls_[CODUA_CLASSIC_MENU], BM_CLICK, 0, 0); });
             verify_rounded_chat_menu([this] { choose_chat_theme(); });
         }
-        verify(control_text(controls_[CODUA_CLASSIC_TAB]) == control_text(controls_[CODUA_MODELS]), "The active tab must display the selected model");
+        verify(std::wcscmp(control_text(controls_[CODUA_CLASSIC_TAB]).get(), control_text(controls_[CODUA_MODELS]).get()) == 0, "The active tab must display the selected model");
         SendMessageW(controls_[CODUA_CLASSIC_SIDEBAR], BM_CLICK, 0, 0);
         verify(!sidebar_visible_ && !(GetWindowLongW(controls_[CODUA_SEARCH], GWL_STYLE) & WS_VISIBLE),
             "The title bar button must hide the history sidebar");
@@ -732,7 +761,7 @@ public:
         verify(named_edit_has_frame(controls_[CODUA_SEARCH], sidebar_edit_frame(colors_)),
             "Classic search must show the common rounded edit frame");
         SendMessageW(controls_[CODUA_START_PROJECT], BM_CLICK, 0, 0);
-        verify(control_text(editor) == L"请介绍当前项目的结构、主要模块和运行方式。" &&
+        verify(std::wcscmp(control_text(editor).get(), L"请介绍当前项目的结构、主要模块和运行方式。") == 0 &&
             !*codua_chat_get_state(session_.get()).pending_id, "The starter must fill the draft without sending");
         apply_chat_theme(CODUA_THEME_DARK);
         verify(welcome_visible_ && (GetWindowLongW(controls_[CODUA_START_PROJECT], GWL_STYLE) & WS_VISIBLE) &&
@@ -764,17 +793,12 @@ public:
 private:
     bool is_chat() const { return embedded_ || !history_path_.empty(); }
 
-    SettingsFields settings_request(const SettingsFields& fields)
+    SettingsReply settings_request(std::initializer_list<const wchar_t*> fields)
     {
-        std::vector<const wchar_t*> request;
-        request.reserve(fields.size());
-        for (const auto& field : fields) request.push_back(field.c_str());
-        xui_win32_settings_reply reply{};
-        if (!xui_win32_settings_request(settings_port_, settings_route_.c_str(),
-                embedded_ ? settings_ : nullptr, settings_context_, request.data(), request.size(), &reply)) return {};
-        const std::unique_ptr<xui_win32_settings_reply, decltype(&xui_win32_settings_dispose)>
-            owned(&reply, xui_win32_settings_dispose);
-        return SettingsFields(reply.fields, reply.fields + reply.count);
+        SettingsReply reply;
+        xui_win32_settings_request(settings_port_, settings_route_.c_str(),
+            embedded_ ? settings_ : nullptr, settings_context_, fields.begin(), fields.size(), &reply.value);
+        return reply;
     }
 
     bool request_cancel()
@@ -1112,7 +1136,7 @@ private:
         if (xui_tree_copy_text(ui, chat_.transcript, selected.data(), selected.size()) != length) return false;
         selected.pop_back();
         if (chat_test_) test_copied_text_ = std::move(selected);
-        else if (!xui_win32_write_clipboard(window_, wide_text(selected).c_str())) MessageBeep(MB_ICONWARNING);
+        else if (!xui_win32_write_clipboard(window_, wide_text(selected.c_str()).get())) MessageBeep(MB_ICONWARNING);
         return true;
     }
 
@@ -1372,7 +1396,7 @@ private:
         workspace_root_ = std::move(absolute);
         const wchar_t* name = xui_win32_path_name(workspace_root_.get());
         if (!*name) name = workspace_root_.get();
-        verify(xui_set_text(ui_.get(), chat_.workspace, utf8_text(name).c_str()), "Could not set the workspace name");
+        verify(xui_set_text(ui_.get(), chat_.workspace, utf8_text(name).get()), "Could not set the workspace name");
         if (inspector_ == XUI_INSPECTOR_WORKSPACE) refresh_workspace();
     }
 
@@ -1390,7 +1414,7 @@ private:
         const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> directory(path, CoTaskMemFree);
         if (result == S_FALSE) return;
         if (result == S_OK && directory) {
-            chat_request(CODUA_CHAT_WORKSPACE, utf8_text(directory.get()).c_str());
+            chat_request(CODUA_CHAT_WORKSPACE, utf8_text(directory.get()).get());
         } else {
             xui_set_text(ui_.get(), chat_.activity, "无法打开目录选择器。");
             InvalidateRect(window_, nullptr, FALSE);
@@ -1424,13 +1448,14 @@ private:
         const HWND editor = controls_[CODUA_EDITOR];
         if (!IsWindowEnabled(editor)) return;
         const auto input = control_text(editor);
+        const size_t input_size = std::wcslen(input.get());
         std::wstring relative(path);
         std::replace(relative.begin(), relative.end(), L'\\', L'/');
         const auto reference = relative.find_first_of(L" \t") == std::wstring::npos ?
             L"@" + relative + L" " : L"@\"" + relative + L"\" ";
-        const bool separate = !input.empty() && input.find_last_not_of(L" \t\r\n") == input.size() - 1;
+        const bool separate = input_size && !std::wcschr(L" \t\r\n", input.get()[input_size - 1]);
         const auto suffix = (separate ? L" " : L"") + reference;
-        SendMessageW(editor, EM_SETSEL, input.size(), input.size());
+        SendMessageW(editor, EM_SETSEL, input_size, input_size);
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(suffix.c_str()));
         // The tree control still processes the mouse click after NM_CLICK returns.
         if (mouse) PostMessageW(window_, focus_composer_message, 0, 0);
@@ -1623,12 +1648,12 @@ private:
             const int height = MulDiv(sidebar_icon || actions_button ? 2 : 3, dpi, 96);
             const int step = MulDiv(actions_button ? 5 : 6, dpi, 96);
             xui_win32_paint_three_marks(item.hDC, center, width, height, step, enabled ? ink : colors.disabled);
-        } else if (button == controls_[CODUA_SEND] && control_text(button) == L"⬆") {
+        } else if (button == controls_[CODUA_SEND] && std::wcscmp(control_text(button).get(), L"⬆") == 0) {
             const POINT center{(text.left + text.right) / 2, (text.top + text.bottom) / 2};
             xui_win32_paint_chevron(item.hDC, center, MulDiv(5, dpi, 96), true,
                 enabled ? ink : colors.disabled);
         } else {
-            paint_control_text(item.hDC, button, text, control_text(button), enabled ? ink : colors.disabled,
+            paint_control_text(item.hDC, button, text, control_text(button).get(), enabled ? ink : colors.disabled,
                 active_tab ? DT_LEFT : DT_CENTER);
         }
         if (focused && !active_tab && !icon_button) DrawFocusRect(item.hDC, &item.rcItem);
@@ -1658,7 +1683,7 @@ private:
         xui_win32_paint_rect(item.hDC, item.rcItem, fill,
             focused ? colors.theme.tree.indicator : primary && enabled ? fill : colors.outline);
         InflateRect(&label_bounds, -4, 0);
-        paint_control_text(item.hDC, item.hwndItem, label_bounds, control_text(item.hwndItem),
+        paint_control_text(item.hDC, item.hwndItem, label_bounds, control_text(item.hwndItem).get(),
             enabled ? (primary ? action.text : colors.theme.tree.text) : colors.disabled, DT_CENTER);
         if (saved) RestoreDC(item.hDC, saved);
         return true;
@@ -1688,14 +1713,14 @@ private:
         const auto label = wide_text(spec.label);
         HWND control;
         if (window_type) {
-            control = CreateWindowExW(0, window_type, label.c_str(), styles,
+            control = CreateWindowExW(0, window_type, label.get(), styles,
                 0, 0, 0, 0, window_, nullptr, instance, nullptr);
         } else {
             const auto name = wide_text(codua_chat_control_name(id));
-            const auto placeholder = spec.placeholder ? wide_text(spec.placeholder) : std::wstring{};
+            const auto placeholder = spec.placeholder ? wide_text(spec.placeholder) : NativeText(nullptr, std::free);
             const auto frame = id == CODUA_SEARCH ? sidebar_edit_frame(colors_) :
                 xui_win32_edit_frame{colors_.background, colors_.field, colors_.outline};
-            const xui_win32_edit_spec edit{name.c_str(), label.c_str(), spec.placeholder ? placeholder.c_str() : nullptr,
+            const xui_win32_edit_spec edit{name.get(), label.get(), placeholder.get(),
                 styles, 0, static_cast<UINT>(spec.text_limit), spec.kind == CODUA_FIELD ? &frame : nullptr};
             control = xui_win32_edit_create(window_, instance, {}, &edit);
         }
@@ -1797,26 +1822,30 @@ private:
 
     void refresh_history_tree()
     {
+        const NativeText query = controls_[CODUA_SEARCH] ? control_text(controls_[CODUA_SEARCH])
+            : NativeText(nullptr, std::free);
         struct Search {
-            std::wstring query;
-            std::exception_ptr error;
-        } search{controls_[CODUA_SEARCH] ? control_text(controls_[CODUA_SEARCH]) : std::wstring{}, {}};
+            const wchar_t* query;
+            int length;
+            bool failed;
+        } search{query.get(), query ? static_cast<int>(std::wcslen(query.get())) : 0, false};
         const codua_chat_history_match_fn match = [](void* context, const char* label) noexcept {
             auto& state = *static_cast<Search*>(context);
-            if (state.error) return false;
-            try {
-                const auto wide = wide_text(label);
-                return FindStringOrdinal(FIND_FROMSTART, wide.c_str(), static_cast<int>(wide.size()),
-                    state.query.c_str(), static_cast<int>(state.query.size()), TRUE) >= 0;
-            } catch (...) {
-                state.error = std::current_exception();
+            if (state.failed) return false;
+            wchar_t* wide = xui_utf8_to_utf16_alloc(label, std::strlen(label));
+            if (!wide) {
+                state.failed = true;
                 return false;
             }
+            const bool matched = FindStringOrdinal(FIND_FROMSTART, wide, static_cast<int>(std::wcslen(wide)),
+                state.query, state.length, TRUE) >= 0;
+            std::free(wide);
+            return matched;
         };
         const auto state = codua_chat_get_state(session_.get());
         const bool updated = codua_chat_history_show(history_.get(), ui_.get(), chat_.history,
-            state.current_id, search.query.empty() ? nullptr : match, &search);
-        if (search.error) std::rethrow_exception(search.error);
+            state.current_id, search.length ? match : nullptr, &search);
+        verify(!search.failed, "Could not decode a history label");
         verify(updated, "Could not refresh Codua history");
         if (window_) InvalidateRect(window_, nullptr, FALSE);
     }
@@ -2042,7 +2071,7 @@ private:
             step();
             verify(SendMessageW(combo, CB_GETCURSEL, 0, 0) == next &&
                 !SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) &&
-                control_text(controls_[CODUA_CLASSIC_TAB]) == control_text(combo),
+                std::wcscmp(control_text(controls_[CODUA_CLASSIC_TAB]).get(), control_text(combo).get()) == 0,
                 "Clicking a model row must select it, update the tab and close the list");
             SendMessageW(combo, CB_SETCURSEL, previous, 0);
             sync_model_tab();
@@ -2109,7 +2138,7 @@ private:
             "The selected model must have a rounded highlight");
         verify(tab_painted && tab_corner == xui_win32_color(colors.field),
             "The pressed and focused tab must keep its corners clear");
-        verify(actions_painted && has_dots && control_text(controls_[CODUA_ACTIONS]) == L"会话操作",
+        verify(actions_painted && has_dots && std::wcscmp(control_text(controls_[CODUA_ACTIONS]).get(), L"会话操作") == 0,
             "The conversation actions button must show three dots and retain its label");
         verify(actions_idle_edge == xui_win32_color(colors.background) && pressed_painted && menu_pressed_painted &&
             actions_pressed_edge == xui_win32_color(colors.theme.tree.indicator) && actions_pressed_edge == menu_pressed_edge,
@@ -2239,7 +2268,7 @@ private:
             ShowWindow(control, editing ? SW_SHOWNA : SW_HIDE);
         }
         if (editing) {
-            SetWindowTextW(controls_[CODUA_RENAME], wide_text(codua_chat_get_state(session_.get()).title).c_str());
+            SetWindowTextW(controls_[CODUA_RENAME], wide_text(codua_chat_get_state(session_.get()).title).get());
             SendMessageW(controls_[CODUA_RENAME], EM_SETSEL, 0, -1);
             SetFocus(controls_[CODUA_RENAME]);
         }
@@ -2247,7 +2276,7 @@ private:
 
     void save_rename()
     {
-        chat_request(CODUA_CHAT_RENAME, utf8_text(control_text(controls_[CODUA_RENAME])).c_str());
+        chat_request(CODUA_CHAT_RENAME, utf8_text(control_text(controls_[CODUA_RENAME]).get()).get());
     }
 
     void stop_prompt()
@@ -2259,7 +2288,7 @@ private:
 
     void send_prompt()
     {
-        chat_request(CODUA_CHAT_SEND, utf8_text(control_text(controls_[CODUA_EDITOR])).c_str());
+        chat_request(CODUA_CHAT_SEND, utf8_text(control_text(controls_[CODUA_EDITOR]).get()).get());
     }
 
     unsigned selected_profile() const
@@ -2319,64 +2348,77 @@ private:
 
     bool write_history_request(const char* id, const char* action, unsigned profile, const char* text)
     {
-        const std::unique_ptr<char, decltype(&std::free)> bytes(
-            codua_chat_encode_request(id, action, profile, text), std::free);
+        OwnedText bytes(codua_chat_encode_request(id, action, profile, text), std::free);
         if (!bytes) return false;
+        const size_t size = std::strlen(bytes.get());
         if (embedded_) {
-            pending_request_.assign(bytes.get());
+            clear_request();
+            pending_request_ = {bytes.release(), size};
             cancel_requested_ = false;
             return true;
         }
         DeleteFileW(history_cancel_path_.c_str());
-        return xui_write_file_atomic(history_selection_path_.c_str(), bytes.get(), std::strlen(bytes.get()));
+        return xui_write_file_atomic(history_selection_path_.c_str(), bytes.get(), size);
     }
 
     bool receive_history_preview(bool streaming)
     {
         const auto& path = streaming ? history_stream_path_ : history_preview_path_;
-        auto bytes = read_file(path.c_str(), SIZE_MAX);
-        return bytes && apply_preview(std::move(*bytes), streaming, path);
+        OwnedBytes bytes{};
+        if (xui_read_file(path.c_str(), SIZE_MAX, &bytes.data, &bytes.size) != XUI_FILE_OK) return false;
+        const OwnedText owner(bytes.data, std::free);
+        return apply_preview({bytes.data, bytes.size}, streaming, path.c_str());
     }
 
-    bool apply_preview(std::string bytes, bool streaming, const std::wstring& path)
+    bool apply_preview(ByteView bytes, bool streaming, const wchar_t* path)
     {
-        if (streaming && bytes == last_stream_) return false;
+        if (streaming && bytes.size == last_stream_.size &&
+                (!bytes.size || std::memcmp(bytes.data, last_stream_.data, bytes.size) == 0)) return false;
         ChatPacket decoded;
         const auto state = codua_chat_get_state(session_.get());
-        const auto result = codua_chat_decode_preview(bytes.data(), bytes.size(), state.pending_id, &decoded.value);
+        const auto result = codua_chat_decode_preview(bytes.data, bytes.size, state.pending_id, &decoded.value);
         verify(result != CODUA_CHAT_PACKET_NO_MEMORY, "Could not allocate the Codua preview");
         if (result != CODUA_CHAT_PACKET_OK) return false;
         const auto& reply = *codua_chat_packet_reply(decoded.value);
         if (streaming != (reply.kind == CODUA_CHAT_STREAM) ||
             !codua_chat_accepts(session_.get(), reply.token, reply.kind)) return false;
+        OwnedText stream(nullptr, std::free);
+        if (streaming) {
+            stream.reset(static_cast<char*>(std::malloc(bytes.size)));
+            verify(stream != nullptr, "Could not retain the Codua stream preview");
+            std::memcpy(stream.get(), bytes.data, bytes.size);
+        }
         if (!streaming) {
             if (!embedded_) {
-                if (!DeleteFileW(path.c_str())) return false;
+                if (!DeleteFileW(path)) return false;
                 DeleteFileW(history_stream_path_.c_str());
             }
-            last_stream_.clear();
+            std::free(last_stream_.data);
+            last_stream_ = {};
             if (const auto* catalog = codua_chat_packet_catalog(decoded.value)) replace_history(*catalog);
         }
         const std::string_view current = state.current_id;
         const bool save_editor = reply.kind == CODUA_CHAT_IDLE && !current.empty() &&
             current != "new" && current != reply.resolved_id;
-        const auto editor = save_editor ? utf8_text(control_text(controls_[CODUA_EDITOR])) : std::string{};
+        const auto editor = save_editor ? utf8_text(control_text(controls_[CODUA_EDITOR]).get()) : OwnedText(nullptr, std::free);
         const char* editor_update = nullptr;
-        verify(codua_chat_receive(session_.get(), &reply, editor.c_str(),
+        verify(codua_chat_receive(session_.get(), &reply, editor ? editor.get() : "",
             streaming ? 0 : selected_profile(), &editor_update) == CODUA_CHAT_CHANGED,
             "Could not apply the conversation update");
-        if (editor_update) SetWindowTextW(controls_[CODUA_EDITOR], wide_text(editor_update).c_str());
+        if (editor_update) SetWindowTextW(controls_[CODUA_EDITOR], wide_text(editor_update).get());
         const char* workspace = codua_chat_packet_workspace(decoded.value);
-        if (!streaming && workspace) set_workspace(wide_text(workspace).c_str());
+        if (!streaming && workspace) set_workspace(wide_text(workspace).get());
 
         if (streaming) {
-            last_stream_ = std::move(bytes);
+            std::free(last_stream_.data);
+            last_stream_ = {stream.release(), bytes.size};
             InvalidateRect(window_, nullptr, FALSE);
-            if (chat_test_ && !test_stream_seen_ && last_stream_.find("模拟流式片段") != std::string::npos) {
+            if (chat_test_ && !test_stream_seen_ &&
+                    std::string_view(last_stream_.data, last_stream_.size).find("模拟流式片段") != std::string_view::npos) {
                 verify_markdown_preview(reply);
                 UpdateWindow(window_);
                 const auto log = settings_request({L"logs"});
-                verify(log.size() == 6 && log[1] == L"pending" && log[2] == L"2" && log[4] == L"1",
+                verify(log.size() == 6 && std::wcscmp(log[1], L"pending") == 0 && std::wcscmp(log[2], L"2") == 0 && std::wcscmp(log[4], L"1") == 0,
                     "API requests must appear in newest-first order while streaming");
                 verify(test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter must be consumed while generating");
                 verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP &&
@@ -2537,7 +2579,7 @@ private:
         key.hdr.code = TVN_KEYDOWN;
         key.wVKey = VK_RETURN;
         SendMessageW(window_, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&key));
-        verify(control_text(editor) == L"查阅 @\"工作区测试/测试 文件.txt\" " && GetFocus() == editor,
+        verify(std::wcscmp(control_text(editor).get(), L"查阅 @\"工作区测试/测试 文件.txt\" ") == 0 && GetFocus() == editor,
             "The workspace reference must append to the input and focus it");
         SetFocus(inspector_tree_);
         activate_inspector_item(child, true);
@@ -2604,7 +2646,7 @@ private:
         SendMessageW(inspector_close_, BM_CLICK, 0, 0);
         verify(inspector_ == XUI_INSPECTOR_CLOSED && !(GetWindowLongW(inspector_tree_, GWL_STYLE) & WS_VISIBLE) &&
             !(GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE) &&
-            control_text(editor) == contents && GetFocus() == editor,
+            std::wcscmp(control_text(editor).get(), contents.get()) == 0 && GetFocus() == editor,
             "Closing the inspector must hide it and leave the draft focused");
         SetWindowTextW(editor, L"");
     }
@@ -2628,25 +2670,25 @@ private:
     void advance_test_tools()
     {
         const auto tools = settings_request({L"tools"});
-        if (tools.size() <= 2 || tools[1] != L"ready") {
+        if (tools.size() <= 2 || std::wcscmp(tools[1], L"ready") != 0) {
             verify(GetTickCount64() < test_tools_deadline_, "The MCP fixture did not finish connecting");
             return;
         }
         if (test_tools_phase_ == 1) {
-            verify(std::find(tools.begin(), tools.end(), L"mcp__fixture_project__inspect") != tools.end(),
+            verify(tools.contains(L"mcp__fixture_project__inspect"),
                 "The tool catalog must show tools discovered over HTTP");
             const auto removed = settings_request({L"mcp-delete", L"fixture_user"});
-            verify(!removed.empty() && removed[0] == L"ok", "Could not remove the user MCP server");
+            verify(!removed.empty() && std::wcscmp(removed[0], L"ok") == 0, "Could not remove the user MCP server");
             test_tools_phase_ = 2;
             test_tools_deadline_ = GetTickCount64() + 3000;
             return;
         }
-        verify(std::find(tools.begin(), tools.end(), L"fixture_user") == tools.end(),
+        verify(!tools.contains(L"fixture_user"),
             "The deleted user MCP server must be absent");
         test_tools_phase_ = 0;
         for (const auto panel : {XUI_INSPECTOR_MODELS, XUI_INSPECTOR_TOOLS, XUI_INSPECTOR_LOGS}) {
             set_inspector(panel);
-            verify((GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE) && control_text(inspector_close_) == L"×",
+            verify((GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE) && std::wcscmp(control_text(inspector_close_).get(), L"×") == 0,
                 "Each inspector panel must show an X close button");
             const bool show_action = (GetWindowLongW(inspector_action_, GWL_STYLE) & WS_VISIBLE) != 0;
             verify(show_action == (panel != XUI_INSPECTOR_MODELS),
@@ -2660,7 +2702,7 @@ private:
         SetWindowTextW(editor, L"");
         verify(!test_editor_shortcut(0), "Plain Enter must pass through to the editor");
         SendMessageW(editor, WM_CHAR, L'\r', 0);
-        verify(control_text(editor) == L"\r\n", "Plain Enter must insert a newline");
+        verify(std::wcscmp(control_text(editor).get(), L"\r\n") == 0, "Plain Enter must insert a newline");
         SetWindowTextW(editor, L"继续聊天测试");
         verify(!test_editor_shortcut(XUI_MOD_CONTROL | XUI_MOD_SHIFT), "Shortcut modifiers must match exactly");
         SendMessageW(editor, WM_IME_STARTCOMPOSITION, 0, 0);
@@ -2705,37 +2747,37 @@ private:
                 verify_transcript_copy(reply);
                 verify_workspace();
                 const auto catalog = settings_request({L"models", L"2"});
-                verify(catalog.size() == 6 && catalog[0] == L"ok" && catalog[1] == L"2" && catalog[4] == L"离线模型",
+                verify(catalog.size() == 6 && std::wcscmp(catalog[0], L"ok") == 0 && std::wcscmp(catalog[1], L"2") == 0 && std::wcscmp(catalog[4], L"离线模型") == 0,
                     "The settings catalog must retain model order and selection");
                 const auto profile = settings_request({L"model-read", L"2"});
-                verify(profile.size() == 11 && profile[3] == L"second" && profile[10] == L"1" &&
-                    std::find(profile.begin(), profile.end(), L"offline") == profile.end(),
+                verify(profile.size() == 11 && std::wcscmp(profile[3], L"second") == 0 && std::wcscmp(profile[10], L"1") == 0 &&
+                    !profile.contains(L"offline"),
                     "Model inspection must indicate credential status without returning the token");
                 const auto added = settings_request({L"model-add", L"", L"测试模型",
                     L"http://127.0.0.1/v1", L"fixture", L"openai", L"test-only-key", L"", L"2"});
-                verify(added.size() == 8 && added[1] == L"3" && added[6] == L"测试模型", "Could not add a local model");
+                verify(added.size() == 8 && std::wcscmp(added[1], L"3") == 0 && std::wcscmp(added[6], L"测试模型") == 0, "Could not add a local model");
                 const auto edited = settings_request({L"model-save", added[7], L"改名",
                     L"http://127.0.0.1/v1", L"fixture", L"openai", L"", L"", L"2"});
-                verify(edited.size() == 8 && edited[1] == L"2" && edited[6] == L"改名", "Could not edit the local model");
+                verify(edited.size() == 8 && std::wcscmp(edited[1], L"2") == 0 && std::wcscmp(edited[6], L"改名") == 0, "Could not edit the local model");
                 const auto deleted = settings_request({L"model-delete", added[7],
                     L"", L"", L"", L"", L"", L"", L"2"});
                 verify(deleted == catalog, "Deleting the local model must preserve the active selection");
                 const auto tools = settings_request({L"tools"});
-                verify(!tools.empty() && tools[0] == L"ok" &&
-                    std::find(tools.begin(), tools.end(), L"Read") != tools.end() &&
-                    std::find(tools.begin(), tools.end(), L"fixture_project") != tools.end(),
+                verify(!tools.empty() && std::wcscmp(tools[0], L"ok") == 0 &&
+                    tools.contains(L"Read") &&
+                    tools.contains(L"fixture_project"),
                     "The tools panel must list built-in tools and project MCP servers");
                 const auto project = settings_request({L"mcp-read", L"fixture_project"});
-                verify(project.size() == 7 && project[5] == L"project", "Could not inspect the project server");
+                verify(project.size() == 7 && std::wcscmp(project[5], L"project") == 0, "Could not inspect the project server");
                 const auto rejected = settings_request({L"mcp-delete", L"fixture_project"});
-                verify(!rejected.empty() && rejected[0] == L"error",
+                verify(!rejected.empty() && std::wcscmp(rejected[0], L"error") == 0,
                     "Project MCP configuration must remain workspace-owned");
                 const auto mcp = settings_request({L"mcp-save", L"", L"fixture_user",
                     L"http", project[3], L"[]", L"{\"Authorization\":\"fixture-only\"}", L"2"});
-                verify(!mcp.empty() && mcp[0] == L"ok" &&
-                    std::find(mcp.begin(), mcp.end(), L"fixture_user") != mcp.end(), "Could not save and reload user MCP");
+                verify(!mcp.empty() && std::wcscmp(mcp[0], L"ok") == 0 &&
+                    mcp.contains(L"fixture_user"), "Could not save and reload user MCP");
                 const auto user = settings_request({L"mcp-read", L"fixture_user"});
-                verify(user.size() == 7 && user[5] == L"user" && user[6] == L"1", "MCP settings must mask headers");
+                verify(user.size() == 7 && std::wcscmp(user[5], L"user") == 0 && std::wcscmp(user[6], L"1") == 0, "MCP settings must mask headers");
                 test_tools_phase_ = 1;
                 test_tools_deadline_ = GetTickCount64() + 3000;
                 return;
@@ -2745,23 +2787,23 @@ private:
                 verify(std::string_view(state.current_id) == "new" && std::string_view(state.title) == "新对话" &&
                     status == "会话已删除。" && reply.row_count == 0 && welcome_visible_ &&
                     codua_chat_history_session_count(history_.get()) == 0 &&
-                    control_text(controls_[CODUA_EDITOR]).empty(), "Delete must replace the conversation with an empty one");
+                    !*control_text(controls_[CODUA_EDITOR]).get(), "Delete must replace the conversation with an empty one");
                 SetWindowTextW(controls_[CODUA_EDITOR], L"切换前的草稿");
-                chat_request(CODUA_CHAT_WORKSPACE, utf8_text(workspace_path(L"missing").get()).c_str());
+                chat_request(CODUA_CHAT_WORKSPACE, utf8_text(workspace_path(L"missing").get()).get());
                 return;
             }
             if (test_chat_stage_ == 7) {
                 ++test_chat_stage_;
-                verify(status == "无法打开所选目录。" && control_text(controls_[CODUA_EDITOR]) == L"切换前的草稿",
+                verify(status == "无法打开所选目录。" && std::wcscmp(control_text(controls_[CODUA_EDITOR]).get(), L"切换前的草稿") == 0,
                     "An invalid workspace must preserve the current draft");
-                chat_request(CODUA_CHAT_WORKSPACE, utf8_text(workspace_path(L"选择 工作区").get()).c_str());
+                chat_request(CODUA_CHAT_WORKSPACE, utf8_text(workspace_path(L"选择 工作区").get()).get());
                 return;
             }
             if (test_chat_stage_ == 8) {
                 ++test_chat_stage_;
                 verify(kind == CODUA_CHAT_IDLE && std::string_view(state.current_id) == "new" &&
                     status.empty() && reply.row_count == 0 && std::wcscmp(xui_win32_path_name(workspace_root_.get()), L"选择 工作区") == 0 &&
-                    control_text(controls_[CODUA_EDITOR]).empty(), "The selected workspace must open a fresh conversation");
+                    !*control_text(controls_[CODUA_EDITOR]).get(), "The selected workspace must open a fresh conversation");
                 SetWindowTextW(controls_[CODUA_EDITOR], L"新增会话测试");
                 SendMessageW(controls_[CODUA_SEND], BM_CLICK, 0, 0);
                 verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP,
@@ -2774,20 +2816,22 @@ private:
                 verify_markdown_preview(reply);
                 verify(test_stream_seen_ && kind == CODUA_CHAT_SENT && status.find("已停止") != std::string_view::npos,
                     "The streamed turn did not stop and finish correctly");
-                verify(control_text(controls_[CODUA_EDITOR]).empty(), "The streamed turn did not clear the composer");
+                verify(!*control_text(controls_[CODUA_EDITOR]).get(), "The streamed turn did not clear the composer");
                 const auto detail = settings_request({L"log-read", L"2"});
-                verify(detail.size() == 4 && detail[1].find(L"缓存命中 75%") != std::wstring::npos &&
-                    detail[3].size() < 7100, "Request details must include usage and a bounded preview");
+                verify(detail.size() == 4 && std::wcsstr(detail[1], L"缓存命中 75%") &&
+                    std::wcslen(detail[3]) < 7100, "Request details must include usage and a bounded preview");
                 const auto request = settings_request({L"log-request", L"2"});
-                verify(request.size() == 2 && request[1].find(L"Authorization: ***redacted***") != std::wstring::npos &&
-                    request[1].find(L"fixture-authorization") == std::wstring::npos &&
-                    request[1].find(L"{\"prompt\":\"中文\"}") != std::wstring::npos, "Request copy data must mask credentials");
+                verify(request.size() == 2 && std::wcsstr(request[1], L"Authorization: ***redacted***") &&
+                    !std::wcsstr(request[1], L"fixture-authorization") &&
+                    std::wcsstr(request[1], L"{\"prompt\":\"中文\"}"), "Request copy data must mask credentials");
                 const auto response = settings_request({L"log-response", L"2"});
-                verify(response.size() == 2 && response[1].size() == 4000000 + std::wstring_view(L"\n…[原始响应已截断]").size() &&
-                    response[1].find(L"data: ") == 0, "Response copy data must retain the capped raw body");
-                const SettingsFields empty{L"ok", L"ready"};
-                verify(settings_request({L"log-clear"}) == empty &&
-                    settings_request({L"logs"}) == empty,
+                constexpr wchar_t truncated[] = L"\n…[原始响应已截断]";
+                verify(response.size() == 2 && std::wcslen(response[1]) == 4000000 + std::size(truncated) - 1 &&
+                    std::wcsncmp(response[1], L"data: ", 6) == 0, "Response copy data must retain the capped raw body");
+                const auto cleared = settings_request({L"log-clear"});
+                const auto empty = settings_request({L"logs"});
+                verify(cleared.size() == 2 && std::wcscmp(cleared[0], L"ok") == 0 &&
+                    std::wcscmp(cleared[1], L"ready") == 0 && cleared == empty,
                     "Clearing API records must leave an empty log");
                 apply_chat_theme(CODUA_THEME_DARK);
                 show_rename(true);
@@ -2819,7 +2863,7 @@ private:
                 SetWindowTextW(controls_[CODUA_EDITOR], L"删除前的草稿");
                 answer_history_delete_for_test(false);
                 verify(!*codua_chat_get_state(session_.get()).pending_id &&
-                    control_text(controls_[CODUA_EDITOR]) == L"删除前的草稿",
+                    std::wcscmp(control_text(controls_[CODUA_EDITOR]).get(), L"删除前的草稿") == 0,
                     "Cancel must be the default and preserve the draft without requesting deletion");
                 answer_history_delete_for_test(true);
                 return;
@@ -2827,7 +2871,7 @@ private:
             if (test_chat_stage_ == 5) {
                 ++test_chat_stage_;
                 verify(flags & CODUA_HISTORY_PINNED && status == "会话删除失败。" && reply.row_count > 0 &&
-                    control_text(controls_[CODUA_EDITOR]) == L"删除前的草稿", "A failed delete must keep the conversation and draft");
+                    std::wcscmp(control_text(controls_[CODUA_EDITOR]).get(), L"删除前的草稿") == 0, "A failed delete must keep the conversation and draft");
                 answer_history_delete_for_test(true);
                 return;
             }
@@ -3057,7 +3101,7 @@ private:
     std::wstring settings_route_;
     xui_chat_settings_fn settings_;
     void* settings_context_;
-    std::string pending_request_;
+    OwnedBytes pending_request_{};
     bool cancel_requested_ = false;
     HINSTANCE instance_ = nullptr;
     char window_error_[256]{};
@@ -3100,7 +3144,7 @@ private:
     HIMAGELIST workspace_images_ = nullptr;
     UINT controls_font_dpi_ = 0;
     std::exception_ptr chat_error_;
-    std::string last_stream_;
+    OwnedBytes last_stream_{};
     std::string test_copied_text_;
     std::unique_ptr<xui_win32_input, decltype(&xui_win32_input_destroy)> input_{
         xui_win32_input_create(), xui_win32_input_destroy};
@@ -3162,9 +3206,9 @@ bool xui_win32_chat_take_cancel(xui_win32_chat* chat) { return chat->app.take_ca
 
 const char* xui_win32_chat_request(const xui_win32_chat* chat, size_t* size)
 {
-    const auto& request = chat->app.pending_request();
-    *size = request.size();
-    return request.empty() ? nullptr : request.data();
+    const ByteView request = chat->app.pending_request();
+    *size = request.size;
+    return request.data;
 }
 
 bool xui_win32_chat_step(xui_win32_chat* chat, xui_chat_error* error)

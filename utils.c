@@ -442,4 +442,33 @@ int xui_utf16_to_utf8(const wchar_t *text, size_t length, char *out, size_t capa
     *written = (size_t)count;
     return 0;
 }
+
+wchar_t *xui_utf8_to_utf16_alloc(const char *text, size_t length)
+{
+    size_t units;
+    if ((!text && length) || xui_utf8_to_utf16(text, length, NULL, 0, &units) ||
+        units >= SIZE_MAX / sizeof(wchar_t)) return NULL;
+    wchar_t *wide = malloc((units + 1) * sizeof(*wide));
+    if (!wide) return NULL;
+    if (xui_utf8_to_utf16(text, length, wide, units, &units)) {
+        free(wide);
+        return NULL;
+    }
+    wide[units] = L'\0';
+    return wide;
+}
+
+char *xui_utf16_to_utf8_alloc(const wchar_t *text, size_t length)
+{
+    size_t bytes;
+    if ((!text && length) || xui_utf16_to_utf8(text, length, NULL, 0, &bytes) || bytes == SIZE_MAX) return NULL;
+    char *utf8 = malloc(bytes + 1);
+    if (!utf8) return NULL;
+    if (xui_utf16_to_utf8(text, length, utf8, bytes, &bytes)) {
+        free(utf8);
+        return NULL;
+    }
+    utf8[bytes] = '\0';
+    return utf8;
+}
 #endif
