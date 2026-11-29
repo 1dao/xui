@@ -66,25 +66,25 @@ if /I "%BUILD_MODE%"=="debug" (
     set "FLAGS=/Od /Z7 /MDd /DDEBUG"
     set "DEBUG_LINK=/DEBUG /PDB:bin\xui_demo_debug.pdb"
 )
-set "COMMON=/nologo /std:c++17 /EHsc /utf-8 /W3 /Isrc /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00"
+set "COMMON=/nologo /std:c++17 /EHsc /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00"
 set "JSON_FLAGS=/I3rd\yyjson /DYYJSON_DISABLE_WRITER=1 /DYYJSON_DISABLE_UTILS=1 /DYYJSON_DISABLE_INCR_READER=1"
 
 if not exist "%OBJDIR%\" mkdir "%OBJDIR%" || goto failed
 if not exist "bin\" mkdir "bin" || goto failed
 
 echo [INFO] Building xui with MSVC x64 (%BUILD_MODE%)...
-cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c src\ui.c /Fo"%OBJDIR%\ui.obj" || goto failed
-cl /nologo /std:c11 /utf-8 /W3 /Isrc %JSON_FLAGS% %FLAGS% /c src\layout.c /Fo"%OBJDIR%\layout.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c ui.c /Fo"%OBJDIR%\ui.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /I. %JSON_FLAGS% %FLAGS% /c layout.c /Fo"%OBJDIR%\layout.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 %JSON_FLAGS% %FLAGS% /c 3rd\yyjson\yyjson.c /Fo"%OBJDIR%\yyjson.obj" || goto failed
-cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c examples\chat_view.c /Fo"%OBJDIR%\chat_view.obj" || goto failed
-cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c examples\chat_session.c /Fo"%OBJDIR%\chat_session.obj" || goto failed
-cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c examples\chat_protocol.c /Fo"%OBJDIR%\chat_protocol.obj" || goto failed
-cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c examples\chat_history.c /Fo"%OBJDIR%\chat_history.obj" || goto failed
-cl /nologo /std:c11 /utf-8 /W3 /Isrc /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c src\win32_input.c /Fo"%OBJDIR%\win32_input.obj" || goto failed
-cl %COMMON% %FLAGS% /c src\win32_controls.cpp /Fo"%OBJDIR%\win32_controls.obj" || goto failed
-cl %COMMON% %FLAGS% /c src\win32_form.cpp /Fo"%OBJDIR%\win32_form.obj" || goto failed
-cl %COMMON% %FLAGS% /c src\win32_services.cpp /Fo"%OBJDIR%\win32_services.obj" || goto failed
-cl %COMMON% %FLAGS% /c src\d3d11_renderer.cpp /Fo"%OBJDIR%\d3d11_renderer.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_view.c /Fo"%OBJDIR%\chat_view.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_session.c /Fo"%OBJDIR%\chat_session.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_protocol.c /Fo"%OBJDIR%\chat_protocol.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_history.c /Fo"%OBJDIR%\chat_history.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c win32_input.c /Fo"%OBJDIR%\win32_input.obj" || goto failed
+cl %COMMON% %FLAGS% /c win32_controls.cpp /Fo"%OBJDIR%\win32_controls.obj" || goto failed
+cl %COMMON% %FLAGS% /c win32_form.cpp /Fo"%OBJDIR%\win32_form.obj" || goto failed
+cl %COMMON% %FLAGS% /c win32_services.cpp /Fo"%OBJDIR%\win32_services.obj" || goto failed
+cl %COMMON% %FLAGS% /c d3d11_renderer.cpp /Fo"%OBJDIR%\d3d11_renderer.obj" || goto failed
 cl %COMMON% %FLAGS% /c examples\win32.cpp /Fo"%OBJDIR%\win32.obj" || goto failed
 lib /nologo /OUT:"bin\xui%SUFFIX%.lib" "%OBJDIR%\ui.obj" || goto failed
 lib /nologo /OUT:"bin\xui_layout%SUFFIX%.lib" "%OBJDIR%\layout.obj" "%OBJDIR%\yyjson.obj" || goto failed
@@ -97,9 +97,9 @@ if "%BUILD_LUA%"=="1" (
         echo [ERROR] Set XNET_ROOT to the built xnet2lua checkout with the Lua import library.
         goto failed
     )
-    cl /nologo /std:c11 /utf-8 /W3 /Isrc /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /I"%XNET_ROOT%\3rd" /c src\lua_xui.c /Fo"%OBJDIR%\lua_xui.obj" || goto failed
+    cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /I"%XNET_ROOT%\3rd" /c lua_xui.c /Fo"%OBJDIR%\lua_xui.obj" || goto failed
     cl /nologo /std:c11 /utf-8 /W3 %FLAGS% /I"%XNET_ROOT%\3rd" /c examples\lua_chat.c /Fo"%OBJDIR%\lua_chat.obj" || goto failed
-    cl %COMMON% %FLAGS% /c src\win32_surface.cpp /Fo"%OBJDIR%\win32_surface.obj" || goto failed
+    cl %COMMON% %FLAGS% /c win32_surface.cpp /Fo"%OBJDIR%\win32_surface.obj" || goto failed
     if not exist "bin\lua%SUFFIX%\" mkdir "bin\lua%SUFFIX%" || goto failed
     link /nologo /DLL /INCREMENTAL:NO /OUT:"bin\lua%SUFFIX%\xui.dll" "%OBJDIR%\lua_xui.obj" "%OBJDIR%\lua_chat.obj" "%OBJDIR%\win32_surface.obj" "%OBJDIR%\win32.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" "%XNET_ROOT%\bin\xnet.lib" %WIN32_LIBS% || goto failed
 )
@@ -108,13 +108,13 @@ copy /Y "examples\chat.layout.json" "bin\chat.layout.json" >nul || goto failed
 
 echo [INFO] Output: %CD%\bin\xui_demo%SUFFIX%.exe
 if "%RUN_TEST%"=="1" (
-    cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c tests\ui_c_test.c /Fo"%OBJDIR%\ui_c_test.obj" || goto failed
+    cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c tests\ui_c_test.c /Fo"%OBJDIR%\ui_c_test.obj" || goto failed
     link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_c_test.exe" "%OBJDIR%\ui_c_test.obj" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
     "%OBJDIR%\xui_c_test.exe" || goto failed
-    cl /nologo /std:c11 /utf-8 /W3 /Isrc /Iexamples %FLAGS% /c tests\chat_session_test.c /Fo"%OBJDIR%\chat_session_test.obj" || goto failed
+    cl /nologo /std:c11 /utf-8 /W3 /I. /Iexamples %FLAGS% /c tests\chat_session_test.c /Fo"%OBJDIR%\chat_session_test.obj" || goto failed
     link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_chat_test.exe" "%OBJDIR%\chat_session_test.obj" %CHAT_OBJECTS% "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
     "%OBJDIR%\xui_chat_test.exe" || goto failed
-    cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c tests\d3d11_c_test.c /Fo"%OBJDIR%\d3d11_c_test.obj" || goto failed
+    cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c tests\d3d11_c_test.c /Fo"%OBJDIR%\d3d11_c_test.obj" || goto failed
     link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_d3d11_c_test.exe" "%OBJDIR%\d3d11_c_test.obj" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib || goto failed
     "%OBJDIR%\xui_d3d11_c_test.exe" || goto failed
     "bin\xui_demo%SUFFIX%.exe" --self-test

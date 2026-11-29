@@ -18,7 +18,7 @@ else
 endif
 
 WARNINGS := -Wall -Wextra
-INCLUDES := -Isrc
+INCLUDES := -I.
 JSON_FLAGS := -I3rd/yyjson -DYYJSON_DISABLE_WRITER=1 -DYYJSON_DISABLE_UTILS=1 -DYYJSON_DISABLE_INCR_READER=1
 PLATFORM := native
 BIN_DIR := bin
@@ -86,17 +86,17 @@ all: $(TARGETS)
 $(OBJ_DIR) $(BIN_DIR):
 	$(call mkdir_if_needed,$@)
 
-$(OBJ_DIR)/%.o: src/%.cpp Makefile | $(OBJ_DIR)
+$(OBJ_DIR)/%.o: %.cpp Makefile | $(OBJ_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c++17 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/ui_c.o: src/ui.c Makefile | $(OBJ_DIR)
+$(OBJ_DIR)/ui_c.o: ui.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
 $(CORE_LIB): $(OBJ_DIR)/ui_c.o | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $<
 
-$(OBJ_DIR)/layout.o: src/layout.c Makefile | $(OBJ_DIR)
+$(OBJ_DIR)/layout.o: layout.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(JSON_FLAGS) -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/yyjson.o: 3rd/yyjson/yyjson.c Makefile | $(OBJ_DIR)
@@ -106,7 +106,7 @@ $(LAYOUT_LIB): $(LAYOUT_OBJECTS) | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $^
 
-$(C_TEST): tests/ui_c_test.c $(LAYOUT_LIB) $(CORE_LIB) src/ui.h src/layout.h Makefile
+$(C_TEST): tests/ui_c_test.c $(LAYOUT_LIB) $(CORE_LIB) ui.h layout.h Makefile
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $< $(LAYOUT_LIB) $(CORE_LIB) -lm $(LDLIBS)
 
 $(CHAT_OBJECTS): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
@@ -122,7 +122,7 @@ ifeq ($(OS),Windows_NT)
 $(OBJ_DIR)/win32.o: examples/win32.cpp Makefile | $(OBJ_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c++17 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/win32_input.o: src/win32_input.c Makefile | $(OBJ_DIR)
+$(OBJ_DIR)/win32_input.o: win32_input.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
 $(RENDER_LIB): $(OBJ_DIR)/d3d11_renderer.o | $(BIN_DIR)
@@ -161,7 +161,7 @@ $(OBJ_DIR)/macos.o: examples/macos.m Makefile | $(OBJ_DIR)
 $(OBJ_DIR)/macos_settings.o: examples/macos_settings.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/appkit_metal_view.o: src/appkit_metal_view.m Makefile | $(OBJ_DIR)
+$(OBJ_DIR)/appkit_metal_view.o: appkit_metal_view.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
 $(APPKIT_LIB): $(OBJ_DIR)/appkit_metal_view.o | $(BIN_DIR)
@@ -170,7 +170,7 @@ $(APPKIT_LIB): $(OBJ_DIR)/appkit_metal_view.o | $(BIN_DIR)
 $(DEMO): $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(CHAT_OBJECTS) $(APPKIT_LIB) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
 	$(CC) $(LDFLAGS) -o $@ $^ $(METAL_LIBS) -framework AppKit -framework MetalKit $(LDLIBS)
 
-$(OBJ_DIR)/metal_renderer.o: src/metal_renderer.m Makefile | $(OBJ_DIR)
+$(OBJ_DIR)/metal_renderer.o: metal_renderer.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/metal_renderer_test.o: tests/metal_renderer_test.m Makefile | $(OBJ_DIR)
