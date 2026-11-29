@@ -23,6 +23,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #define XUI_DIR_NO_MEMORY ENOMEM
 #define XUI_DIR_INVALID_PATH EINVAL
 #endif
@@ -210,6 +211,100 @@ xui_file_result xui_read_file(const xui_path_char *path, size_t max_bytes, char 
     *data = buffer;
     *size = used;
     return XUI_FILE_OK;
+}
+
+enum { TEMP_SUFFIX_CAPACITY = 40 };
+
+static size_t file_directory_length(const xui_path_char *path)
+{
+#ifdef _WIN32
+    const wchar_t *slash = wcsrchr(path, L'/');
+    const wchar_t *backslash = wcsrchr(path, L'\\');
+    if (backslash && (!slash || backslash > slash)) slash = backslash;
+    if (!slash && path[0] && path[1] == L':') return 2;
+#else
+    const char *slash = strrchr(path, '/');
+#endif
+    return slash ? (size_t)(slash - path) + 1 : 0;
+}
+
+#ifdef _WIN32
+static bool write_and_replace(const wchar_t *path, wchar_t *temporary, size_t prefix, const char *data, size_t size)
+{
+    static volatile LONG sequence;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    for (unsigned attempt = 0; attempt < 32; ++attempt) {
+        const unsigned long id = (unsigned long)InterlockedIncrement(&sequence);
+        if (swprintf(temporary + prefix, TEMP_SUFFIX_CAPACITY, L".xui-write-%08lx-%08lx.tmp",
+                (unsigned long)GetCurrentProcessId(), id) < 0) return false;
+        file = CreateFileW(temporary, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file != INVALID_HANDLE_VALUE) break;
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return false;
+    }
+    if (file == INVALID_HANDLE_VALUE) return false;
+
+    bool complete = true;
+    while (size) {
+        const DWORD chunk = (DWORD)(size > 65536 ? 65536 : size);
+        DWORD written;
+        if (!WriteFile(file, data, chunk, &written, NULL) || !written) {
+            complete = false;
+            break;
+        }
+        data += written;
+        size -= written;
+    }
+    if (!CloseHandle(file)) complete = false;
+    if (complete) {
+        for (unsigned attempt = 0; ; ++attempt) {
+            if (MoveFileExW(temporary, path, MOVEFILE_REPLACE_EXISTING)) return true;
+            const DWORD error = GetLastError();
+            /* A reader opened without FILE_SHARE_DELETE can make the rename return either error. */
+            if (attempt == 4 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION)) break;
+            Sleep(1);
+        }
+    }
+    DeleteFileW(temporary);
+    return false;
+}
+#else
+static bool write_and_replace(const char *path, char *temporary, size_t prefix, const char *data, size_t size)
+{
+    memcpy(temporary + prefix, ".xui-write-XXXXXX", sizeof(".xui-write-XXXXXX"));
+    const int file = mkstemp(temporary);
+    if (file < 0) return false;
+
+    bool complete = true;
+    while (size) {
+        const size_t chunk = size > 65536 ? 65536 : size;
+        const ssize_t written = write(file, data, chunk);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) {
+            complete = false;
+            break;
+        }
+        data += written;
+        size -= (size_t)written;
+    }
+    if (close(file) != 0) complete = false;
+    if (complete && rename(temporary, path) == 0) return true;
+    unlink(temporary);
+    return false;
+}
+#endif
+
+bool xui_write_file_atomic(const xui_path_char *path, const void *data, size_t size)
+{
+    if (!path || !*path || (!data && size)) return false;
+    const size_t prefix = file_directory_length(path);
+    if (!path[prefix] || prefix > SIZE_MAX / sizeof(*path) - TEMP_SUFFIX_CAPACITY) return false;
+    xui_path_char *temporary = malloc((prefix + TEMP_SUFFIX_CAPACITY) * sizeof(*temporary));
+    if (!temporary) return false;
+    memcpy(temporary, path, prefix * sizeof(*temporary));
+    const bool written = write_and_replace(path, temporary, prefix, data, size);
+    free(temporary);
+    return written;
 }
 
 bool xui_parse_hex(const char *digits, size_t length, uint32_t *value)

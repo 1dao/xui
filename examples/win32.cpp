@@ -565,10 +565,9 @@ public:
             verify(xui_tree_set_text_layout(ui_.native_handle(), chat_.transcript, &layout),
                 "Could not enable transcript wrapping and selection");
             if (!embedded_) {
-                std::ofstream wrap(history_wrap_path_, std::ios::binary);
-                wrap << "user-bubbles\nmarkdown-blocks\n";
-                wrap.close();
-                verify(static_cast<bool>(wrap), "Could not advertise transcript wrapping support");
+                constexpr char capabilities[] = "user-bubbles\nmarkdown-blocks\n";
+                verify(xui_write_file_atomic(history_wrap_path_.c_str(), capabilities, sizeof(capabilities) - 1),
+                    "Could not advertise transcript wrapping support");
             }
         }
     }
@@ -899,9 +898,7 @@ private:
     bool request_cancel()
     {
         if (embedded_) { cancel_requested_ = true; return true; }
-        std::ofstream stop(history_cancel_path_, std::ios::binary);
-        stop.close();
-        return static_cast<bool>(stop);
+        return xui_write_file_atomic(history_cancel_path_.c_str(), nullptr, 0);
     }
 
     bool cancel_pending() const
@@ -2800,10 +2797,7 @@ private:
             return true;
         }
         DeleteFileW(history_cancel_path_.c_str());
-        std::ofstream request(history_selection_path_, std::ios::binary);
-        request << bytes.get();
-        request.close();
-        return static_cast<bool>(request);
+        return xui_write_file_atomic(history_selection_path_.c_str(), bytes.get(), std::strlen(bytes.get()));
     }
 
     bool receive_history_preview(bool streaming)

@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "layout.h"
 #include "utils.h"
 
@@ -5,7 +9,14 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #include <wchar.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #define CHECK(expr) do { \
@@ -671,6 +682,57 @@ static void test_shared_utils(void)
 #endif
 }
 
+static void test_atomic_write(void)
+{
+#ifdef _WIN32
+    wchar_t directory[80], path[120], blocked[120];
+    CHECK(swprintf(directory, sizeof(directory) / sizeof(*directory), L"tests/.xui-atomic-%lu-%llu",
+        (unsigned long)GetCurrentProcessId(), (unsigned long long)GetTickCount64()) > 0);
+    CHECK(CreateDirectoryW(directory, NULL));
+    CHECK(swprintf(blocked, sizeof(blocked) / sizeof(*blocked), L"%ls/blocked", directory) > 0);
+    CHECK(CreateDirectoryW(blocked, NULL));
+    CHECK(swprintf(path, sizeof(path) / sizeof(*path), L"%ls/\x6d4b\x8bd5.bin", directory) > 0);
+#else
+    char directory[] = "tests/.xui-atomic-XXXXXX";
+    char path[120], blocked[120];
+    CHECK(mkdtemp(directory));
+    CHECK(snprintf(blocked, sizeof(blocked), "%s/blocked", directory) > 0);
+    CHECK(mkdir(blocked, 0700) == 0);
+    CHECK(snprintf(path, sizeof(path), "%s/\xe6\xb5\x8b\xe8\xaf\x95.bin", directory) > 0);
+#endif
+
+    CHECK(xui_write_file_atomic(path, "old", 3));
+#ifdef _WIN32
+    HANDLE reader = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(reader != INVALID_HANDLE_VALUE);
+    CHECK(!xui_write_file_atomic(path, "blocked", 7));
+    CHECK(CloseHandle(reader));
+#endif
+    CHECK(!xui_write_file_atomic(blocked, "blocked", 7));
+    char *data;
+    size_t size;
+    CHECK(xui_read_file(path, 3, &data, &size) == XUI_FILE_OK && size == 3 && !memcmp(data, "old", 3));
+    free(data);
+
+    char payload[131079];
+    for (size_t i = 0; i < sizeof(payload); ++i) payload[i] = (char)(i % 127);
+    CHECK(xui_write_file_atomic(path, payload, sizeof(payload)));
+    CHECK(xui_read_file(path, sizeof(payload), &data, &size) == XUI_FILE_OK &&
+        size == sizeof(payload) && !memcmp(data, payload, size));
+    free(data);
+    CHECK(xui_write_file_atomic(path, NULL, 0));
+    CHECK(xui_read_file(path, 0, &data, &size) == XUI_FILE_OK && !size && !data);
+
+    xui_directory listing = {0};
+    CHECK(xui_list_directory(directory, &listing) == 0 && listing.count == 2);
+    xui_free_directory(&listing);
+#ifdef _WIN32
+    CHECK(DeleteFileW(path) && RemoveDirectoryW(blocked) && RemoveDirectoryW(directory));
+#else
+    CHECK(unlink(path) == 0 && rmdir(blocked) == 0 && rmdir(directory) == 0);
+#endif
+}
+
 int main(void)
 {
     const xui_color black = {0, 0, 0, 255};
@@ -745,6 +807,7 @@ int main(void)
     test_layout_events();
     test_directory_listing();
     test_shared_utils();
+    test_atomic_write();
     puts("PASS pure C xui API");
     return 0;
 }

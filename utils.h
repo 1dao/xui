@@ -40,6 +40,11 @@ typedef enum {
  * zero. The caller owns the buffer. Failures also clear both outputs. */
 xui_file_result xui_read_file(const xui_path_char *path, size_t max_bytes, char **data, size_t *size);
 
+/* Publishes bytes by replacing the destination with a file from the same directory.
+ * A failed write leaves the previous destination in place. A null data pointer
+ * is valid for an empty file. This guarantees atomic visibility, not durability. */
+bool xui_write_file_atomic(const xui_path_char *path, const void *data, size_t size);
+
 /* Parses one to eight ASCII hex digits without a prefix. */
 bool xui_parse_hex(const char *digits, size_t length, uint32_t *value);
 

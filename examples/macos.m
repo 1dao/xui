@@ -263,16 +263,18 @@ static bool history_matches(void *context, const char *label)
 {
     char *request = codua_chat_encode_request(id, action, profile, text);
     if (!request) return NO;
-    NSData *data = [NSData dataWithBytesNoCopy:request length:strlen(request) freeWhenDone:YES];
     NSString *path = [_path stringByAppendingString:@".select"];
     [NSFileManager.defaultManager removeItemAtPath:[_path stringByAppendingString:@".cancel"] error:NULL];
-    return [data writeToFile:path atomically:YES];
+    BOOL written = xui_write_file_atomic(path.fileSystemRepresentation, request, strlen(request));
+    free(request);
+    return written;
 }
 
 - (BOOL)writeCancel
 {
-    return [@"stop\n" writeToFile:[_path stringByAppendingString:@".cancel"] atomically:YES
-        encoding:NSUTF8StringEncoding error:NULL];
+    NSString *path = [_path stringByAppendingString:@".cancel"];
+    const char stop[] = "stop\n";
+    return xui_write_file_atomic(path.fileSystemRepresentation, stop, sizeof(stop) - 1);
 }
 
 - (unsigned)selectedProfile
@@ -1345,8 +1347,8 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     xui_text_layout transcriptLayout = xui_metal_text_layout(_renderer);
     if (!xui_tree_set_text_layout(_ui, _view.transcript, &transcriptLayout)) return NO;
     NSString *wrap = [_path stringByAppendingString:@".wrap"];
-    if (![@"user-bubbles\nmarkdown-blocks\n" writeToFile:wrap atomically:YES
-        encoding:NSUTF8StringEncoding error:NULL]) return NO;
+    const char capabilities[] = "user-bubbles\nmarkdown-blocks\n";
+    if (!xui_write_file_atomic(wrap.fileSystemRepresentation, capabilities, sizeof(capabilities) - 1)) return NO;
 
     NSRect frame = NSMakeRect(0, 0, 1050, 610);
     _window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled |
