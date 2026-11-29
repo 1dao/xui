@@ -63,7 +63,7 @@ ifeq ($(OS),Windows_NT)
     WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_native.o
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX).exe
     TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
-    DEMO_WIN32_OBJECTS := $(OBJ_DIR)/win32.o $(OBJ_DIR)/win32_inspector.o $(OBJ_DIR)/win32_settings.o $(OBJ_DIR)/win32_workspace.o
+    DEMO_WIN32_OBJECTS := $(OBJ_DIR)/win32.o $(OBJ_DIR)/win32_host.o $(OBJ_DIR)/win32_inspector.o $(OBJ_DIR)/win32_settings.o $(OBJ_DIR)/win32_workspace.o
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(WIN32_OBJECTS)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe

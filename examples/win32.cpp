@@ -2,7 +2,7 @@
 #include "chat_history.h"
 #include "ui.h"
 #include "utils.h"
-#include "win32_chat.h"
+#include "win32_host.h"
 #include "win32_inspector.h"
 #include "win32_settings.h"
 #include "win32_workspace.h"
@@ -39,7 +39,6 @@
 
 namespace {
 
-constexpr wchar_t window_class[] = L"xui.demo";
 constexpr int popup_radius = 6;
 constexpr UINT focus_composer_message = WM_APP + 1;
 constexpr UINT pick_workspace_message = WM_APP + 2;
@@ -79,18 +78,6 @@ struct OwnedBytes {
     char* data;
     size_t size;
 };
-
-xui_file_result load_chat_layout(OwnedBytes* data)
-{
-    wchar_t executable[32768];
-    const DWORD length = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
-    verify(length && length < std::size(executable), "Could not locate chat.layout.json");
-    constexpr wchar_t layout_name[] = L"chat.layout.json";
-    const size_t parent = xui_win32_path_name(executable) - executable;
-    verify(parent && parent + std::size(layout_name) <= std::size(executable), "Could not locate chat.layout.json");
-    std::memcpy(executable + parent, layout_name, sizeof(layout_name));
-    return xui_read_file(executable, XUI_LAYOUT_MAX_BYTES, &data->data, &data->size);
-}
 
 struct Pixels {
     UINT width;
@@ -217,60 +204,17 @@ struct FormResults {
     }
 };
 
-struct EmbeddedChat {
-    ByteView catalog, layout;
-    xui_chat_settings_fn settings;
-    void* context;
-};
-
 class Demo {
 public:
-    explicit Demo(bool self_test, std::wstring history_path = {}, bool chat_test = false,
-        INTERNET_PORT settings_port = 0, const EmbeddedChat* embedded = nullptr)
-        : self_test_(self_test), chat_test_(chat_test), embedded_(embedded != nullptr),
-          history_path_(std::move(history_path)), settings_port_(settings_port),
-          settings_(embedded ? embedded->settings : nullptr), settings_context_(embedded ? embedded->context : nullptr),
-          ui_(xui_create(background), xui_destroy)
+    explicit Demo(const xui_win32_demo_config& config)
+        : self_test_(config.self_test), chat_test_(config.conversation_test), embedded_(config.embedded),
+          paths_(config.paths), settings_port_(config.settings_port), settings_(config.settings),
+          settings_context_(config.settings_context), ui_(xui_create(background), xui_destroy)
     {
         if (!ui_ || !input_) throw std::bad_alloc();
         if (is_chat()) {
-            if (settings_port_) {
-                auto filename = std::wstring_view(xui_win32_path_name(history_path_.c_str()));
-                const auto extension = filename.find_last_of(L'.');
-                if (extension != std::wstring_view::npos && extension) filename = filename.substr(0, extension);
-                constexpr std::wstring_view prefix = L"xui-history-";
-                verify(filename.find(prefix) == 0, "Invalid xui settings route");
-                settings_route_ = L"/xui/" + std::wstring(filename.substr(prefix.size()));
-            }
-            if (!embedded_) {
-                history_stop_path_ = history_path_;
-                history_stop_path_ += L".stop";
-                history_selection_path_ = history_path_;
-                history_selection_path_ += L".select";
-                history_preview_path_ = history_path_;
-                history_preview_path_ += L".preview";
-                history_stream_path_ = history_path_;
-                history_stream_path_ += L".stream";
-                history_cancel_path_ = history_path_;
-                history_cancel_path_ += L".cancel";
-                history_wrap_path_ = history_path_;
-                history_wrap_path_ += L".wrap";
-            }
-            OwnedBytes file_catalog{}, file_layout{};
-            OwnedText catalog_owner(nullptr, std::free), layout_owner(nullptr, std::free);
-            if (!embedded) {
-                verify(xui_read_file(history_path_.c_str(), SIZE_MAX, &file_catalog.data, &file_catalog.size) == XUI_FILE_OK,
-                    "Could not read the Codua history");
-                catalog_owner.reset(file_catalog.data);
-                const auto loaded = load_chat_layout(&file_layout);
-                layout_owner.reset(file_layout.data);
-                verify(loaded == XUI_FILE_OK && file_layout.size,
-                    "Missing or invalid chat.layout.json beside xui_demo.exe");
-            }
-            const ByteView bytes = embedded ? embedded->catalog : ByteView{file_catalog.data, file_catalog.size};
-            const ByteView layout = embedded ? embedded->layout : ByteView{file_layout.data, file_layout.size};
             ChatPacket decoded;
-            verify(codua_chat_decode_catalog(bytes.data, bytes.size, &decoded.value) == CODUA_CHAT_PACKET_OK,
+            verify(codua_chat_decode_catalog(config.catalog, config.catalog_size, &decoded.value) == CODUA_CHAT_PACKET_OK,
                 "Invalid Codua history");
             replace_history(*codua_chat_packet_catalog(decoded.value));
             xui_layout_error layout_error{};
@@ -283,7 +227,7 @@ public:
                 [](void* context, const xui_layout_event* event) noexcept {
                     auto& app = *static_cast<Demo*>(context);
                     if (event->type == XUI_ACTION_CLICK) {
-                        PostMessageW(app.window_, pick_workspace_message, 0, 0);
+                        PostMessageW(app.host_.window, pick_workspace_message, 0, 0);
                         return;
                     }
                     const std::string_view row(event->node_id);
@@ -294,7 +238,7 @@ public:
                 },
                 this,
             };
-            const bool built = codua_chat_build(&chat_, ui_.get(), &events, layout.data, layout.size,
+            const bool built = codua_chat_build(&chat_, ui_.get(), &events, config.layout, config.layout_size,
                 &layout_error);
             if (!built && layout_error.message[0]) {
                 std::string location = "chat.layout.json";
@@ -369,55 +313,49 @@ public:
 
     ~Demo()
     {
-        if (window_) {
-            DestroyWindow(window_);
-        }
+        xui_win32_host_close(&host_);
         if (controls_font_) DeleteObject(controls_font_);
         if (inspector_font_) DeleteObject(inspector_font_);
         if (workspace_images_) ImageList_Destroy(workspace_images_);
         if (field_brush_) DeleteObject(field_brush_);
         if (search_brush_) DeleteObject(search_brush_);
-        if (!history_wrap_path_.empty()) DeleteFileW(history_wrap_path_.c_str());
-        if (instance_) UnregisterClassW(window_class, instance_);
-        renderer_.reset();
-        if (swap_chain_) swap_chain_->Release();
-        clear_request();
+        if (paths_) DeleteFileW(paths_->wrap);
         std::free(last_stream_.data);
     }
 
     void initialize(HINSTANCE instance)
     {
-        WNDCLASSW window_info{};
-        window_info.style = CS_DBLCLKS;
-        window_info.hInstance = instance;
-        window_info.lpszClassName = window_class;
-        window_info.lpfnWndProc = window_proc;
-        window_info.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-        verify(RegisterClassW(&window_info) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS, "RegisterClassW failed");
-        instance_ = instance;
-
         const bool history = is_chat();
+        host_.embedded = embedded_;
+        host_.history = history;
+        host_.self_test = self_test_;
+        host_.context = this;
+        host_.dispatch = [](void* context, UINT message, WPARAM wparam, LPARAM lparam,
+                LRESULT* result, xui_chat_error* error) noexcept {
+            try {
+                *result = static_cast<Demo*>(context)->handle_message(message, wparam, lparam);
+                return true;
+            } catch (const std::exception& failure) {
+                std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
+                return false;
+            }
+        };
+        host_.shortcut = [](void* context, const MSG* message, bool* handled, xui_chat_error* error) noexcept {
+            try {
+                *handled = static_cast<Demo*>(context)->dispatch_chat_shortcut(*message);
+                return true;
+            } catch (const std::exception& failure) {
+                std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
+                return false;
+            }
+        };
         for (size_t i = 0; i < CODUA_THEME_COUNT; ++i) {
             palette_overrides_[i] = history && !self_test_ ?
                 xui_win32_load_palette(static_cast<codua_chat_theme>(i), nullptr) : xui_win32_palette_default();
         }
         if (history && !self_test_) theme_ = xui_win32_load_chat_theme();
-        const DWORD style = WS_OVERLAPPEDWINDOW | (history ? WS_CLIPCHILDREN : 0);
-        const UINT dpi = GetDpiForSystem();
-        RECT size{0, 0, MulDiv(history ? 1200 : 672, dpi, 96),
-            MulDiv(history ? 876 : 304, dpi, 96)};
-        if (history) {
-            RECT work{};
-            if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
-                size.right = std::min(size.right, work.right - work.left);
-                size.bottom = std::min(size.bottom, work.bottom - work.top);
-            }
-        } else {
-            verify(AdjustWindowRectExForDpi(&size, style, FALSE, 0, dpi), "AdjustWindowRectExForDpi failed");
-        }
-        verify(CreateWindowExW(0, window_class, history ? L"Codua 历史会话" : L"xui", style, CW_USEDEFAULT, CW_USEDEFAULT,
-            size.right - size.left, size.bottom - size.top, nullptr, nullptr, instance, this) != nullptr,
-            "CreateWindowExW failed");
+        xui_chat_error error{};
+        verify(xui_win32_host_open(&host_, instance, &error), error.message);
         if (history) {
             apply_chat_theme(theme_);
             const auto* specs = codua_chat_controls();
@@ -426,8 +364,8 @@ public:
             }
             create_inspector_controls(instance);
             set_workspace(nullptr);
-            verify(update_controls_font(GetDpiForWindow(window_)), "Could not set the chat control font");
-            verify(xui_win32_create_tooltip(window_, controls_[CODUA_ACTIONS], instance, L"会话操作") != nullptr,
+            verify(update_controls_font(GetDpiForWindow(host_.window)), "Could not set the chat control font");
+            verify(xui_win32_create_tooltip(host_.window, controls_[CODUA_ACTIONS], instance, L"会话操作") != nullptr,
                 "Could not create the conversation actions tooltip");
             const auto& colors = colors_;
             editor_scrollbar_.reset(xui_win32_edit_scrollbar_create(controls_[CODUA_EDITOR], instance,
@@ -442,80 +380,42 @@ public:
             sync_model_tab();
             layout_composer();
             sync_chat_controls();
-            verify(SetTimer(window_, 1, 80, nullptr) != 0, "Could not monitor the Codua history window");
+            verify(SetTimer(host_.window, 1, 80, nullptr) != 0, "Could not monitor the Codua history window");
         }
 
-        ID3D11Device* device = nullptr;
-        ID3D11DeviceContext* context = nullptr;
-        IDXGIDevice* dxgi_device = nullptr;
-        check(xui_d3d11_create_window_swap_chain(window_, history, &device,
-            &context, &dxgi_device, &swap_chain_),
-            "Create D3D11 window surface");
-        xui_d3d11_renderer* renderer = nullptr;
-        const HRESULT render_status = xui_d3d11_create(dxgi_device, &renderer);
-        dxgi_device->Release();
-        context->Release();
-        device->Release();
-        check(render_status, "Initialize Direct2D and DirectWrite");
-        renderer_.reset(renderer);
-        if (history) {
-            check(xui_d3d11_set_han_fallback(renderer, L"Noto Sans SC"), "Set the chat's Chinese font fallback");
-        }
+        verify(xui_win32_host_open_graphics(&host_, &error), error.message);
         if (session_) {
-            const auto layout = xui_d3d11_wrapped_text_layout(renderer_.get());
+            const auto layout = xui_d3d11_wrapped_text_layout(host_.renderer);
             verify(xui_tree_set_text_layout(ui_.get(), chat_.transcript, &layout),
                 "Could not enable transcript wrapping and selection");
             if (!embedded_) {
                 constexpr char capabilities[] = "user-bubbles\nmarkdown-blocks\n";
-                verify(xui_write_file_atomic(history_wrap_path_.c_str(), capabilities, sizeof(capabilities) - 1),
+                verify(xui_write_file_atomic(paths_->wrap, capabilities, sizeof(capabilities) - 1),
                     "Could not advertise transcript wrapping support");
             }
         }
     }
 
-    void show()
-    {
-        SetWindowPos(window_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW);
-    }
-    bool closed() const { return !window_; }
-    bool test_passed() const { return test_passed_; }
-    ByteView pending_request() const { return {pending_request_.data, pending_request_.size}; }
-    void clear_request()
-    {
-        std::free(pending_request_.data);
-        pending_request_ = {};
-    }
-    bool take_cancel() { return std::exchange(cancel_requested_, false); }
+    xui_win32_host* native_host() { return &host_; }
+    const xui_win32_host* native_host() const { return &host_; }
 
-    void step()
+    HWND popup() const
     {
         COMBOBOXINFO models{};
         models.cbSize = sizeof(models);
-        const auto combo = controls_[CODUA_MODELS];
-        const HWND popup = combo && GetComboBoxInfo(combo, &models) ? models.hwndList : nullptr;
-        xui_win32_step_messages(window_, popup, [](void* context, const MSG* message) {
-            return static_cast<Demo*>(context)->dispatch_chat_shortcut(*message);
-        }, this);
-        if (window_failed_) throw std::runtime_error(window_error_);
+        const HWND combo = controls_[CODUA_MODELS];
+        return combo && GetComboBoxInfo(combo, &models) ? models.hwndList : nullptr;
+    }
+
+    void step()
+    {
+        xui_chat_error error{};
+        verify(xui_win32_host_step(&host_, popup(), &error), error.message);
     }
 
     bool push_preview(ByteView bytes, bool streaming)
     {
         return apply_preview(bytes, streaming, nullptr);
-    }
-
-    int run(int show)
-    {
-        ShowWindow(window_, show);
-        MSG message{};
-        BOOL result;
-        while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
-            if (dispatch_chat_shortcut(message)) continue;
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-        verify(result != -1, "GetMessageW failed");
-        return static_cast<int>(message.wParam);
     }
 
     void run_self_test()
@@ -526,8 +426,8 @@ public:
         const NativeText normalized(xui_win32_copy_crlf(lines, std::size(lines) - 1, &normalized_length), std::free);
         verify(normalized && std::wstring_view(normalized.get(), normalized_length) == L"中文\r\n\r\n第二行\r\n最后一行\r",
             "Native text must preserve Unicode and existing CRLF while expanding bare LF");
-        verify(xui_win32_pick_path(window_, nullptr, nullptr, false, nullptr) == E_POINTER &&
-            !xui_win32_write_clipboard(window_, nullptr), "Native services must reject missing arguments");
+        verify(xui_win32_pick_path(host_.window, nullptr, nullptr, false, nullptr) == E_POINTER &&
+            !xui_win32_write_clipboard(host_.window, nullptr), "Native services must reject missing arguments");
         constexpr xui_point button{48, 136};
         constexpr xui_point outside{16, 12};
         const auto clip = checked_widget(xui_add_panel(ui_.get(), XUI_ROOT, {30, 218, 24, 24}, {24, 64, 31, 255}));
@@ -571,13 +471,13 @@ public:
         verify(counter_changed, "The updated counter did not reach the render target");
 
         RECT size{};
-        GetWindowRect(window_, &size);
-        verify(SetWindowPos(window_, nullptr, 0, 0, size.right - size.left + 48, size.bottom - size.top,
+        GetWindowRect(host_.window, &size);
+        verify(SetWindowPos(host_.window, nullptr, 0, 0, size.right - size.left + 48, size.bottom - size.top,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE), "Resize test window");
         const auto resized = capture();
         verify(resized.width == before.width + 48 && resized.rgb_at(button) == rgb(button_style.hover),
             "Drawing did not survive swap chain resize");
-        check(swap_chain_->Present(0, 0), "Present resized swap chain");
+        check(xui_win32_host_present(&host_, 0), "Present resized swap chain");
         verify_swap_target_retry();
         run_tree_self_test();
         run_input_self_test();
@@ -592,14 +492,14 @@ public:
         const auto create = [&] {
             return CreateWindowExW(0, L"COMBOBOX", nullptr,
                 WS_CHILD | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS,
-                10, 10, 120, 100, window_, nullptr, GetModuleHandleW(nullptr), nullptr);
+                10, 10, 120, 100, host_.window, nullptr, GetModuleHandleW(nullptr), nullptr);
         };
         const HWND first = create(), second = create();
         verify(first && second, "Could not create combo boxes for the test");
-        const HDC screen = GetDC(window_);
+        const HDC screen = GetDC(host_.window);
         const HDC dc = CreateCompatibleDC(screen);
         const HBITMAP bitmap = CreateCompatibleBitmap(screen, 80, 30);
-        ReleaseDC(window_, screen);
+        ReleaseDC(host_.window, screen);
         verify(dc && bitmap, "Could not create a combo box drawing surface");
         const auto previous = SelectObject(dc, bitmap);
         DRAWITEMSTRUCT row{};
@@ -642,7 +542,7 @@ public:
         const auto form = settings_dialog(L"xui form self-test", fields, std::size(fields));
         const auto style = xui_win32_settings_form_style(codua_chat_colors(CODUA_THEME_LIGHT));
         constexpr UINT_PTR timer = 19;
-        verify(SetTimer(window_, timer, USER_TIMER_MINIMUM, [](HWND owner, UINT, UINT_PTR id, DWORD) {
+        verify(SetTimer(host_.window, timer, USER_TIMER_MINIMUM, [](HWND owner, UINT, UINT_PTR id, DWORD) {
             const auto dialog = GetLastActivePopup(owner);
             if (dialog == owner) return;
             KillTimer(owner, id);
@@ -654,8 +554,8 @@ public:
                 std::wstring_view(value) == L"第一行\r\n第二行" && SetWindowTextW(edit, L"更新");
             SendMessageW(dialog, WM_COMMAND, valid ? IDOK : IDCANCEL, 0);
         }) != 0, "Could not time the native form test");
-        const auto result = xui_win32_form_show(window_, &form, &style);
-        KillTimer(window_, timer);
+        const auto result = xui_win32_form_show(host_.window, &form, &style);
+        KillTimer(host_.window, timer);
         verify(result == IDOK && fields[0].result && std::wstring_view(fields[0].result) == L"更新" &&
             !fields[1].result && !fields[0].control && !fields[1].control,
             "A native form must return editable Unicode text and release its control handles");
@@ -669,13 +569,13 @@ public:
         const auto panel = checked_widget(xui_add_panel(layout.get(), XUI_ROOT, {10, 12, 20, 24}, background));
         const auto slot = checked_widget(xui_add_panel(layout.get(), panel, {5, 6, 25, 30}, background));
         const auto input = CreateWindowExW(0, L"EDIT", L"", WS_CHILD, 0, 0, 0, 0,
-            window_, nullptr, GetModuleHandleW(nullptr), nullptr);
+            host_.window, nullptr, GetModuleHandleW(nullptr), nullptr);
         verify(input != nullptr, "Could not create an edit control for the layout slot");
         const auto focused = GetFocus();
         verify(xui_win32_sync_slot(input, layout.get(), slot, 144), "Could not sync a visible slot");
         RECT bounds{};
         verify(GetWindowRect(input, &bounds), "Could not read the native control bounds");
-        MapWindowPoints(nullptr, window_, reinterpret_cast<POINT*>(&bounds), 2);
+        MapWindowPoints(nullptr, host_.window, reinterpret_cast<POINT*>(&bounds), 2);
         verify(bounds.left == 23 && bounds.top == 27 && bounds.right == 46 && bounds.bottom == 54,
             "Native slot must apply clipping and DPI scaling");
         verify((GetWindowLongW(input, GWL_STYLE) & WS_VISIBLE) && GetFocus() == focused,
@@ -692,8 +592,8 @@ public:
     void start_history_self_test()
     {
         DXGI_SWAP_CHAIN_DESC1 desc{};
-        check(swap_chain_->GetDesc1(&desc), "Get chat swap chain description");
-        verify(desc.SwapEffect == DXGI_SWAP_EFFECT_DISCARD && (GetWindowLongW(window_, GWL_STYLE) & WS_CLIPCHILDREN),
+        check(xui_win32_host_describe_swap_chain(&host_, &desc), "Get chat swap chain description");
+        verify(desc.SwapEffect == DXGI_SWAP_EFFECT_DISCARD && (GetWindowLongW(host_.window, GWL_STYLE) & WS_CLIPCHILDREN),
             "Chat rendering must preserve native child controls");
         verify(IsWindowEnabled(controls_[CODUA_EDITOR]) && IsWindowEnabled(controls_[CODUA_SEND]),
             "New chats must allow typing and sending before opening history");
@@ -784,38 +684,32 @@ public:
         verify(*codua_chat_get_state(session_.get()).pending_id, "History window did not request a conversation");
     }
 
-    int run_history_self_test()
-    {
-        start_history_self_test();
-        return run(SW_HIDE);
-    }
-
 private:
-    bool is_chat() const { return embedded_ || !history_path_.empty(); }
+    bool is_chat() const { return embedded_ || paths_; }
 
     SettingsReply settings_request(std::initializer_list<const wchar_t*> fields)
     {
         SettingsReply reply;
-        xui_win32_settings_request(settings_port_, settings_route_.c_str(),
+        xui_win32_settings_request(settings_port_, paths_ ? paths_->route : L"",
             embedded_ ? settings_ : nullptr, settings_context_, fields.begin(), fields.size(), &reply.value);
         return reply;
     }
 
     bool request_cancel()
     {
-        if (embedded_) { cancel_requested_ = true; return true; }
-        return xui_write_file_atomic(history_cancel_path_.c_str(), nullptr, 0);
+        if (embedded_) { host_.cancel_requested = true; return true; }
+        return xui_write_file_atomic(paths_->cancel, nullptr, 0);
     }
 
     bool cancel_pending() const
     {
-        return embedded_ ? cancel_requested_ : GetFileAttributesW(history_cancel_path_.c_str()) != INVALID_FILE_ATTRIBUTES;
+        return embedded_ ? host_.cancel_requested : GetFileAttributesW(paths_->cancel) != INVALID_FILE_ATTRIBUTES;
     }
 
     bool dispatch_chat_shortcut(const MSG& message)
     {
         if (!session_ || message.message != WM_KEYDOWN || !message.hwnd ||
-            message.hwnd == ime_editor_ || (message.hwnd != window_ && !IsChild(window_, message.hwnd))) return false;
+            message.hwnd == ime_editor_ || (message.hwnd != host_.window && !IsChild(host_.window, message.hwnd))) return false;
         if (message.wParam == VK_F5 && inspector_ == XUI_INSPECTOR_WORKSPACE) {
             if (!(message.lParam & (1L << 30))) refresh_workspace();
             return true;
@@ -871,31 +765,6 @@ private:
         return result;
     }
 
-    static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
-    {
-        if (message == WM_NCCREATE) {
-            const auto* create = reinterpret_cast<CREATESTRUCTW*>(lparam);
-            auto* app = static_cast<Demo*>(create->lpCreateParams);
-            app->window_ = window;
-            SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
-        }
-        auto* app = reinterpret_cast<Demo*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-        if (app) {
-            try {
-                return app->handle_message(message, wparam, lparam);
-            } catch (const std::exception& error) {
-                app->window_failed_ = true;
-                if (app->embedded_) std::snprintf(app->window_error_, sizeof(app->window_error_), "%s", error.what());
-                else {
-                    app->report_error(error.what());
-                    PostQuitMessage(1);
-                }
-                return 0;
-            }
-        }
-        return DefWindowProcW(window, message, wparam, lparam);
-    }
-
     LRESULT handle_message(UINT message, WPARAM wparam, LPARAM lparam)
     {
         if (session_ && handle_history_splitter(message, wparam, lparam)) {
@@ -906,7 +775,7 @@ private:
         if (session_ && ((primary_down && !preserve_pointer_focus) ||
             (message == WM_PARENTNOTIFY && LOWORD(wparam) == WM_LBUTTONDOWN))) clear_transcript_selection();
         LRESULT input_result = 0;
-        const bool handled = xui_win32_input_message(input_.get(), window_, message, wparam, lparam, preserve_pointer_focus,
+        const bool handled = xui_win32_input_message(input_.get(), host_.window, message, wparam, lparam, preserve_pointer_focus,
             [](void* context, const xui_input_event* event) noexcept -> unsigned {
                 auto& app = *static_cast<Demo*>(context);
                 try {
@@ -922,7 +791,7 @@ private:
         switch (message) {
         case WM_NCCALCSIZE:
             if (session_) {
-                if (IsZoomed(window_)) {
+                if (IsZoomed(host_.window)) {
                     MONITORINFO monitor{};
                     monitor.cbSize = sizeof(monitor);
                     auto& rect = wparam ? reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam)->rgrc[0] :
@@ -933,10 +802,10 @@ private:
                 }
                 return 0;
             }
-            return DefWindowProcW(window_, message, wparam, lparam);
+            return DefWindowProcW(host_.window, message, wparam, lparam);
         case WM_NCHITTEST:
             if (session_) return classic_hit_test(lparam);
-            return DefWindowProcW(window_, message, wparam, lparam);
+            return DefWindowProcW(host_.window, message, wparam, lparam);
         case WM_ENTERIDLE:
             if (wparam == MSGF_MENU && test_rounded_menu_) {
                 const HWND popup = reinterpret_cast<HWND>(lparam);
@@ -950,7 +819,7 @@ private:
                 EndMenu();
                 return 0;
             }
-            return DefWindowProcW(window_, message, wparam, lparam);
+            return DefWindowProcW(host_.window, message, wparam, lparam);
         case WM_ERASEBKGND:
             return 1;
         case WM_CTLCOLOREDIT:
@@ -966,27 +835,27 @@ private:
                 SetTextColor(dc, xui_win32_color(colors.theme.tree.text));
                 return reinterpret_cast<LRESULT>(search ? search_brush_ : field_brush_);
             }
-            return DefWindowProcW(window_, message, wparam, lparam);
+            return DefWindowProcW(host_.window, message, wparam, lparam);
         case WM_DRAWITEM: {
             const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lparam);
             if (xui_win32_paint_combo_item(&item) || (field_brush_ && paint_chat_control(item))) return TRUE;
-            return DefWindowProcW(window_, message, wparam, lparam);
+            return DefWindowProcW(host_.window, message, wparam, lparam);
         }
         case WM_MEASUREITEM: {
             auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);
             if (field_brush_ && item.CtlType == ODT_COMBOBOX) {
-                item.itemHeight = MulDiv(26, GetDpiForWindow(window_), 96);
+                item.itemHeight = MulDiv(26, GetDpiForWindow(host_.window), 96);
                 return TRUE;
             }
-            return DefWindowProcW(window_, message, wparam, lparam);
+            return DefWindowProcW(host_.window, message, wparam, lparam);
         }
         case WM_CONTEXTMENU:
-            if (reinterpret_cast<HWND>(wparam) == window_ && session_ &&
+            if (reinterpret_cast<HWND>(wparam) == host_.window && session_ &&
                 transcript_context_menu({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)})) return 0;
-            return DefWindowProcW(window_, message, wparam, lparam);
+            return DefWindowProcW(host_.window, message, wparam, lparam);
         case WM_SIZE:
             if (controls_[CODUA_EDITOR]) layout_composer();
-            InvalidateRect(window_, nullptr, FALSE);
+            InvalidateRect(host_.window, nullptr, FALSE);
             return 0;
         case focus_composer_message:
             if (IsWindowEnabled(controls_[CODUA_EDITOR])) SetFocus(controls_[CODUA_EDITOR]);
@@ -998,7 +867,7 @@ private:
             if (inspector_tree_ && reinterpret_cast<const NMHDR*>(lparam)->hwndFrom == inspector_tree_) {
                 return inspector_notification(*reinterpret_cast<NMHDR*>(lparam));
             }
-            return DefWindowProcW(window_, message, wparam, lparam);
+            return DefWindowProcW(host_.window, message, wparam, lparam);
         case WM_COMMAND:
             if (inspector_close_ && reinterpret_cast<HWND>(lparam) == inspector_close_ && HIWORD(wparam) == BN_CLICKED) {
                 set_inspector(XUI_INSPECTOR_CLOSED);
@@ -1047,15 +916,15 @@ private:
             }
             if (controls_[CODUA_RENAME_CANCEL] && reinterpret_cast<HWND>(lparam) == controls_[CODUA_RENAME_CANCEL] && HIWORD(wparam) == BN_CLICKED) {
                 show_rename(false);
-                InvalidateRect(window_, nullptr, FALSE);
+                InvalidateRect(host_.window, nullptr, FALSE);
                 return 0;
             }
-            return DefWindowProcW(window_, message, wparam, lparam);
+            return DefWindowProcW(host_.window, message, wparam, lparam);
         case WM_GETMINMAXINFO:
             if (!is_chat()) {
-                return DefWindowProcW(window_, message, wparam, lparam);
+                return DefWindowProcW(host_.window, message, wparam, lparam);
             }
-            if (const UINT dpi = GetDpiForWindow(window_)) {
+            if (const UINT dpi = GetDpiForWindow(host_.window)) {
                 auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
                 limits->ptMinTrackSize.x = MulDiv(800, dpi, 96);
                 limits->ptMinTrackSize.y = MulDiv(300, dpi, 96);
@@ -1064,18 +933,18 @@ private:
         case WM_DPICHANGED: {
             if (controls_font_) update_controls_font(HIWORD(wparam));
             const auto* suggested = reinterpret_cast<const RECT*>(lparam);
-            SetWindowPos(window_, nullptr, suggested->left, suggested->top,
+            SetWindowPos(host_.window, nullptr, suggested->left, suggested->top,
                 suggested->right - suggested->left, suggested->bottom - suggested->top,
                 SWP_NOACTIVATE | SWP_NOZORDER);
             if (controls_font_) layout_composer();
-            InvalidateRect(window_, nullptr, FALSE);
+            InvalidateRect(host_.window, nullptr, FALSE);
             return 0;
         }
         case WM_PAINT: {
             PAINTSTRUCT paint{};
-            BeginPaint(window_, &paint);
-            EndPaint(window_, &paint);
-            if (!window_failed_ && swap_chain_) draw_frame(true);
+            BeginPaint(host_.window, &paint);
+            EndPaint(host_.window, &paint);
+            if (!host_.failed && host_.swap_chain) draw_frame(true);
             return 0;
         }
         case WM_TIMER:
@@ -1085,9 +954,9 @@ private:
             }
             if (wparam == 1 && is_chat()) {
                 if (!embedded_) {
-                    if (GetFileAttributesW(history_path_.c_str()) == INVALID_FILE_ATTRIBUTES ||
-                        GetFileAttributesW(history_stop_path_.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                        PostMessageW(window_, WM_CLOSE, 0, 0);
+                    if (GetFileAttributesW(paths_->catalog) == INVALID_FILE_ATTRIBUTES ||
+                        GetFileAttributesW(paths_->stop) != INVALID_FILE_ATTRIBUTES) {
+                        PostMessageW(host_.window, WM_CLOSE, 0, 0);
                         return 0;
                     }
                     const auto state = codua_chat_get_state(session_.get());
@@ -1100,17 +969,11 @@ private:
             }
             return 0;
         case WM_DESTROY:
-            if (is_chat()) KillTimer(window_, 1);
+            if (is_chat()) KillTimer(host_.window, 1);
             if (!embedded_) PostQuitMessage(0);
             return 0;
-        case WM_NCDESTROY: {
-            const auto window = window_;
-            window_ = nullptr;
-            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-            return DefWindowProcW(window, message, wparam, lparam);
-        }
         default:
-            return DefWindowProcW(window_, message, wparam, lparam);
+            return DefWindowProcW(host_.window, message, wparam, lparam);
         }
     }
 
@@ -1118,10 +981,10 @@ private:
     {
         const auto result = xui_dispatch_input(ui_.get(), &event);
         if (auto error = std::exchange(widget_error_, {})) std::rethrow_exception(error);
-        if (result & XUI_INPUT_REDRAW) InvalidateRect(window_, nullptr, FALSE);
+        if (result & XUI_INPUT_REDRAW) InvalidateRect(host_.window, nullptr, FALSE);
         if (!(result & XUI_INPUT_HANDLED) && session_ && event.type == XUI_INPUT_KEY_DOWN &&
             event.data.key.code == XUI_KEY_ESCAPE) {
-            PostMessageW(window_, WM_CLOSE, 0, 0);
+            PostMessageW(host_.window, WM_CLOSE, 0, 0);
             return result | XUI_INPUT_HANDLED;
         }
         return result;
@@ -1136,7 +999,7 @@ private:
         if (xui_tree_copy_text(ui, chat_.transcript, selected.data(), selected.size()) != length) return false;
         selected.pop_back();
         if (chat_test_) test_copied_text_ = std::move(selected);
-        else if (!xui_win32_write_clipboard(window_, wide_text(selected.c_str()).get())) MessageBeep(MB_ICONWARNING);
+        else if (!xui_win32_write_clipboard(host_.window, wide_text(selected.c_str()).get())) MessageBeep(MB_ICONWARNING);
         return true;
     }
 
@@ -1145,7 +1008,7 @@ private:
         const auto ui = ui_.get();
         if (!xui_tree_copy_text(ui, chat_.transcript, nullptr, 0)) return;
         xui_tree_clear_text_selection(ui, chat_.transcript);
-        InvalidateRect(window_, nullptr, FALSE);
+        InvalidateRect(host_.window, nullptr, FALSE);
     }
 
     bool transcript_contains(POINT local) const
@@ -1165,10 +1028,10 @@ private:
             if (!xui_get_visible_bounds(ui_.get(), chat_.transcript_frame, &bounds)) return false;
             const float scale = window_dpi() / 96.0f;
             screen = {std::lround(bounds.x * scale), std::lround(bounds.y * scale)};
-            if (!ClientToScreen(window_, &screen)) return false;
+            if (!ClientToScreen(host_.window, &screen)) return false;
         } else {
             POINT local = screen;
-            if (!ScreenToClient(window_, &local) || !transcript_contains(local)) return false;
+            if (!ScreenToClient(host_.window, &local) || !transcript_contains(local)) return false;
         }
         if (!xui_tree_copy_text(ui_.get(), chat_.transcript, nullptr, 0)) return true;
         const auto command = show_chat_menu(screen, {{1, L"复制", false}});
@@ -1176,15 +1039,7 @@ private:
         return true;
     }
 
-    void report_error(const char* message) const
-    {
-        std::fprintf(stderr, "%s\n", message);
-        if (!self_test_ && !is_chat()) {
-            MessageBoxA(window_, message, "xui", MB_OK | MB_ICONERROR);
-        }
-    }
-
-    float window_dpi() const { return static_cast<float>(GetDpiForWindow(window_)); }
+    float window_dpi() const { return static_cast<float>(GetDpiForWindow(host_.window)); }
 
     bool handle_history_splitter(UINT message, WPARAM wparam, LPARAM position)
     {
@@ -1195,14 +1050,14 @@ private:
                 if (codua_chat_drag_history(&chat_, ui_.get(),
                     {GET_X_LPARAM(position) / scale, GET_Y_LPARAM(position) / scale})) {
                     layout_composer();
-                    InvalidateRect(window_, nullptr, FALSE);
+                    InvalidateRect(host_.window, nullptr, FALSE);
                 }
                 return true;
             }
             if (message == WM_LBUTTONUP || message == WM_CANCELMODE || message == WM_CAPTURECHANGED ||
                 message == WM_KILLFOCUS || (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE)) {
                 xui_splitter_cancel(&drag);
-                if (message != WM_CAPTURECHANGED && GetCapture() == window_) ReleaseCapture();
+                if (message != WM_CAPTURECHANGED && GetCapture() == host_.window) ReleaseCapture();
                 return message == WM_LBUTTONUP || message == WM_CAPTURECHANGED;
             }
         }
@@ -1211,7 +1066,7 @@ private:
         POINT point{GET_X_LPARAM(position), GET_Y_LPARAM(position)};
         if (message == WM_SETCURSOR) {
             if (LOWORD(position) != HTCLIENT || !GetCursorPos(&point)) return false;
-            ScreenToClient(window_, &point);
+            ScreenToClient(host_.window, &point);
         }
         const float scale = window_dpi() / 96.0f;
         const xui_point logical{point.x / scale, point.y / scale};
@@ -1222,8 +1077,8 @@ private:
                 if (!xui_splitter_hit(bounds, logical)) return false;
             } else {
                 if (!xui_splitter_begin(&drag, bounds, logical)) return false;
-                SetCapture(window_);
-                if (GetCapture() != window_) xui_splitter_cancel(&drag);
+                SetCapture(host_.window);
+                if (GetCapture() != host_.window) xui_splitter_cancel(&drag);
             }
         }
         SetCursor(LoadCursor(nullptr, IDC_SIZEWE));
@@ -1241,26 +1096,26 @@ private:
         GetWindowRect(controls_[CODUA_EDITOR], &editor_before);
         const xui_point press{splitter.x + splitter.width / 2, splitter.y + 20};
         send_pointer(WM_LBUTTONDOWN, press);
-        verify(GetCapture() == window_ && chat_.history_splitter.dragging, "The history divider must capture the mouse");
+        verify(GetCapture() == host_.window && chat_.history_splitter.dragging, "The history divider must capture the mouse");
         send_pointer(WM_MOUSEMOVE, {press.x + 45, press.y - 50});
         send_pointer(WM_LBUTTONUP, {press.x + 45, press.y - 50});
         GetWindowRect(controls_[CODUA_SEARCH], &search_after);
         GetWindowRect(controls_[CODUA_EDITOR], &editor_after);
-        verify(GetCapture() != window_ && !chat_.history_splitter.dragging &&
+        verify(GetCapture() != host_.window && !chat_.history_splitter.dragging &&
             codua_chat_history_splitter(&chat_, ui, &moved) && moved.x > splitter.x + 40 &&
             search_after.right > search_before.right && editor_after.left > editor_before.left,
             "Dragging history must move the divider and reflow native controls");
         send_pointer(WM_LBUTTONDOWN, {moved.x + moved.width / 2, press.y});
-        SendMessageW(window_, WM_CANCELMODE, 0, 0);
-        verify(GetCapture() != window_ && !chat_.history_splitter.dragging, "Cancel must release the divider capture");
+        SendMessageW(host_.window, WM_CANCELMODE, 0, 0);
+        verify(GetCapture() != host_.window && !chat_.history_splitter.dragging, "Cancel must release the divider capture");
         send_pointer(WM_LBUTTONDOWN, {moved.x + moved.width / 2, press.y});
-        SendMessageW(window_, WM_ACTIVATE, WA_INACTIVE, 0);
-        verify(GetCapture() != window_ && !chat_.history_splitter.dragging,
+        SendMessageW(host_.window, WM_ACTIVATE, WA_INACTIVE, 0);
+        verify(GetCapture() != host_.window && !chat_.history_splitter.dragging,
             "Deactivation must release the divider capture");
         send_pointer(WM_LBUTTONDOWN, {moved.x + moved.width / 2, press.y});
         sidebar_visible_ = false;
         layout_composer();
-        verify(GetCapture() != window_ && !chat_.history_splitter.dragging,
+        verify(GetCapture() != host_.window && !chat_.history_splitter.dragging,
             "Hiding the divider must release its capture");
         sidebar_visible_ = true;
         layout_composer();
@@ -1271,9 +1126,9 @@ private:
     void send_pointer(UINT message, xui_point position)
     {
         const float scale = window_dpi() / 96.0f;
-        SendMessageW(window_, message, 0,
+        SendMessageW(host_.window, message, 0,
             MAKELPARAM(std::lround(position.x * scale), std::lround(position.y * scale)));
-        verify(!window_failed_, "Window message failed");
+        verify(!host_.failed, "Window message failed");
     }
 
     void click(xui_point position)
@@ -1286,7 +1141,7 @@ private:
                         UINT alignment = TPM_LEFTALIGN)
     {
         const auto& colors = colors_;
-        return xui_win32_popup_menu_show(window_, controls_[CODUA_CLASSIC_MENU], screen, alignment,
+        return xui_win32_popup_menu_show(host_.window, controls_[CODUA_CLASSIC_MENU], screen, alignment,
             items.begin(), items.size(), {{popup_radius, colors.field, colors.outline},
                 colors.theme.tree.selected, colors.theme.tree.hover, colors.theme.tree.text});
     }
@@ -1294,11 +1149,11 @@ private:
     LRESULT classic_hit_test(LPARAM position) const
     {
         POINT point{GET_X_LPARAM(position), GET_Y_LPARAM(position)};
-        ScreenToClient(window_, &point);
+        ScreenToClient(host_.window, &point);
         RECT bounds{};
-        GetClientRect(window_, &bounds);
-        const int edge = MulDiv(6, GetDpiForWindow(window_), 96);
-        if (!IsZoomed(window_)) {
+        GetClientRect(host_.window, &bounds);
+        const int edge = MulDiv(6, GetDpiForWindow(host_.window), 96);
+        if (!IsZoomed(host_.window)) {
             const bool left = point.x < edge, right = point.x >= bounds.right - edge;
             if (point.y < edge) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
             if (point.y >= bounds.bottom - edge) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
@@ -1330,7 +1185,7 @@ private:
         verify(InitCommonControlsEx(&common), "Could not initialize the workspace tree");
         const auto create = [&](const wchar_t* kind, const wchar_t* caption, DWORD style) {
             HWND control = CreateWindowExW(0, kind, caption, WS_CHILD | style, 0, 0, 0, 0,
-                window_, nullptr, instance, nullptr);
+                host_.window, nullptr, instance, nullptr);
             verify(control != nullptr, "Could not create a workspace control");
             return control;
         };
@@ -1338,15 +1193,15 @@ private:
         inspector_description_ = create(L"STATIC", L"", SS_CENTERIMAGE | SS_PATHELLIPSIS);
         inspector_action_ = create(L"BUTTON", L"", WS_TABSTOP | BS_OWNERDRAW);
         inspector_close_ = create(L"BUTTON", L"×", WS_TABSTOP | BS_OWNERDRAW);
-        verify(xui_win32_create_tooltip(window_, inspector_close_, instance, L"关闭面板") != nullptr,
+        verify(xui_win32_create_tooltip(host_.window, inspector_close_, instance, L"关闭面板") != nullptr,
             "Could not create the inspector close tooltip");
         inspector_tree_ = create(WC_TREEVIEWW, L"", WS_TABSTOP | TVS_HASBUTTONS | TVS_LINESATROOT |
             TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_NOHSCROLL);
         TreeView_SetUnicodeFormat(inspector_tree_, TRUE);
         const xui_win32_inspector_config config{
-            window_, inspector_tree_, inspector_title_, inspector_description_, inspector_action_,
+            host_.window, inspector_tree_, inspector_title_, inspector_description_, inspector_action_,
             controls_[CODUA_MODELS], controls_[CODUA_CLASSIC_TAB], &colors_, settings_port_,
-            settings_route_.c_str(), embedded_ ? settings_ : nullptr, settings_context_,
+            paths_ ? paths_->route : L"", embedded_ ? settings_ : nullptr, settings_context_,
         };
         settings_inspector_.reset(xui_win32_inspector_create(&config));
         verify(settings_inspector_ != nullptr, "Could not create the settings inspector");
@@ -1410,14 +1265,14 @@ private:
     {
         if (!session_ || *codua_chat_get_state(session_.get()).pending_id) return;
         wchar_t* path = nullptr;
-        const HRESULT result = xui_win32_pick_path(window_, L"选择工作区目录", workspace_root_.get(), true, &path);
+        const HRESULT result = xui_win32_pick_path(host_.window, L"选择工作区目录", workspace_root_.get(), true, &path);
         const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> directory(path, CoTaskMemFree);
         if (result == S_FALSE) return;
         if (result == S_OK && directory) {
             chat_request(CODUA_CHAT_WORKSPACE, utf8_text(directory.get()).get());
         } else {
             xui_set_text(ui_.get(), chat_.activity, "无法打开目录选择器。");
-            InvalidateRect(window_, nullptr, FALSE);
+            InvalidateRect(host_.window, nullptr, FALSE);
         }
     }
 
@@ -1458,7 +1313,7 @@ private:
         SendMessageW(editor, EM_SETSEL, input_size, input_size);
         SendMessageW(editor, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(suffix.c_str()));
         // The tree control still processes the mouse click after NM_CLICK returns.
-        if (mouse) PostMessageW(window_, focus_composer_message, 0, 0);
+        if (mouse) PostMessageW(host_.window, focus_composer_message, 0, 0);
         else SetFocus(editor);
     }
 
@@ -1498,7 +1353,7 @@ private:
     {
         if (!IsWindowEnabled(controls_[CODUA_EDITOR])) return;
         wchar_t* path = nullptr;
-        const HRESULT result = xui_win32_pick_path(window_, nullptr, nullptr, false, &path);
+        const HRESULT result = xui_win32_pick_path(host_.window, nullptr, nullptr, false, &path);
         const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> filename(path, CoTaskMemFree);
         if (result != S_OK || !filename) return;
         const NativeText relative(xui_win32_workspace_relative(filename.get(), workspace_root_.get()), std::free);
@@ -1520,8 +1375,8 @@ private:
         xui_win32_inspector_reset_logs(settings_inspector_.get());
         layout_composer();
         if (inspector_ != XUI_INSPECTOR_CLOSED) refresh_inspector();
-        else SetFocus(IsWindowEnabled(controls_[CODUA_EDITOR]) ? controls_[CODUA_EDITOR] : window_);
-        RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        else SetFocus(IsWindowEnabled(controls_[CODUA_EDITOR]) ? controls_[CODUA_EDITOR] : host_.window);
+        RedrawWindow(host_.window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
     void refresh_inspector(bool from_button = false)
@@ -1540,15 +1395,15 @@ private:
         verify(xui_tree_expand_all(ui_.get(), chat_.history, !history_collapsed_),
             "Could not expand the chat history");
         SetWindowTextW(controls_[CODUA_CLASSIC_COLLAPSE], history_collapsed_ ? L"展开" : L"折叠");
-        InvalidateRect(window_, nullptr, FALSE);
+        InvalidateRect(host_.window, nullptr, FALSE);
     }
 
     void classic_settings()
     {
         RECT button{}, window{};
         GetWindowRect(controls_[CODUA_CLASSIC_MENU], &button);
-        GetWindowRect(window_, &window);
-        const auto command = show_chat_menu({window.right - MulDiv(4, GetDpiForWindow(window_), 96), button.bottom},
+        GetWindowRect(host_.window, &window);
+        const auto command = show_chat_menu({window.right - MulDiv(4, GetDpiForWindow(host_.window), 96), button.bottom},
             {{1, L"工作区文件", false}, {2, L"模型设置", false}, {3, L"工具与 MCP", false},
              {4, L"API 请求记录", false}, {5, L"外观设置", false}}, TPM_RIGHTALIGN);
         if (command == 1) {
@@ -1570,15 +1425,15 @@ private:
         if (control == controls_[CODUA_CLASSIC_SIDEBAR]) {
             sidebar_visible_ = !sidebar_visible_;
             layout_composer();
-            InvalidateRect(window_, nullptr, FALSE);
+            InvalidateRect(host_.window, nullptr, FALSE);
         } else if (control == controls_[CODUA_CLASSIC_MENU]) {
             classic_settings();
         } else if (control == controls_[CODUA_CLASSIC_MINIMIZE]) {
-            ShowWindow(window_, SW_MINIMIZE);
+            ShowWindow(host_.window, SW_MINIMIZE);
         } else if (control == controls_[CODUA_CLASSIC_MAXIMIZE]) {
-            ShowWindow(window_, IsZoomed(window_) ? SW_RESTORE : SW_MAXIMIZE);
+            ShowWindow(host_.window, IsZoomed(host_.window) ? SW_RESTORE : SW_MAXIMIZE);
         } else if (control == controls_[CODUA_CLASSIC_CLOSE]) {
-            PostMessageW(window_, WM_CLOSE, 0, 0);
+            PostMessageW(host_.window, WM_CLOSE, 0, 0);
         } else if (control == controls_[CODUA_CLASSIC_TAB]) {
             SetFocus(controls_[CODUA_MODELS]);
             SendMessageW(controls_[CODUA_MODELS], CB_SHOWDROPDOWN, TRUE, 0);
@@ -1714,7 +1569,7 @@ private:
         HWND control;
         if (window_type) {
             control = CreateWindowExW(0, window_type, label.get(), styles,
-                0, 0, 0, 0, window_, nullptr, instance, nullptr);
+                0, 0, 0, 0, host_.window, nullptr, instance, nullptr);
         } else {
             const auto name = wide_text(codua_chat_control_name(id));
             const auto placeholder = spec.placeholder ? wide_text(spec.placeholder) : NativeText(nullptr, std::free);
@@ -1722,7 +1577,7 @@ private:
                 xui_win32_edit_frame{colors_.background, colors_.field, colors_.outline};
             const xui_win32_edit_spec edit{name.get(), label.get(), placeholder.get(),
                 styles, 0, static_cast<UINT>(spec.text_limit), spec.kind == CODUA_FIELD ? &frame : nullptr};
-            control = xui_win32_edit_create(window_, instance, {}, &edit);
+            control = xui_win32_edit_create(host_.window, instance, {}, &edit);
         }
         verify(control, "Could not create a chat control");
         if (id == CODUA_CLASSIC_CLOSE) {
@@ -1779,8 +1634,8 @@ private:
     void layout_composer()
     {
         RECT client{};
-        GetClientRect(window_, &client);
-        const UINT dpi = GetDpiForWindow(window_);
+        GetClientRect(host_.window, &client);
+        const UINT dpi = GetDpiForWindow(host_.window);
         if (!dpi) return;
         layout_composer(client.right * 96.0f / dpi, client.bottom * 96.0f / dpi, dpi);
     }
@@ -1793,7 +1648,7 @@ private:
         const bool was_dragging = chat_.history_splitter.dragging;
         codua_chat_layout(&chat_, ui, width, height,
             welcome_visible_, history_visible(width), inspector_ != XUI_INSPECTOR_CLOSED);
-        if (was_dragging && !chat_.history_splitter.dragging && GetCapture() == window_) ReleaseCapture();
+        if (was_dragging && !chat_.history_splitter.dragging && GetCapture() == host_.window) ReleaseCapture();
         const auto pixel = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
         for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
             xui_rect box{};
@@ -1847,7 +1702,7 @@ private:
             state.current_id, search.length ? match : nullptr, &search);
         verify(!search.failed, "Could not decode a history label");
         verify(updated, "Could not refresh Codua history");
-        if (window_) InvalidateRect(window_, nullptr, FALSE);
+        if (host_.window) InvalidateRect(host_.window, nullptr, FALSE);
     }
 
     void apply_chat_theme(codua_chat_theme theme)
@@ -1883,10 +1738,10 @@ private:
         const auto caption = xui_win32_color(colors.background);
         const auto caption_text = xui_win32_color(colors.theme.tree.text);
         const auto border = xui_win32_color(colors.outline);
-        DwmSetWindowAttribute(window_, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
-        DwmSetWindowAttribute(window_, DWMWA_TEXT_COLOR, &caption_text, sizeof(caption_text));
-        DwmSetWindowAttribute(window_, DWMWA_BORDER_COLOR, &border, sizeof(border));
-        RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        DwmSetWindowAttribute(host_.window, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+        DwmSetWindowAttribute(host_.window, DWMWA_TEXT_COLOR, &caption_text, sizeof(caption_text));
+        DwmSetWindowAttribute(host_.window, DWMWA_BORDER_COLOR, &border, sizeof(border));
+        RedrawWindow(host_.window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
     void verify_chat_theme(const codua_chat_palette& colors)
@@ -1901,7 +1756,7 @@ private:
         const auto check_field = [&](HWND edit, xui_color expected) {
             const HDC dc = GetDC(edit);
             verify(dc != nullptr, "Could not inspect the edit colors");
-            const auto brush = reinterpret_cast<HBRUSH>(SendMessageW(window_, WM_CTLCOLOREDIT,
+            const auto brush = reinterpret_cast<HBRUSH>(SendMessageW(host_.window, WM_CTLCOLOREDIT,
                 reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(edit)));
             const auto text = GetTextColor(dc);
             const auto fill = GetBkColor(dc);
@@ -1952,9 +1807,9 @@ private:
             xui_win32_parse_palette_color(L"", &parsed) && parsed == XUI_WIN32_PALETTE_DEFAULT &&
             !xui_win32_parse_palette_color(L"#3456", &parsed) && !xui_win32_parse_palette_color(L"#12x456", &parsed),
             "Palette input must accept RGB colors or a blank default");
-        verify(xui_win32_edit_find(window_, L"search") == controls_[CODUA_SEARCH] &&
-            xui_win32_edit_find(window_, L"editor") == controls_[CODUA_EDITOR] &&
-            xui_win32_edit_find(window_, L"rename") == controls_[CODUA_RENAME],
+        verify(xui_win32_edit_find(host_.window, L"search") == controls_[CODUA_SEARCH] &&
+            xui_win32_edit_find(host_.window, L"editor") == controls_[CODUA_EDITOR] &&
+            xui_win32_edit_find(host_.window, L"rename") == controls_[CODUA_RENAME],
             "Chat edits must be created and found by their layout names");
         overrides.values[0] = 0x214365;
         overrides.values[2] = 0x123456;
@@ -1964,11 +1819,11 @@ private:
         const auto delete_key = [](const wchar_t* path) { RegDeleteKeyW(HKEY_CURRENT_USER, path); };
         const std::unique_ptr<const wchar_t, decltype(delete_key)> cleanup(key.c_str(), delete_key);
         const auto edit_palette = [&](UINT_PTR action) {
-            verify(SetTimer(window_, action, USER_TIMER_MINIMUM, [](HWND owner, UINT, UINT_PTR id, DWORD) {
+            verify(SetTimer(host_.window, action, USER_TIMER_MINIMUM, [](HWND owner, UINT, UINT_PTR id, DWORD) {
                 const HWND dialog = GetLastActivePopup(owner);
                 if (dialog == owner || !GetDlgItem(dialog, 100)) return;
                 KillTimer(owner, id);
-                const auto& app = *reinterpret_cast<const Demo*>(GetWindowLongPtrW(owner, GWLP_USERDATA));
+                const auto& app = *static_cast<const Demo*>(xui_win32_host_context(owner));
                 const auto edit = xui_win32_edit_find(dialog, xui_win32_palette_label(0));
                 if (edit != GetDlgItem(dialog, 100) ||
                         !named_edit_has_frame(edit, sidebar_edit_frame(app.colors_))) {
@@ -2002,7 +1857,7 @@ private:
                 SendMessageW(dialog, WM_COMMAND, previewed && id != 10 ? IDOK : IDCANCEL, 0);
             }) != 0, "Could not time the personal palette dialog test");
             edit_chat_palette(key.c_str());
-            KillTimer(window_, action);
+            KillTimer(host_.window, action);
         };
         const auto stored = [&](codua_chat_theme id, const xui_win32_palette& expected) {
             const auto actual = xui_win32_load_palette(id, key.c_str());
@@ -2041,13 +1896,13 @@ private:
         SendMessageW(combo, CB_SHOWDROPDOWN, TRUE, 0);
         RECT client{}, field{}, popup{};
         const bool opened = SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) &&
-            GetClientRect(window_, &client) && GetWindowRect(combo, &field) && GetWindowRect(info.hwndList, &popup);
+            GetClientRect(host_.window, &client) && GetWindowRect(combo, &field) && GetWindowRect(info.hwndList, &popup);
         const auto region = CreateRectRgn(0, 0, 0, 0);
         const bool rounded = region && GetWindowRgn(info.hwndList, region) == COMPLEXREGION &&
             !PtInRegion(region, 0, 0) && PtInRegion(region, (popup.right - popup.left) / 2, 0);
         if (region) DeleteObject(region);
         if (opened && rounded) verify_model_list_outline(info.hwndList, popup);
-        MapWindowPoints(window_, nullptr, reinterpret_cast<POINT*>(&client), 2);
+        MapWindowPoints(host_.window, nullptr, reinterpret_cast<POINT*>(&client), 2);
         SendMessageW(combo, CB_SHOWDROPDOWN, FALSE, 0);
         verify(rounded, "The classic model list must clip its outer corners");
         verify(opened && popup.bottom == field.top && popup.top >= client.top && popup.bottom <= client.bottom,
@@ -2095,17 +1950,17 @@ private:
         row.hwndItem = combo;
         row.hDC = dc;
         row.rcItem = {0, 0, width, height};
-        const bool painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const bool painted = SendMessageW(host_.window, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
         const auto corner = GetPixel(dc, MulDiv(3, dpi, 96), MulDiv(2, dpi, 96));
         const auto center = GetPixel(dc, width / 2, height / 2);
         row.CtlType = ODT_BUTTON;
         row.itemState = ODS_SELECTED | ODS_FOCUS;
         row.hwndItem = controls_[CODUA_CLASSIC_TAB];
-        const bool tab_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const bool tab_painted = SendMessageW(host_.window, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
         const auto tab_corner = GetPixel(dc, 0, 0);
         row.hwndItem = controls_[CODUA_ACTIONS];
         row.itemState = 0;
-        const bool actions_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const bool actions_painted = SendMessageW(host_.window, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
         const auto& colors = colors_;
         const int step = MulDiv(5, dpi, 96);
         const int dot_size = MulDiv(2, dpi, 96);
@@ -2117,19 +1972,19 @@ private:
         has_dots &= GetPixel(dc, width / 2 + dot_size - dot_size / 2, height / 2) == xui_win32_color(colors.background);
         const auto actions_idle_edge = GetPixel(dc, width / 2, 0);
         row.itemState = ODS_SELECTED;
-        const bool pressed_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const bool pressed_painted = SendMessageW(host_.window, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
         const auto actions_pressed_edge = GetPixel(dc, width / 2, 0);
         row.hwndItem = controls_[CODUA_CLASSIC_MENU];
-        const bool menu_pressed_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const bool menu_pressed_painted = SendMessageW(host_.window, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
         const auto menu_pressed_edge = GetPixel(dc, width / 2, 0);
 
         row.hwndItem = controls_[CODUA_CLASSIC_CLOSE];
         row.itemState = 0;
         SendMessageW(row.hwndItem, WM_MOUSEMOVE, 0, MAKELPARAM(1, 1));
-        const bool close_hover_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const bool close_hover_painted = SendMessageW(host_.window, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
         const auto close_hover_fill = GetPixel(dc, 0, 0);
         SendMessageW(row.hwndItem, WM_MOUSELEAVE, 0, 0);
-        const bool close_normal_painted = SendMessageW(window_, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
+        const bool close_normal_painted = SendMessageW(host_.window, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&row)) == TRUE;
         const auto close_normal_fill = GetPixel(dc, 0, 0);
         SelectObject(dc, previous);
         DeleteObject(bitmap);
@@ -2189,9 +2044,9 @@ private:
     {
         test_rounded_menu_ = true;
         rounded_menu_verified_ = false;
-        verify(SetTimer(window_, 2, 600, nullptr) != 0, "Could not time the chat menu test");
+        verify(SetTimer(host_.window, 2, 600, nullptr) != 0, "Could not time the chat menu test");
         open_menu();
-        KillTimer(window_, 2);
+        KillTimer(host_.window, 2);
         test_rounded_menu_ = false;
         verify(rounded_menu_verified_, "The chat menu must open with rounded corners");
     }
@@ -2207,7 +2062,7 @@ private:
                 return false;
             }
         };
-        verify(xui_win32_edit_palette(window_, theme_, registry_key, &style,
+        verify(xui_win32_edit_palette(host_.window, theme_, registry_key, &style,
             &palette_overrides_[theme_], apply, this), "Could not restore the chat theme");
     }
     void choose_chat_theme()
@@ -2250,7 +2105,7 @@ private:
             Demo* app;
             std::string id;
         } context{this, state.current_id};
-        xui_win32_confirm(window_, L"确定删除此会话？", [](void* data) {
+        xui_win32_confirm(host_.window, L"确定删除此会话？", [](void* data) {
             const auto& request = *static_cast<DeleteContext*>(data);
             auto& app = *request.app;
             const auto current = codua_chat_get_state(app.session_.get());
@@ -2309,7 +2164,7 @@ private:
         EnableWindow(controls_[CODUA_ACTIONS], !*state.pending_id &&
             codua_chat_history_flags(history_.get(), state.current_id) != 0);
         if (welcome_visible_ != show_welcome()) layout_composer();
-        InvalidateRect(window_, nullptr, FALSE);
+        InvalidateRect(host_.window, nullptr, FALSE);
     }
 
     bool show_welcome() const
@@ -2352,22 +2207,21 @@ private:
         if (!bytes) return false;
         const size_t size = std::strlen(bytes.get());
         if (embedded_) {
-            clear_request();
-            pending_request_ = {bytes.release(), size};
-            cancel_requested_ = false;
+            xui_win32_host_set_request(&host_, bytes.release(), size);
+            host_.cancel_requested = false;
             return true;
         }
-        DeleteFileW(history_cancel_path_.c_str());
-        return xui_write_file_atomic(history_selection_path_.c_str(), bytes.get(), size);
+        DeleteFileW(paths_->cancel);
+        return xui_write_file_atomic(paths_->selection, bytes.get(), size);
     }
 
     bool receive_history_preview(bool streaming)
     {
-        const auto& path = streaming ? history_stream_path_ : history_preview_path_;
+        const wchar_t* path = streaming ? paths_->stream : paths_->preview;
         OwnedBytes bytes{};
-        if (xui_read_file(path.c_str(), SIZE_MAX, &bytes.data, &bytes.size) != XUI_FILE_OK) return false;
+        if (xui_read_file(path, SIZE_MAX, &bytes.data, &bytes.size) != XUI_FILE_OK) return false;
         const OwnedText owner(bytes.data, std::free);
-        return apply_preview({bytes.data, bytes.size}, streaming, path.c_str());
+        return apply_preview({bytes.data, bytes.size}, streaming, path);
     }
 
     bool apply_preview(ByteView bytes, bool streaming, const wchar_t* path)
@@ -2391,7 +2245,7 @@ private:
         if (!streaming) {
             if (!embedded_) {
                 if (!DeleteFileW(path)) return false;
-                DeleteFileW(history_stream_path_.c_str());
+                DeleteFileW(paths_->stream);
             }
             std::free(last_stream_.data);
             last_stream_ = {};
@@ -2412,11 +2266,11 @@ private:
         if (streaming) {
             std::free(last_stream_.data);
             last_stream_ = {stream.release(), bytes.size};
-            InvalidateRect(window_, nullptr, FALSE);
+            InvalidateRect(host_.window, nullptr, FALSE);
             if (chat_test_ && !test_stream_seen_ &&
                     std::string_view(last_stream_.data, last_stream_.size).find("模拟流式片段") != std::string_view::npos) {
                 verify_markdown_preview(reply);
-                UpdateWindow(window_);
+                UpdateWindow(host_.window);
                 const auto log = settings_request({L"logs"});
                 verify(log.size() == 6 && std::wcscmp(log[1], L"pending") == 0 && std::wcscmp(log[2], L"2") == 0 && std::wcscmp(log[4], L"1") == 0,
                     "API requests must appear in newest-first order while streaming");
@@ -2438,7 +2292,7 @@ private:
         refresh_history_tree();
         if (inspector_ == XUI_INSPECTOR_TOOLS || inspector_ == XUI_INSPECTOR_LOGS) refresh_inspector();
         if (state.send == CODUA_CHAT_SEND_DISABLED && std::string_view(reply.resolved_id) == "new" &&
-            GetFocus() == window_) {
+            GetFocus() == host_.window) {
             SetFocus(controls_[CODUA_EDITOR]);
         }
         if (self_test_) {
@@ -2476,7 +2330,7 @@ private:
         xui_rect bounds{};
         verify(xui_get_visible_bounds(ui_.get(), chat_.transcript, &bounds), "Read transcript test viewport");
         const auto style = xui_get_theme(ui_.get()).tree;
-        const auto layout = xui_d3d11_wrapped_text_layout(renderer_.get());
+        const auto layout = xui_d3d11_wrapped_text_layout(host_.renderer);
         const auto& geometry = layout.geometry;
         const float width = bounds.width - 36;
         const auto row_height = [&](const char* text) {
@@ -2519,7 +2373,7 @@ private:
         send_pointer(WM_LBUTTONUP, end);
         verify(GetFocus() == editor && xui_focused_widget(ui_.get()) != chat_.transcript,
             "Selecting transcript text must leave focus in the editor");
-        verify_rounded_chat_menu([this] { SendMessageW(window_, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(window_), -1); });
+        verify_rounded_chat_menu([this] { SendMessageW(host_.window, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(host_.window), -1); });
         verify(test_editor_shortcut(XUI_MOD_CONTROL, 'C') && test_copied_text_ == expected,
             "The copy shortcut did not return the selected transcript text");
     }
@@ -2578,13 +2432,13 @@ private:
         key.hdr.hwndFrom = inspector_tree_;
         key.hdr.code = TVN_KEYDOWN;
         key.wVKey = VK_RETURN;
-        SendMessageW(window_, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&key));
+        SendMessageW(host_.window, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&key));
         verify(std::wcscmp(control_text(editor).get(), L"查阅 @\"工作区测试/测试 文件.txt\" ") == 0 && GetFocus() == editor,
             "The workspace reference must append to the input and focus it");
         SetFocus(inspector_tree_);
         activate_inspector_item(child, true);
         MSG deferred{};
-        verify(PeekMessageW(&deferred, window_, focus_composer_message, focus_composer_message, PM_REMOVE),
+        verify(PeekMessageW(&deferred, host_.window, focus_composer_message, focus_composer_message, PM_REMOVE),
             "Mouse activation must defer editor focus until the tree handles the click");
         DispatchMessageW(&deferred);
         verify(GetFocus() == editor, "Clicking a workspace file must return keyboard focus to the editor");
@@ -2606,7 +2460,7 @@ private:
             const auto background = GetPixel(surface, area.right - 8, area.bottom - 8);
             bool has_ink = false, has_color_fringes = false;
             bool has_folder_icon = false, file_has_folder_icon = false;
-            const int icon_width = MulDiv(XUI_FOLDER_ICON_WIDTH + 5, GetDpiForWindow(window_), 96);
+            const int icon_width = MulDiv(XUI_FOLDER_ICON_WIDTH + 5, GetDpiForWindow(host_.window), 96);
             const auto has_folder_fill = [&](const RECT& text) {
                 for (LONG y = text.top; y < text.bottom; ++y) {
                     for (LONG x = std::max(0L, text.left - icon_width); x < text.left; ++x) {
@@ -2655,7 +2509,7 @@ private:
     {
         static constexpr UINT_PTR default_answer = 3;
         const UINT_PTR timer = accept ? 4 : default_answer;
-        verify(SetTimer(window_, timer, USER_TIMER_MINIMUM, [](HWND owner, UINT, UINT_PTR id, DWORD) {
+        verify(SetTimer(host_.window, timer, USER_TIMER_MINIMUM, [](HWND owner, UINT, UINT_PTR id, DWORD) {
             const HWND dialog = GetLastActivePopup(owner);
             if (dialog == owner) return;
             const auto default_button = LOWORD(SendMessageW(dialog, DM_GETDEFID, 0, 0));
@@ -2664,7 +2518,7 @@ private:
             SendMessageW(dialog, WM_COMMAND, MAKEWPARAM(cancel ? IDCANCEL : IDOK, BN_CLICKED), 0);
         }) != 0, "Could not time the conversation deletion dialog test");
         confirm_history_delete();
-        KillTimer(window_, timer);
+        KillTimer(host_.window, timer);
     }
 
     void advance_test_tools()
@@ -2724,7 +2578,7 @@ private:
             const auto state = codua_chat_get_state(session_.get());
             if (test_chat_stage_ == 0) {
                 ++test_chat_stage_;
-                const UINT dpi = GetDpiForWindow(window_);
+                const UINT dpi = GetDpiForWindow(host_.window);
                 for (const UINT test_dpi : {96u, 120u, dpi}) {
                     verify(update_controls_font(test_dpi), "Could not update the chat control font");
                     for (const auto control : {CODUA_EDITOR, CODUA_SEARCH, CODUA_MODELS}) {
@@ -2836,7 +2690,7 @@ private:
                 apply_chat_theme(CODUA_THEME_DARK);
                 show_rename(true);
                 SetWindowTextW(controls_[CODUA_RENAME], L"重命名后的离线会话");
-                SendMessageW(window_, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_RENAME_SAVE]));
+                SendMessageW(host_.window, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(controls_[CODUA_RENAME_SAVE]));
                 return;
             }
             if (test_chat_stage_ == 2) {
@@ -2888,22 +2742,22 @@ private:
             }
             verify(text_pixels > 20, "Conversation text was not rendered");
         }
-        test_passed_ = true;
+        host_.test_passed = true;
         if (!embedded_) {
             std::puts("XUI_PREVIEW_READY");
             std::fflush(stdout);
         }
-        PostMessageW(window_, WM_CLOSE, 0, 0);
+        PostMessageW(host_.window, WM_CLOSE, 0, 0);
     }
 
     void send_wheel(xui_point position, int delta)
     {
         const float scale = window_dpi() / 96.0f;
         POINT point{std::lround(position.x * scale), std::lround(position.y * scale)};
-        verify(ClientToScreen(window_, &point), "Convert wheel coordinates");
-        SendMessageW(window_, WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<short>(delta)),
+        verify(ClientToScreen(host_.window, &point), "Convert wheel coordinates");
+        SendMessageW(host_.window, WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<short>(delta)),
             MAKELPARAM(point.x, point.y));
-        verify(!window_failed_, "Wheel message failed");
+        verify(!host_.failed, "Wheel message failed");
     }
 
     void run_tree_self_test()
@@ -2951,7 +2805,7 @@ private:
 
         const int selections_before_scroll = selections_;
         send_pointer(WM_LBUTTONDOWN, {626, 90});
-        verify(GetCapture() == window_, "Scrollbar did not capture the pointer");
+        verify(GetCapture() == host_.window, "Scrollbar did not capture the pointer");
         send_pointer(WM_MOUSEMOVE, {680, 320});
         send_pointer(WM_LBUTTONUP, {680, 320});
         verify(selections_ == selections_before_scroll, "Dragging the scrollbar selected a row");
@@ -2990,15 +2844,15 @@ private:
         constexpr xui_point first{48, 136}, second{240, 244};
         const int first_clicks = clicks_, second_clicks = selections_;
         send_pointer(WM_LBUTTONDOWN, first);
-        verify(GetCapture() == window_, "Win32 did not capture the press");
+        verify(GetCapture() == host_.window, "Win32 did not capture the press");
         send_pointer(WM_MOUSEMOVE, second);
         send_pointer(WM_LBUTTONUP, second);
-        verify(clicks_ == first_clicks && selections_ == second_clicks && GetCapture() != window_,
+        verify(clicks_ == first_clicks && selections_ == second_clicks && GetCapture() != host_.window,
             "Releasing over another button activated a button or kept capture");
         send_pointer(WM_LBUTTONDOWN, first);
-        SendMessageW(window_, WM_CANCELMODE, 0, 0);
+        SendMessageW(host_.window, WM_CANCELMODE, 0, 0);
         send_pointer(WM_LBUTTONUP, first);
-        verify(clicks_ == first_clicks && GetCapture() != window_, "Cancelled press activated a button");
+        verify(clicks_ == first_clicks && GetCapture() != host_.window, "Cancelled press activated a button");
         click(second);
         verify(selections_ == second_clicks + 1, "The other button did not accept a new click");
     }
@@ -3008,12 +2862,12 @@ private:
         click({440, 84});
         const int before = selections_;
         for (const WPARAM key : {VK_HOME, VK_RIGHT, VK_RIGHT, VK_RIGHT, VK_RETURN}) {
-            SendMessageW(window_, WM_KEYDOWN, key, 0);
-            SendMessageW(window_, WM_KEYUP, key, 0);
+            SendMessageW(host_.window, WM_KEYDOWN, key, 0);
+            SendMessageW(host_.window, WM_KEYUP, key, 0);
         }
         verify(selections_ == before + 1 && selected_node_ == "requirements",
             "Win32 keyboard events did not expand and select the tree row");
-        SendMessageW(window_, WM_KEYDOWN, VK_RETURN, 1L << 30);
+        SendMessageW(host_.window, WM_KEYDOWN, VK_RETURN, 1L << 30);
         verify(selections_ == before + 1, "Repeated Enter selected a tree row again");
 
         char committed[8]{};
@@ -3026,41 +2880,26 @@ private:
             if (length + used < 8) std::memcpy(output + used, event->data.text, length + 1);
             return true;
         }, committed) && xui_focus(ui, counter_), "Could not focus the UTF-8 input probe");
-        SendMessageW(window_, WM_CHAR, 0x4f60, 0);
-        SendMessageW(window_, WM_CHAR, 0xd83d, 0);
-        SendMessageW(window_, WM_CHAR, 0xde00, 0);
+        SendMessageW(host_.window, WM_CHAR, 0x4f60, 0);
+        SendMessageW(host_.window, WM_CHAR, 0xd83d, 0);
+        SendMessageW(host_.window, WM_CHAR, 0xde00, 0);
         verify(std::strcmp(committed, "你😀") == 0, "Committed Win32 Unicode text was not delivered as UTF-8");
         xui_set_input_handler(ui, counter_, nullptr, nullptr);
-        verify(!window_failed_, "A translated input message failed");
+        verify(!host_.failed, "A translated input message failed");
     }
 
     void verify_swap_target_retry()
     {
-        xui_d3d11_viewport viewport{};
-        verify(xui_d3d11_window_viewport(window_, &viewport), "Read the test window viewport");
-        const auto renderer = renderer_.get();
-        const auto chain = swap_chain_;
-        const auto width = viewport.pixel_width, height = viewport.pixel_height;
-        IDXGISurface* surface = nullptr;
-        check(chain->GetBuffer(0, IID_PPV_ARGS(&surface)), "Hold a reference to the back buffer");
-        const auto release = [](IDXGISurface* value) { value->Release(); };
-        std::unique_ptr<IDXGISurface, decltype(release)> held(surface, release);
-        verify(xui_d3d11_prepare_swap_target(renderer, chain, width, height, viewport.dpi + 24) == S_OK &&
-            xui_d3d11_prepare_swap_target(renderer, chain, width, height, viewport.dpi + 24) == S_FALSE,
-            "DPI changes should rebind the same buffer and cache the new DPI");
-        verify(FAILED(xui_d3d11_prepare_swap_target(renderer, chain, width + 8, height + 8, viewport.dpi)),
-            "Holding a back buffer should block resize");
-        held.reset();
-        check(xui_d3d11_prepare_swap_target(renderer, chain, width + 8, height + 8, viewport.dpi),
-            "Retry a swap chain resize after releasing the back buffer");
+        xui_chat_error error{};
+        verify(xui_win32_host_verify_swap_retry(&host_, &error), error.message);
         verify(draw_frame(false), "Restore the window's swap chain viewport");
     }
 
     bool draw_frame(bool present)
     {
         xui_d3d11_viewport viewport{};
-        if (!xui_d3d11_window_viewport(window_, &viewport)) return false;
-        const auto prepared = xui_d3d11_prepare_swap_target(renderer_.get(), swap_chain_,
+        if (!xui_d3d11_window_viewport(host_.window, &viewport)) return false;
+        const auto prepared = xui_d3d11_prepare_swap_target(host_.renderer, host_.swap_chain,
             viewport.pixel_width, viewport.pixel_height, viewport.dpi);
         check(prepared, "Prepare the D3D11 swap chain target");
         if (prepared == S_OK) {
@@ -3068,8 +2907,8 @@ private:
             if (!is_chat()) xui_resize(ui_.get(), viewport.logical_width, viewport.logical_height);
             else layout_composer(viewport.logical_width, viewport.logical_height, viewport.dpi);
         }
-        check(xui_d3d11_draw_swap_target(renderer_.get(), ui_.get()), "Draw xui frame");
-        if (present) check(swap_chain_->Present(1, 0), "Present D3D11 frame");
+        check(xui_d3d11_draw_swap_target(host_.renderer, ui_.get()), "Draw xui frame");
+        if (present) check(xui_win32_host_present(&host_, 1), "Present D3D11 frame");
         return true;
     }
 
@@ -3078,33 +2917,21 @@ private:
         verify(draw_frame(false), "Test window has an empty client area");
         UINT width, height;
         uint32_t* pixels;
-        check(xui_d3d11_readback(swap_chain_, &pixels, &width, &height), "Read rendered pixels");
+        check(xui_d3d11_readback(host_.swap_chain, &pixels, &width, &height), "Read rendered pixels");
         return {width, height, dpi_ / 96.0f, {pixels, std::free}};
     }
 
     bool self_test_;
     bool chat_test_;
     bool embedded_;
-    bool test_passed_ = false;
     int test_tools_phase_ = 0;
     ULONGLONG test_tools_deadline_ = 0;
     int test_chat_stage_ = 0;
     bool test_stream_seen_ = false;
-    std::wstring history_path_;
-    std::wstring history_stop_path_;
-    std::wstring history_selection_path_;
-    std::wstring history_preview_path_;
-    std::wstring history_stream_path_;
-    std::wstring history_cancel_path_;
-    std::wstring history_wrap_path_;
-    INTERNET_PORT settings_port_ = 0;
-    std::wstring settings_route_;
+    const xui_win32_history_paths* paths_;
+    INTERNET_PORT settings_port_;
     xui_chat_settings_fn settings_;
     void* settings_context_;
-    OwnedBytes pending_request_{};
-    bool cancel_requested_ = false;
-    HINSTANCE instance_ = nullptr;
-    char window_error_[256]{};
     std::unique_ptr<codua_chat_history, decltype(&codua_chat_history_destroy)> history_{
         nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
@@ -3148,8 +2975,7 @@ private:
     std::string test_copied_text_;
     std::unique_ptr<xui_win32_input, decltype(&xui_win32_input_destroy)> input_{
         xui_win32_input_create(), xui_win32_input_destroy};
-    bool window_failed_ = false;
-    HWND window_ = nullptr;
+    xui_win32_host host_{};
     float dpi_ = 0;
     int clicks_ = 0;
     int selections_ = 0;
@@ -3160,8 +2986,6 @@ private:
     std::unique_ptr<xui_ui, decltype(&xui_destroy)> ui_;
     std::unique_ptr<codua_chat_session, decltype(&codua_chat_session_destroy)> session_{
         nullptr, codua_chat_session_destroy};
-    IDXGISwapChain1* swap_chain_ = nullptr;
-    std::unique_ptr<xui_d3d11_renderer, decltype(&xui_d3d11_destroy)> renderer_{nullptr, xui_d3d11_destroy};
 };
 
 } // namespace
@@ -3170,109 +2994,44 @@ struct xui_win32_chat {
     Demo app;
 };
 
-namespace {
-struct ChatDpiContext {
-    const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    ~ChatDpiContext() { if (previous) SetThreadDpiAwarenessContext(previous); }
-};
-}
-
-xui_win32_chat* xui_win32_chat_open(const char* catalog, size_t catalog_size, const char* layout, size_t layout_size,
-    xui_chat_settings_fn settings, void* context, xui_chat_mode mode, xui_chat_error* error)
+xui_win32_chat* xui_win32_demo_create(HINSTANCE instance, const xui_win32_demo_config* config, xui_chat_error* error)
 {
     try {
-        const ChatDpiContext dpi;
-        const EmbeddedChat embedded{{catalog, catalog_size}, {layout, layout_size}, settings, context};
-        std::unique_ptr<xui_win32_chat> chat(new xui_win32_chat{
-            Demo(mode != XUI_CHAT_NORMAL, {}, mode == XUI_CHAT_TEST_CONVERSATION, 0, &embedded)});
-        HINSTANCE instance = nullptr;
-        verify(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            window_class, &instance), "Could not locate the native chat window module");
+        std::unique_ptr<xui_win32_chat> chat(new xui_win32_chat{Demo(*config)});
         chat->app.initialize(instance);
-        if (mode != XUI_CHAT_NORMAL) chat->app.start_history_self_test();
-        else chat->app.show();
         return chat.release();
     } catch (const std::exception& failure) {
-        std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
+        if (error) std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
         return nullptr;
     }
 }
 
-void xui_win32_chat_destroy(xui_win32_chat* chat) { delete chat; }
-bool xui_win32_chat_closed(const xui_win32_chat* chat) { return chat->app.closed(); }
-bool xui_win32_chat_test_passed(const xui_win32_chat* chat) { return chat->app.test_passed(); }
-void xui_win32_chat_clear_request(xui_win32_chat* chat) { chat->app.clear_request(); }
-bool xui_win32_chat_take_cancel(xui_win32_chat* chat) { return chat->app.take_cancel(); }
+xui_win32_host* xui_win32_demo_host(xui_win32_chat* chat) { return chat->app.native_host(); }
+const xui_win32_host* xui_win32_demo_host_const(const xui_win32_chat* chat) { return chat->app.native_host(); }
+HWND xui_win32_demo_popup(const xui_win32_chat* chat) { return chat->app.popup(); }
 
-const char* xui_win32_chat_request(const xui_win32_chat* chat, size_t* size)
-{
-    const ByteView request = chat->app.pending_request();
-    *size = request.size;
-    return request.data;
-}
-
-bool xui_win32_chat_step(xui_win32_chat* chat, xui_chat_error* error)
+bool xui_win32_demo_test(xui_win32_chat* chat, bool history, xui_chat_error* error)
 {
     try {
-        const ChatDpiContext dpi;
-        chat->app.step();
+        if (history) chat->app.start_history_self_test();
+        else chat->app.run_self_test();
         return true;
     } catch (const std::exception& failure) {
-        std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
+        if (error) std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
         return false;
     }
 }
 
-bool xui_win32_chat_receive(xui_win32_chat* chat, const char* packet, size_t size, bool streaming,
+void xui_win32_demo_destroy(xui_win32_chat* chat) { delete chat; }
+
+bool xui_win32_demo_receive(xui_win32_chat* chat, const char* packet, size_t size, bool streaming,
     bool* accepted, xui_chat_error* error)
 {
     try {
-        const ChatDpiContext dpi;
-        *accepted = !chat->app.closed() && chat->app.push_preview({packet, size}, streaming);
+        *accepted = chat->app.native_host()->window && chat->app.push_preview({packet, size}, streaming);
         return true;
     } catch (const std::exception& failure) {
-        std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
+        if (error) std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
         return false;
-    }
-}
-
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
-{
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    int count = 0;
-    const std::unique_ptr<wchar_t*, decltype(&LocalFree)> args(CommandLineToArgvW(GetCommandLineW(), &count), &LocalFree);
-    const auto option = args && count >= 2 ? std::wstring_view(args.get()[1]) : std::wstring_view{};
-    const bool self_test = option == L"--self-test";
-    const bool chat_test = option == L"--history-chat-self-test";
-    const bool history_test = option == L"--history-self-test" || chat_test;
-    const bool history = option == L"--history" || history_test;
-    try {
-        verify(args && (history ? (count == 3 || count == 4) && *args.get()[2] : count == (self_test ? 2 : 1)),
-            "Invalid xui command line");
-        INTERNET_PORT port = 0;
-        if (history && count == 4) {
-            wchar_t* end = nullptr;
-            const auto parsed = std::wcstoul(args.get()[3], &end, 10);
-            verify(parsed > 0 && parsed <= 65535 && end && !*end, "Invalid xui settings port");
-            port = static_cast<INTERNET_PORT>(parsed);
-        }
-        Demo app(self_test || history_test, history ? args.get()[2] : L"",
-            chat_test, port);
-        app.initialize(instance);
-        if (self_test) {
-            app.run_self_test();
-            std::puts("xui Win32 rendering and input checks passed");
-            return 0;
-        }
-        if (history_test) {
-            return app.run_history_self_test();
-        }
-        return app.run(history ? SW_SHOWNORMAL : show);
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "%s\n", error.what());
-        if (!self_test && !history) {
-            MessageBoxA(nullptr, error.what(), "xui", MB_OK | MB_ICONERROR);
-        }
-        return 1;
     }
 }
