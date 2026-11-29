@@ -228,15 +228,7 @@ static int set_text(lua_State *L)
 static int step(lua_State *L)
 {
     lua_window *window = get_window(L);
-    MSG message;
-    for (unsigned i = 0; i < 128 && window->hwnd && PeekMessageW(&message, window->hwnd, 0, 0, PM_REMOVE); ++i) {
-        if (message.message == WM_QUIT) {
-            PostQuitMessage((int)message.wParam);
-            break;
-        }
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
-    }
+    xui_win32_step_messages(window->hwnd, NULL, NULL);
     if (window->queue_failed) return fail(L, "Could not enqueue the xui event");
     if (FAILED(window->render_status)) {
         char error[80];
@@ -285,6 +277,8 @@ static int close_window(lua_State *L)
     return 0;
 }
 
+void xui_lua_register_chat(lua_State *L);
+
 __declspec(dllexport) int luaopen_xui(lua_State *L)
 {
     static const luaL_Reg methods[] = {
@@ -302,5 +296,6 @@ __declspec(dllexport) int luaopen_xui(lua_State *L)
     }
     lua_pop(L, 1);
     luaL_newlib(L, module);
+    xui_lua_register_chat(L);
     return 1;
 }

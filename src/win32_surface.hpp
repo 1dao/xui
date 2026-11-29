@@ -40,21 +40,4 @@ inline HRESULT create_window_surface(HWND window, bool native_children,
     return factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
 }
 
-// The host owns the message loop. Limit work per tick when input stays busy.
-template<class Dispatch>
-void step_window_messages(HWND window, Dispatch dispatch)
-{
-    MSG message{};
-    for (unsigned i = 0; i < 128 && IsWindow(window) &&
-         PeekMessageW(&message, window, 0, 0, PM_REMOVE); ++i) {
-        if (message.message == WM_QUIT) {
-            PostQuitMessage(static_cast<int>(message.wParam));
-            return;
-        }
-        if (dispatch(message)) continue;
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
-    }
-}
-
 } // namespace xui
