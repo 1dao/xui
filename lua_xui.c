@@ -26,7 +26,7 @@ typedef struct {
     xui_ui *ui;
     xui_layout *layout;
     xui_win32_surface *surface;
-    xui_win32_input input;
+    xui_win32_input *input;
     queued_event *first, *last;
     size_t count;
     HRESULT render_status;
@@ -66,7 +66,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     lua_window *window = (lua_window *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!window) return DefWindowProcW(hwnd, message, wparam, lparam);
     LRESULT result;
-    if (xui_win32_input_message(&window->input, hwnd, message, wparam, lparam,
+    if (xui_win32_input_message(window->input, hwnd, message, wparam, lparam, false,
         dispatch_input, window, &result)) return result;
     switch (message) {
     case WM_NCDESTROY:
@@ -102,6 +102,7 @@ static void cleanup(lua_window *window)
     AcquireSRWLockExclusive(&class_lock);
     if (window->instance) UnregisterClassW(window_class, window->instance);
     ReleaseSRWLockExclusive(&class_lock);
+    xui_win32_input_destroy(window->input);
     xui_win32_surface_destroy(window->surface);
     xui_layout_free(window->layout);
     xui_destroy(window->ui);
@@ -164,7 +165,8 @@ static int open_window(lua_State *L)
     memset(window, 0, sizeof(*window));
     luaL_setmetatable(L, window_type);
     window->ui = xui_create((xui_color){20, 27, 39, 255});
-    const HWND hwnd = window->ui ? create_window(window, (int)width, (int)height, wide_title) : NULL;
+    window->input = xui_win32_input_create();
+    const HWND hwnd = window->ui && window->input ? create_window(window, (int)width, (int)height, wide_title) : NULL;
     if (!hwnd || FAILED(xui_win32_surface_create(hwnd, &window->surface))) {
         cleanup(window);
         return fail(L, "Could not initialize the xui window and renderer");

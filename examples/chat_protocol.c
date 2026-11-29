@@ -5,11 +5,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-struct codua_chat_packet_storage {
+struct codua_chat_packet {
+    codua_chat_reply reply;
+    const char *workspace;
+    bool has_catalog;
+    codua_chat_catalog catalog;
     char *row_ids;
     xui_tree_node *rows;
     xui_text_style *styles;
-    size_t row_count;
     char bytes[];
 };
 
@@ -34,19 +37,33 @@ char *codua_chat_encode_request(const char *id, const char *action, unsigned pro
     return bytes;
 }
 
-void codua_chat_packet_dispose(codua_chat_packet *packet)
+const codua_chat_reply *codua_chat_packet_reply(const codua_chat_packet *packet)
 {
+    return packet && packet->reply.token ? &packet->reply : NULL;
+}
+
+const codua_chat_catalog *codua_chat_packet_catalog(const codua_chat_packet *packet)
+{
+    return packet && packet->has_catalog ? &packet->catalog : NULL;
+}
+
+const char *codua_chat_packet_workspace(const codua_chat_packet *packet)
+{
+    return packet ? packet->workspace : NULL;
+}
+
+void codua_chat_packet_dispose(codua_chat_packet **handle)
+{
+    if (!handle || !*handle) return;
+    codua_chat_packet *packet = *handle;
     free(packet->catalog.profiles);
     free(packet->catalog.rows);
-    struct codua_chat_packet_storage *storage = packet->storage;
-    if (storage) {
-        free(storage->rows);
-        for (size_t i = 0; i < storage->row_count; ++i) free((void *)storage->styles[i].bold);
-        free(storage->styles);
-        free(storage->row_ids);
-        free(storage);
-    }
-    *packet = (codua_chat_packet){0};
+    free(packet->rows);
+    for (size_t i = 0; i < packet->reply.row_count; ++i) free((void *)packet->styles[i].bold);
+    free(packet->styles);
+    free(packet->row_ids);
+    free(packet);
+    *handle = NULL;
 }
 
 static char *take_field(char **rest, char separator)
@@ -198,7 +215,6 @@ static codua_chat_packet_result read_preview(char *rest, const char *expected_to
 {
     if (!is_line(next_line(&rest), "xui-preview-2")) return CODUA_CHAT_PACKET_INVALID;
     codua_chat_reply *reply = &packet->reply;
-    struct codua_chat_packet_storage *storage = packet->storage;
     reply->token = next_line(&rest);
     const char *kind = next_line(&rest);
     reply->resolved_id = next_line(&rest);
@@ -232,22 +248,22 @@ static codua_chat_packet_result read_preview(char *rest, const char *expected_to
             memmove(label_end, label, length + 1);
             label_end += length;
         } else {
-            const size_t index = storage->row_count;
-            xui_tree_node *rows = grow_array(storage->rows, index, &row_capacity, sizeof(*rows));
+            const size_t index = reply->row_count;
+            xui_tree_node *rows = grow_array(packet->rows, index, &row_capacity, sizeof(*rows));
             if (!rows) return CODUA_CHAT_PACKET_NO_MEMORY;
-            storage->rows = rows;
-            xui_text_style *styles = grow_array(storage->styles, index, &style_capacity, sizeof(*styles));
+            packet->rows = rows;
+            xui_text_style *styles = grow_array(packet->styles, index, &style_capacity, sizeof(*styles));
             if (!styles) return CODUA_CHAT_PACKET_NO_MEMORY;
-            storage->styles = styles;
+            packet->styles = styles;
             styles[index] = (xui_text_style){0};
-            ++storage->row_count;
+            ++reply->row_count;
             const bool user = line[0] == 'U';
             if (user && !unescape_text(label, false)) return CODUA_CHAT_PACKET_INVALID;
             if (line[0] == 'M') {
                 const codua_chat_packet_result result = read_markdown(&label, &styles[index]);
                 if (result != CODUA_CHAT_PACKET_OK) return result;
             }
-            storage->rows[index] = (xui_tree_node){user ? "u" : NULL, label, 0, false};
+            packet->rows[index] = (xui_tree_node){user ? "u" : NULL, label, 0, false};
             label_end = line[0] == 'L' ? label + length : NULL;
         }
         line = next_line(&rest);
@@ -263,46 +279,44 @@ static codua_chat_packet_result read_preview(char *rest, const char *expected_to
     }
     if (!is_line(line, "xui-packet-end") || next_line(&rest)) return CODUA_CHAT_PACKET_INVALID;
 
-    if (storage->row_count) {
+    if (reply->row_count) {
         const size_t id_width = sizeof(size_t) * 3 + 3;
-        if (storage->row_count > SIZE_MAX / id_width) return CODUA_CHAT_PACKET_NO_MEMORY;
-        storage->row_ids = malloc(storage->row_count * id_width);
-        if (!storage->row_ids) return CODUA_CHAT_PACKET_NO_MEMORY;
-        for (size_t i = 0; i < storage->row_count; ++i) {
-            char *id = storage->row_ids + i * id_width;
-            snprintf(id, id_width, "%s%zu", storage->rows[i].id ? "u:" : "", i);
-            storage->rows[i].id = id;
+        if (reply->row_count > SIZE_MAX / id_width) return CODUA_CHAT_PACKET_NO_MEMORY;
+        packet->row_ids = malloc(reply->row_count * id_width);
+        if (!packet->row_ids) return CODUA_CHAT_PACKET_NO_MEMORY;
+        for (size_t i = 0; i < reply->row_count; ++i) {
+            char *id = packet->row_ids + i * id_width;
+            snprintf(id, id_width, "%s%zu", packet->rows[i].id ? "u:" : "", i);
+            packet->rows[i].id = id;
         }
     }
-    reply->row_count = storage->row_count;
-    reply->rows = storage->rows;
-    reply->styles = storage->styles;
+    reply->rows = packet->rows;
+    reply->styles = packet->styles;
     return CODUA_CHAT_PACKET_OK;
 }
 
 static codua_chat_packet_result decode(const char *bytes, size_t size, bool preview,
-    const char *expected_token, codua_chat_packet *output)
+    const char *expected_token, codua_chat_packet **output)
 {
-    if (!bytes && size) return CODUA_CHAT_PACKET_INVALID;
-    if (size > SIZE_MAX - sizeof(struct codua_chat_packet_storage) - 1) return CODUA_CHAT_PACKET_NO_MEMORY;
+    if (!output || *output || (!bytes && size)) return CODUA_CHAT_PACKET_INVALID;
+    if (size > SIZE_MAX - sizeof(codua_chat_packet) - 1) return CODUA_CHAT_PACKET_NO_MEMORY;
     if (preview && (size < sizeof(packet_end) - 1 ||
         memcmp(bytes + size - (sizeof(packet_end) - 1), packet_end, sizeof(packet_end) - 1) != 0)) {
         return CODUA_CHAT_PACKET_INCOMPLETE;
     }
     if (!size || memchr(bytes, 0, size)) return CODUA_CHAT_PACKET_INVALID;
-    codua_chat_packet packet = {0};
-    packet.storage = malloc(sizeof(*packet.storage) + size + 1);
-    if (!packet.storage) return CODUA_CHAT_PACKET_NO_MEMORY;
-    *packet.storage = (struct codua_chat_packet_storage){0};
-    char *rest = packet.storage->bytes;
+    codua_chat_packet *packet = malloc(sizeof(*packet) + size + 1);
+    if (!packet) return CODUA_CHAT_PACKET_NO_MEMORY;
+    *packet = (codua_chat_packet){0};
+    char *rest = packet->bytes;
     memcpy(rest, bytes, size);
     rest[size] = '\0';
     codua_chat_packet_result result;
     if (preview) {
-        result = read_preview(rest, expected_token, &packet);
+        result = read_preview(rest, expected_token, packet);
     } else if (is_line(next_line(&rest), catalog_header)) {
-        result = read_catalog(&rest, false, &packet.catalog);
-        packet.has_catalog = result == CODUA_CHAT_PACKET_OK;
+        result = read_catalog(&rest, false, &packet->catalog);
+        packet->has_catalog = result == CODUA_CHAT_PACKET_OK;
     } else {
         result = CODUA_CHAT_PACKET_INVALID;
     }
@@ -311,13 +325,13 @@ static codua_chat_packet_result decode(const char *bytes, size_t size, bool prev
     return result;
 }
 
-codua_chat_packet_result codua_chat_decode_catalog(const char *bytes, size_t size, codua_chat_packet *packet)
+codua_chat_packet_result codua_chat_decode_catalog(const char *bytes, size_t size, codua_chat_packet **packet)
 {
     return decode(bytes, size, false, NULL, packet);
 }
 
 codua_chat_packet_result codua_chat_decode_preview(const char *bytes, size_t size,
-    const char *expected_token, codua_chat_packet *packet)
+    const char *expected_token, codua_chat_packet **packet)
 {
     return decode(bytes, size, true, expected_token, packet);
 }

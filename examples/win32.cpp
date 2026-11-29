@@ -154,7 +154,7 @@ std::string utf8_text(std::wstring_view wide)
 }
 
 struct ChatPacket {
-    codua_chat_packet value{};
+    codua_chat_packet* value = nullptr;
     ChatPacket() = default;
     ChatPacket(const ChatPacket&) = delete;
     ChatPacket& operator=(const ChatPacket&) = delete;
@@ -213,7 +213,7 @@ public:
           settings_(embedded ? embedded->settings : nullptr), settings_context_(embedded ? embedded->context : nullptr),
           ui_(xui_create(background), xui_destroy)
     {
-        if (!ui_) throw std::bad_alloc();
+        if (!ui_ || !input_) throw std::bad_alloc();
         if (is_chat()) {
             if (settings_port_) {
                 auto filename = std::wstring_view(xui_win32_path_name(history_path_.c_str()));
@@ -249,7 +249,7 @@ public:
             ChatPacket decoded;
             verify(codua_chat_decode_catalog(bytes.data(), bytes.size(), &decoded.value) == CODUA_CHAT_PACKET_OK,
                 "Invalid Codua history");
-            replace_history(decoded.value.catalog);
+            replace_history(*codua_chat_packet_catalog(decoded.value));
             xui_layout_error layout_error{};
             const xui_layout_events events{
                 [](void*, xui_action_source source, xui_action_event type, const char* name) noexcept {
@@ -878,11 +878,11 @@ private:
             return message == WM_SETCURSOR ? TRUE : 0;
         }
         const bool primary_down = message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK;
-        input_.preserve_pointer_focus = primary_down && transcript_contains({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
-        if (session_ && ((primary_down && !input_.preserve_pointer_focus) ||
+        const bool preserve_pointer_focus = primary_down && transcript_contains({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+        if (session_ && ((primary_down && !preserve_pointer_focus) ||
             (message == WM_PARENTNOTIFY && LOWORD(wparam) == WM_LBUTTONDOWN))) clear_transcript_selection();
         LRESULT input_result = 0;
-        const bool handled = xui_win32_input_message(&input_, window_, message, wparam, lparam,
+        const bool handled = xui_win32_input_message(input_.get(), window_, message, wparam, lparam, preserve_pointer_focus,
             [](void* context, const xui_input_event* event) noexcept -> unsigned {
                 auto& app = *static_cast<Demo*>(context);
                 try {
@@ -2346,7 +2346,7 @@ private:
         const auto result = codua_chat_decode_preview(bytes.data(), bytes.size(), state.pending_id, &decoded.value);
         verify(result != CODUA_CHAT_PACKET_NO_MEMORY, "Could not allocate the Codua preview");
         if (result != CODUA_CHAT_PACKET_OK) return false;
-        const auto& reply = decoded.value.reply;
+        const auto& reply = *codua_chat_packet_reply(decoded.value);
         if (streaming != (reply.kind == CODUA_CHAT_STREAM) ||
             !codua_chat_accepts(session_.get(), reply.token, reply.kind)) return false;
         if (!streaming) {
@@ -2355,7 +2355,7 @@ private:
                 DeleteFileW(history_stream_path_.c_str());
             }
             last_stream_.clear();
-            if (decoded.value.has_catalog) replace_history(decoded.value.catalog);
+            if (const auto* catalog = codua_chat_packet_catalog(decoded.value)) replace_history(*catalog);
         }
         const std::string_view current = state.current_id;
         const bool save_editor = reply.kind == CODUA_CHAT_IDLE && !current.empty() &&
@@ -2366,7 +2366,8 @@ private:
             streaming ? 0 : selected_profile(), &editor_update) == CODUA_CHAT_CHANGED,
             "Could not apply the conversation update");
         if (editor_update) SetWindowTextW(controls_[CODUA_EDITOR], wide_text(editor_update).c_str());
-        if (!streaming && decoded.value.workspace) set_workspace(wide_text(decoded.value.workspace).c_str());
+        const char* workspace = codua_chat_packet_workspace(decoded.value);
+        if (!streaming && workspace) set_workspace(wide_text(workspace).c_str());
 
         if (streaming) {
             last_stream_ = std::move(bytes);
@@ -3101,7 +3102,8 @@ private:
     std::exception_ptr chat_error_;
     std::string last_stream_;
     std::string test_copied_text_;
-    xui_win32_input input_{};
+    std::unique_ptr<xui_win32_input, decltype(&xui_win32_input_destroy)> input_{
+        xui_win32_input_create(), xui_win32_input_destroy};
     bool window_failed_ = false;
     HWND window_ = nullptr;
     float dpi_ = 0;

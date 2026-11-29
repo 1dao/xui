@@ -1,6 +1,22 @@
 #include "win32.h"
 #include "utils.h"
 #include <windowsx.h>
+#include <stdlib.h>
+
+struct xui_win32_input {
+    bool tracking_mouse;
+    wchar_t high_surrogate;
+};
+
+xui_win32_input *xui_win32_input_create(void)
+{
+    return calloc(1, sizeof(xui_win32_input));
+}
+
+void xui_win32_input_destroy(xui_win32_input *input)
+{
+    free(input);
+}
 
 static unsigned modifiers(void)
 {
@@ -95,7 +111,7 @@ static bool dispatch_text(xui_win32_input *input, UINT message, WPARAM value,
 }
 
 bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, WPARAM wparam, LPARAM lparam,
-                             xui_win32_input_sink sink, void *context, LRESULT *result)
+                             bool preserve_pointer_focus, xui_win32_input_sink sink, void *context, LRESULT *result)
 {
     xui_input_event event = {0};
     POINT point = {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
@@ -114,7 +130,7 @@ bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, 
         event.type = XUI_INPUT_POINTER_LEAVE;
         break;
     case WM_LBUTTONDBLCLK:
-        if (!input->preserve_pointer_focus) SetFocus(window);
+        if (!preserve_pointer_focus) SetFocus(window);
         event.type = XUI_INPUT_POINTER_DOUBLE_CLICK;
         event.data.pointer.position = logical_position(window, point);
         event.data.pointer.button = XUI_POINTER_PRIMARY;
@@ -131,7 +147,7 @@ bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, 
         else if (message == WM_XBUTTONDOWN || message == WM_XBUTTONUP) {
             event.data.pointer.button = GET_XBUTTON_WPARAM(wparam) == XBUTTON1 ? XUI_POINTER_BACK : XUI_POINTER_FORWARD;
         }
-        if (!input->preserve_pointer_focus && event.type == XUI_INPUT_POINTER_DOWN &&
+        if (!preserve_pointer_focus && event.type == XUI_INPUT_POINTER_DOWN &&
             event.data.pointer.button == XUI_POINTER_PRIMARY) SetFocus(window);
         break;
     case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: {

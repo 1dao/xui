@@ -25,20 +25,20 @@ typedef struct {
     size_t row_count;
 } codua_chat_catalog;
 
-typedef struct {
-    codua_chat_reply reply;
-    const char *workspace;
-    bool has_catalog;
-    codua_chat_catalog catalog;
-    struct codua_chat_packet_storage *storage; /* Owned by the decoder. */
-} codua_chat_packet;
+typedef struct codua_chat_packet codua_chat_packet;
 
-/* Decode into a zero-initialized or disposed packet. The packet owns its
- * decoded data and must not be copied. On failure the destination is unchanged. */
-codua_chat_packet_result codua_chat_decode_catalog(const char *bytes, size_t size, codua_chat_packet *packet);
+/* On success, stores a new owned packet in a NULL handle. On failure the
+ * destination is unchanged. */
+codua_chat_packet_result codua_chat_decode_catalog(const char *bytes, size_t size, codua_chat_packet **packet);
 codua_chat_packet_result codua_chat_decode_preview(const char *bytes, size_t size,
-    const char *expected_token, codua_chat_packet *packet);
-void codua_chat_packet_dispose(codua_chat_packet *packet);
+    const char *expected_token, codua_chat_packet **packet);
+
+/* Data is borrowed until disposal. Absent data returns NULL. */
+const codua_chat_reply *codua_chat_packet_reply(const codua_chat_packet *packet);
+const codua_chat_catalog *codua_chat_packet_catalog(const codua_chat_packet *packet);
+const char *codua_chat_packet_workspace(const codua_chat_packet *packet);
+/* Releases the packet and clears the handle. A NULL handle is safe. */
+void codua_chat_packet_dispose(codua_chat_packet **packet);
 
 /* Returns a NUL-terminated request owned by the caller. Release it with free. */
 char *codua_chat_encode_request(const char *id, const char *action, unsigned profile, const char *text);

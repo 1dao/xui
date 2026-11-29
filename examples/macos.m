@@ -1007,11 +1007,12 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     NSString *path = [_path stringByAppendingString:streaming ? @".stream" : @".preview"];
     NSData *data = read_file(path, SIZE_MAX);
     if (!data.length || (streaming && [data isEqualToData:_lastStream])) return;
-    codua_chat_packet packet = {0};
+    codua_chat_packet *packet = NULL;
     codua_chat_packet_result decoded = codua_chat_decode_preview(data.bytes, data.length, state.pending_id, &packet);
     if (decoded != CODUA_CHAT_PACKET_OK) return;
-    if (streaming == (packet.reply.kind == CODUA_CHAT_STREAM) &&
-        codua_chat_accepts(_session, packet.reply.token, packet.reply.kind)) {
+    const codua_chat_reply *reply = codua_chat_packet_reply(packet);
+    if (streaming == (reply->kind == CODUA_CHAT_STREAM) &&
+        codua_chat_accepts(_session, reply->token, reply->kind)) {
         if (streaming) {
             _lastStream = data;
         } else {
@@ -1024,27 +1025,29 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
             _lastStream = nil;
         }
         const char *editorUpdate;
-        codua_chat_result result = codua_chat_receive(_session, &packet.reply, _editor.string.UTF8String,
+        codua_chat_result result = codua_chat_receive(_session, reply, _editor.string.UTF8String,
             [self selectedProfile], &editorUpdate);
         if (editorUpdate) _editor.string = [NSString stringWithUTF8String:editorUpdate] ?: @"";
-        if (packet.has_catalog && ![self replaceHistory:&packet.catalog]) result = CODUA_CHAT_FAILED;
-        if (!streaming && packet.workspace) [self updateWorkspace:[NSString stringWithUTF8String:packet.workspace]];
+        const codua_chat_catalog *catalog = codua_chat_packet_catalog(packet);
+        if (catalog && ![self replaceHistory:catalog]) result = CODUA_CHAT_FAILED;
+        const char *workspace = codua_chat_packet_workspace(packet);
+        if (!streaming && workspace) [self updateWorkspace:[NSString stringWithUTF8String:workspace]];
         if (!streaming && ![self refreshHistory]) result = CODUA_CHAT_FAILED;
-        if (!streaming && [@(packet.reply.status) isEqualToString:@"请为所选模型配置凭据。"] &&
+        if (!streaming && [@(reply->status) isEqualToString:@"请为所选模型配置凭据。"] &&
             !_selfTest && _inspector != CoduaInspectorModels) [self showInspector:CoduaInspectorModels];
         if (_testChat && result == CODUA_CHAT_CHANGED) {
             if (streaming) {
-                for (size_t i = 0; i < packet.reply.row_count; ++i) {
-                    if (strstr(packet.reply.rows[i].label, "模拟流式片段")) _testSawStream = YES;
+                for (size_t i = 0; i < reply->row_count; ++i) {
+                    if (strstr(reply->rows[i].label, "模拟流式片段")) _testSawStream = YES;
                 }
             }
-            if (packet.reply.kind == CODUA_CHAT_SENT && _testStopped &&
-                strcmp(packet.reply.status, "已停止。") == 0 && _editor.string.length == 0) {
+            if (reply->kind == CODUA_CHAT_SENT && _testStopped &&
+                strcmp(reply->status, "已停止。") == 0 && _editor.string.length == 0) {
                 _testFinished = YES;
                 _framePresented = NO;
             } else if (!streaming && _testStopped && !_testFinished) {
                 fprintf(stderr, "Unexpected final chat state: kind=%d status=%s editor_length=%lu\n",
-                    packet.reply.kind, packet.reply.status, (unsigned long)_editor.string.length);
+                    reply->kind, reply->status, (unsigned long)_editor.string.length);
             }
         }
         [self reportResult:result];
@@ -1323,15 +1326,16 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     _session = codua_chat_session_create(_ui, &_view, transport);
     if (!_session) return NO;
     NSData *data = read_file(_path, SIZE_MAX);
-    codua_chat_packet packet = {0};
+    codua_chat_packet *packet = NULL;
     if (codua_chat_decode_catalog(data.bytes, data.length, &packet) != CODUA_CHAT_PACKET_OK) {
         fputs("Could not read the xui history catalog\n", stderr);
         return NO;
     }
-    BOOL loaded = [self replaceHistory:&packet.catalog];
-    for (size_t i = 0; _selfTest && i < packet.catalog.row_count; ++i) {
-        if (!packet.catalog.rows[i].flags) continue;
-        _testSession = [NSString stringWithUTF8String:packet.catalog.rows[i].id];
+    const codua_chat_catalog *catalog = codua_chat_packet_catalog(packet);
+    BOOL loaded = [self replaceHistory:catalog];
+    for (size_t i = 0; _selfTest && i < catalog->row_count; ++i) {
+        if (!catalog->rows[i].flags) continue;
+        _testSession = [NSString stringWithUTF8String:catalog->rows[i].id];
         break;
     }
     codua_chat_packet_dispose(&packet);
