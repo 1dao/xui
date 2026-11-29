@@ -591,7 +591,11 @@ public:
 
     void step()
     {
-        xui_win32_step_messages(window_, [](void* context, const MSG* message) {
+        COMBOBOXINFO models{};
+        models.cbSize = sizeof(models);
+        const auto combo = controls_[CODUA_MODELS];
+        const HWND popup = combo && GetComboBoxInfo(combo, &models) ? models.hwndList : nullptr;
+        xui_win32_step_messages(window_, popup, [](void* context, const MSG* message) {
             return static_cast<Demo*>(context)->dispatch_chat_shortcut(*message);
         }, this);
         if (window_failed_) throw std::runtime_error(window_error_);
@@ -2449,6 +2453,27 @@ private:
         SendMessageW(combo, CB_SHOWDROPDOWN, TRUE, 0);
         RECT reopened{};
         const bool stable = GetWindowRect(info.hwndList, &reopened) && EqualRect(&popup, &reopened);
+        if (embedded_) {
+            verify(InvalidateRect(info.hwndList, nullptr, FALSE), "Could not invalidate the model list");
+            step();
+            verify(!GetUpdateRect(info.hwndList, nullptr, FALSE), "The embedded message pump must paint the model list");
+            const auto previous = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+            const auto next = previous == 0 ? 1 : 0;
+            RECT row{};
+            verify(SendMessageW(info.hwndList, LB_GETITEMRECT, next, reinterpret_cast<LPARAM>(&row)) != LB_ERR,
+                "Could not find the alternate model row");
+            const auto point = MAKELPARAM((row.left + row.right) / 2, (row.top + row.bottom) / 2);
+            verify(PostMessageW(info.hwndList, WM_MOUSEMOVE, 0, point) &&
+                PostMessageW(info.hwndList, WM_LBUTTONDOWN, MK_LBUTTON, point) &&
+                PostMessageW(info.hwndList, WM_LBUTTONUP, 0, point), "Could not queue a model row click");
+            step();
+            verify(SendMessageW(combo, CB_GETCURSEL, 0, 0) == next &&
+                !SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) &&
+                control_text(controls_[CODUA_CLASSIC_TAB]) == control_text(combo),
+                "Clicking a model row must select it, update the tab and close the list");
+            SendMessageW(combo, CB_SETCURSEL, previous, 0);
+            sync_model_tab();
+        }
         SendMessageW(combo, CB_SHOWDROPDOWN, FALSE, 0);
         verify(stable, "Reopening the model list must keep the same bounds");
 

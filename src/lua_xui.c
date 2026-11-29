@@ -228,7 +228,7 @@ static int set_text(lua_State *L)
 static int step(lua_State *L)
 {
     lua_window *window = get_window(L);
-    xui_win32_step_messages(window->hwnd, NULL, NULL);
+    xui_win32_step_messages(window->hwnd, NULL, NULL, NULL);
     if (window->queue_failed) return fail(L, "Could not enqueue the xui event");
     if (FAILED(window->render_status)) {
         char error[80];
