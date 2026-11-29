@@ -643,6 +643,7 @@ public:
         verify(resized.width == before.width + 48 && resized.rgb_at(button) == rgb(button_style.hover),
             "Drawing did not survive swap chain resize");
         check(swap_chain_->Present(0, 0), "Present resized swap chain");
+        verify_swap_target_retry();
         run_tree_self_test();
         run_input_self_test();
         run_capture_self_test();
@@ -3343,45 +3344,39 @@ private:
         verify(!window_failed_, "A translated input message failed");
     }
 
-    void bind_back_buffer(float dpi)
+    void verify_swap_target_retry()
     {
-        ComPtr<IDXGISurface> buffer;
-        check(swap_chain_->GetBuffer(0, IID_PPV_ARGS(buffer.GetAddressOf())), "Get D3D11 back buffer");
-        check(xui_d3d11_bind_target(renderer_.get(), buffer.Get(), dpi), "Bind Direct2D to the D3D11 back buffer");
+        xui_d3d11_viewport viewport{};
+        verify(xui_d3d11_window_viewport(window_, &viewport), "Read the test window viewport");
+        const auto renderer = renderer_.get();
+        const auto chain = swap_chain_.Get();
+        const auto width = viewport.pixel_width, height = viewport.pixel_height;
+        ComPtr<IDXGISurface> held;
+        check(chain->GetBuffer(0, IID_PPV_ARGS(held.GetAddressOf())), "Hold a reference to the back buffer");
+        verify(xui_d3d11_prepare_swap_target(renderer, chain, width, height, viewport.dpi + 24) == S_OK &&
+            xui_d3d11_prepare_swap_target(renderer, chain, width, height, viewport.dpi + 24) == S_FALSE,
+            "DPI changes should rebind the same buffer and cache the new DPI");
+        verify(FAILED(xui_d3d11_prepare_swap_target(renderer, chain, width + 8, height + 8, viewport.dpi)),
+            "Holding a back buffer should block resize");
+        held.Reset();
+        check(xui_d3d11_prepare_swap_target(renderer, chain, width + 8, height + 8, viewport.dpi),
+            "Retry a swap chain resize after releasing the back buffer");
+        verify(draw(), "Restore the window's swap chain viewport");
     }
 
     bool draw()
     {
-        RECT client{};
-        GetClientRect(window_, &client);
-        if (client.right <= 0 || client.bottom <= 0 || IsIconic(window_)) {
-            return false;
-        }
-        const auto width = static_cast<UINT>(client.right);
-        const auto height = static_cast<UINT>(client.bottom);
-        const float dpi = window_dpi();
-        if (width != width_ || height != height_ || dpi != dpi_) {
-            xui_d3d11_unbind_target(renderer_.get());
-            if (width != width_ || height != height_) {
-                check(swap_chain_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0), "Resize swap chain");
-            }
-            bind_back_buffer(dpi);
-            width_ = width;
-            height_ = height;
-            dpi_ = dpi;
-            const float view_width = width * 96.0f / dpi;
-            const float view_height = height * 96.0f / dpi;
-            if (history_path_.empty()) ui_.resize(view_width, view_height);
+        xui_d3d11_viewport viewport{};
+        if (!xui_d3d11_window_viewport(window_, &viewport)) return false;
+        const auto prepared = xui_d3d11_prepare_swap_target(renderer_.get(), swap_chain_.Get(),
+            viewport.pixel_width, viewport.pixel_height, viewport.dpi);
+        check(prepared, "Prepare the D3D11 swap chain target");
+        if (prepared == S_OK) {
+            dpi_ = static_cast<float>(viewport.dpi);
+            if (history_path_.empty()) ui_.resize(viewport.logical_width, viewport.logical_height);
             else layout_composer();
         }
-
-        HRESULT result = xui_d3d11_draw(renderer_.get(), ui_.native_handle());
-        if (result == D2DERR_RECREATE_TARGET) {
-            xui_d3d11_unbind_target(renderer_.get());
-            bind_back_buffer(dpi);
-            result = xui_d3d11_draw(renderer_.get(), ui_.native_handle());
-        }
-        check(result, "Draw xui frame");
+        check(xui_d3d11_draw_swap_target(renderer_.get(), ui_.native_handle()), "Draw xui frame");
         return true;
     }
 
@@ -3478,8 +3473,6 @@ private:
     xui_win32_input input_{};
     bool window_failed_ = false;
     HWND window_ = nullptr;
-    UINT width_ = 0;
-    UINT height_ = 0;
     float dpi_ = 0;
     int clicks_ = 0;
     int selections_ = 0;
