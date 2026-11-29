@@ -63,8 +63,8 @@ For custom geometry such as a Win32 combo box with a separate drop-down
 height, read the slot bounds and use the platform's `place_control` helper
 with the adjusted rectangle.
 
-Native consumers include `win32.h` for the Win32 C helpers, `win32.hpp` for
-the C++ form, `d3d11_renderer.h` for the Win32 swap chain helpers, and
+Native consumers include `win32.h` for Win32 helpers and modal forms, or
+`win32.hpp` for optional C++ adapters. Include `d3d11_renderer.h` for swap chains and
 `appkit.h` for the AppKit view and controls. Win32 programs using the native
 controls and services link the Windows user, GDI, common controls, DWM,
 Shell and COM libraries listed in the build scripts.

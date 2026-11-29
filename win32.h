@@ -161,6 +161,43 @@ HRESULT xui_win32_pick_path(HWND owner, const wchar_t *title, const wchar_t *ini
 /* Write NUL-terminated UTF-16 as CF_UNICODETEXT, normalizing LF to CRLF. */
 bool xui_win32_write_clipboard(HWND owner, const wchar_t *text);
 
+/* The caller frees returned strings with free(). Empty text is allocated. */
+wchar_t *xui_win32_read_control_text(HWND control);
+/* Normalize lone LF to CRLF, preserving existing CRLF. Output is NUL-terminated. */
+wchar_t *xui_win32_copy_crlf(const wchar_t *text, size_t length, size_t *written);
+
+typedef struct {
+    xui_color background, text, heading, outline;
+    xui_color button, button_pressed, focus;
+    xui_win32_edit_frame edit_frame;
+} xui_win32_form_style;
+
+typedef struct {
+    const wchar_t *label, *value;
+    DWORD style;
+    int height; /* Logical pixels at 96 DPI. */
+    HWND control; /* Borrowed during callbacks, cleared on return. */
+    wchar_t *result; /* Caller frees when set. */
+} xui_win32_form_field;
+
+typedef void (*xui_win32_form_accessory_fn)(void *context, WORD button);
+typedef bool (*xui_win32_form_preview_fn)(void *context, HWND dialog, bool saving);
+
+typedef struct {
+    const wchar_t *title;
+    xui_win32_form_field *fields;
+    size_t field_count;
+    const wchar_t *accept, *cancel, *alternate, *apply;
+    xui_win32_form_accessory_fn accessory;
+    xui_win32_form_preview_fn preview;
+    void *context;
+} xui_win32_form;
+
+/* Fields and labels stay valid throughout the modal call. Result pointers are
+ * set only on OK without a preview callback, for editable fields. A preview
+ * returning false on OK keeps the form open. Returns a button ID or -1. */
+INT_PTR xui_win32_form_show(HWND parent, const xui_win32_form *form, const xui_win32_form_style *style);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,0 +1,1224 @@
+#define COBJMACROS
+#include "win32.h"
+
+#include <commctrl.h>
+#include <dwmapi.h>
+#include <shobjidl.h>
+#include <windowsx.h>
+
+#include <limits.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+static int smaller(int a, int b) { return a < b ? a : b; }
+static int larger(int a, int b) { return a > b ? a : b; }
+
+void xui_win32_confirm(HWND owner, const wchar_t *title, xui_click_fn on_confirm, void *context)
+{
+    if (on_confirm && MessageBoxW(owner, title, L"确认", MB_OKCANCEL | MB_DEFBUTTON2) == IDOK) {
+        on_confirm(context);
+    }
+}
+
+bool xui_win32_place_control(HWND control, xui_rect bounds, UINT dpi, bool sync_visibility)
+{
+    if (!control || !dpi || bounds.width < 0 || bounds.height < 0) return false;
+    const double scale = dpi / 96.0;
+    const double pixels[] = {
+        round(bounds.x * scale), round(bounds.y * scale),
+        round(bounds.width * scale), round(bounds.height * scale)
+    };
+    for (size_t i = 0; i < ARRAYSIZE(pixels); ++i) {
+        if (!(pixels[i] >= INT_MIN && pixels[i] <= INT_MAX)) return false;
+    }
+    UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+    if (sync_visibility) {
+        flags |= pixels[2] > 0 && pixels[3] > 0 ? SWP_SHOWWINDOW :
+            SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE;
+    }
+    return SetWindowPos(control, NULL, (int)pixels[0], (int)pixels[1],
+        (int)pixels[2], (int)pixels[3], flags) != FALSE;
+}
+
+bool xui_win32_sync_slot(HWND control, const xui_ui *ui, xui_widget_id slot, UINT dpi)
+{
+    xui_rect bounds = {0};
+    xui_get_visible_bounds(ui, slot, &bounds);
+    return xui_win32_place_control(control, bounds, dpi, true);
+}
+
+COLORREF xui_win32_color(xui_color color)
+{
+    return RGB(color.r, color.g, color.b);
+}
+
+void xui_win32_paint_rect(HDC dc, RECT bounds, xui_color fill, xui_color outline)
+{
+    const HBRUSH brush = (HBRUSH)GetStockObject(DC_BRUSH);
+    SetDCBrushColor(dc, xui_win32_color(fill));
+    FillRect(dc, &bounds, brush);
+    SetDCBrushColor(dc, xui_win32_color(outline));
+    FrameRect(dc, &bounds, brush);
+}
+
+void xui_win32_paint_rounded_rect(HDC dc, RECT bounds, int diameter, xui_color fill, xui_color outline)
+{
+    if (diameter <= 0) {
+        xui_win32_paint_rect(dc, bounds, fill, outline);
+        return;
+    }
+    const HGDIOBJ brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+    const HGDIOBJ pen = SelectObject(dc, GetStockObject(DC_PEN));
+    SetDCBrushColor(dc, xui_win32_color(fill));
+    SetDCPenColor(dc, xui_win32_color(outline));
+    RoundRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom, diameter, diameter);
+    SelectObject(dc, pen);
+    SelectObject(dc, brush);
+}
+
+typedef struct {
+    bool framed;
+    xui_win32_edit_frame frame;
+    wchar_t name[];
+} named_edit;
+
+static void paint_edit_frame(HWND edit, HDC dc, const xui_win32_edit_frame *frame)
+{
+    RECT bounds = {0};
+    if (!GetWindowRect(edit, &bounds)) return;
+    OffsetRect(&bounds, -bounds.left, -bounds.top);
+    const UINT dpi = GetDpiForWindow(edit);
+    const int horizontal = MulDiv(6, dpi, 96), vertical = MulDiv(4, dpi, 96);
+    const int saved = SaveDC(dc);
+    if (!saved) return;
+    // Leave the EDIT client and any native scrollbars to the system.
+    ExcludeClipRect(dc, horizontal, vertical, bounds.right - horizontal, bounds.bottom - vertical);
+    xui_win32_paint_rect(dc, bounds, frame->surround, frame->surround);
+    xui_win32_paint_rounded_rect(dc, bounds, MulDiv(12, dpi, 96), frame->fill, frame->outline);
+    RestoreDC(dc, saved);
+}
+
+static LRESULT CALLBACK named_edit_proc(HWND edit, UINT message, WPARAM wparam, LPARAM lparam,
+                                        UINT_PTR id, DWORD_PTR context)
+{
+    named_edit *state = (named_edit *)context;
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(edit, named_edit_proc, id);
+        free(state);
+        return DefSubclassProc(edit, message, wparam, lparam);
+    }
+    if (!state->framed) return DefSubclassProc(edit, message, wparam, lparam);
+    if (message == WM_NCCALCSIZE) {
+        RECT *bounds = wparam ? ((NCCALCSIZE_PARAMS *)lparam)->rgrc : (RECT *)lparam;
+        const UINT dpi = GetDpiForWindow(edit);
+        const int horizontal = smaller(MulDiv(6, dpi, 96), (bounds->right - bounds->left) / 2);
+        const int vertical = smaller(MulDiv(4, dpi, 96), (bounds->bottom - bounds->top) / 2);
+        InflateRect(bounds, -horizontal, -vertical);
+    }
+    const LRESULT result = DefSubclassProc(edit, message, wparam, lparam);
+    if (message == WM_NCHITTEST && result != HTHSCROLL && result != HTVSCROLL) return HTCLIENT;
+    if (message == WM_NCPAINT) {
+        HDC dc = GetWindowDC(edit);
+        if (dc) {
+            paint_edit_frame(edit, dc, &state->frame);
+            ReleaseDC(edit, dc);
+        }
+    } else if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
+        paint_edit_frame(edit, (HDC)wparam, &state->frame);
+    }
+    return result;
+}
+
+static named_edit *edit_state(HWND edit)
+{
+    DWORD_PTR state = 0;
+    return edit && GetWindowSubclass(edit, named_edit_proc, 0, &state) ? (named_edit*)state : NULL;
+}
+
+HWND xui_win32_edit_find(HWND parent, const wchar_t *name)
+{
+    if (!parent || !name || !*name) return NULL;
+    for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+        const named_edit *state = edit_state(child);
+        if (state && wcscmp(state->name, name) == 0) return child;
+    }
+    return NULL;
+}
+
+HWND xui_win32_edit_create(HWND parent, HINSTANCE instance, RECT bounds, const xui_win32_edit_spec *spec)
+{
+    if (!parent || !spec || !spec->name || !*spec->name || xui_win32_edit_find(parent, spec->name)) return NULL;
+    const size_t length = wcslen(spec->name);
+    if (length >= (SIZE_MAX - sizeof(named_edit)) / sizeof(wchar_t)) return NULL;
+    named_edit *state = malloc(sizeof(*state) + (length + 1) * sizeof(*state->name));
+    if (!state) return NULL;
+    memcpy(state->name, spec->name, (length + 1) * sizeof(*state->name));
+    state->framed = spec->frame != NULL;
+    if (spec->frame) state->frame = *spec->frame;
+
+    const HWND edit = CreateWindowExW(0, L"EDIT", spec->text, WS_CHILD | WS_TABSTOP | spec->style,
+        bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, parent,
+        (HMENU)(UINT_PTR)spec->id, instance, NULL);
+    if (!edit || !SetWindowSubclass(edit, named_edit_proc, 0, (DWORD_PTR)state)) {
+        if (edit) DestroyWindow(edit);
+        free(state);
+        return NULL;
+    }
+    if (spec->frame) SetWindowPos(edit, NULL, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (spec->text_limit) SendMessageW(edit, EM_SETLIMITTEXT, spec->text_limit, 0);
+    if (spec->placeholder) SendMessageW(edit, EM_SETCUEBANNER, TRUE, (LPARAM)spec->placeholder);
+    return edit;
+}
+
+void xui_win32_edit_set_frame(HWND edit, xui_win32_edit_frame frame)
+{
+    named_edit *state = edit_state(edit);
+    if (state && state->framed) {
+        state->frame = frame;
+        RedrawWindow(edit, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE);
+    }
+}
+
+void xui_win32_paint_icon_button(const DRAWITEMSTRUCT *item, xui_win32_icon_button_style style)
+{
+    xui_win32_paint_rect(item->hDC, item->rcItem, style.background, style.background);
+    if (item->itemState & (ODS_DISABLED | ODS_GRAYED)) return;
+    if (item->itemState & (ODS_SELECTED | ODS_FOCUS)) {
+        const xui_color surface = item->itemState & ODS_SELECTED ? style.pressed : style.background;
+        xui_win32_paint_rounded_rect(item->hDC, item->rcItem,
+            MulDiv(12, GetDpiForWindow(item->hwndItem), 96), surface, style.outline);
+    }
+}
+
+void xui_win32_paint_control_text(HDC dc, HWND control, RECT bounds, const wchar_t *text, int length,
+                                  xui_color color, UINT alignment)
+{
+    const HFONT font = GetWindowFont(control);
+    const HGDIOBJ previous = font ? SelectObject(dc, font) : NULL;
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, xui_win32_color(color));
+    DrawTextW(dc, text, length, &bounds, alignment | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    if (previous) SelectObject(dc, previous);
+}
+
+void xui_win32_paint_three_marks(HDC dc, POINT center, int width, int height, int step, xui_color color)
+{
+    const LONG left = center.x - width / 2;
+    const HBRUSH brush = (HBRUSH)GetStockObject(DC_BRUSH);
+    SetDCBrushColor(dc, xui_win32_color(color));
+    for (int i = -1; i <= 1; ++i) {
+        const LONG top = center.y + i * step - height / 2;
+        const RECT mark = {left, top, left + width, top + height};
+        FillRect(dc, &mark, brush);
+    }
+}
+
+void xui_win32_paint_chevron(HDC dc, POINT center, int half_width, bool up, xui_color color)
+{
+    const int dy = (up ? -1 : 1) * (half_width / 2);
+    const HGDIOBJ pen = SelectObject(dc, GetStockObject(DC_PEN));
+    SetDCPenColor(dc, xui_win32_color(color));
+    MoveToEx(dc, center.x - half_width, center.y - dy, NULL);
+    LineTo(dc, center.x, center.y + dy);
+    LineTo(dc, center.x + half_width + 1, center.y - dy + (up ? 1 : -1));
+    SelectObject(dc, pen);
+}
+
+static LRESULT CALLBACK close_button_proc(HWND button, UINT message, WPARAM wparam, LPARAM lparam,
+                                          UINT_PTR id, DWORD_PTR hovered)
+{
+    if (message == WM_MOUSEMOVE) {
+        RECT bounds = {0};
+        GetClientRect(button, &bounds);
+        // A pressed button captures the mouse and still receives moves outside its bounds.
+        const bool inside = PtInRect(&bounds, (POINT){GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)}) != FALSE;
+        if (inside != (hovered != 0)) {
+            SetWindowSubclass(button, close_button_proc, id, inside);
+            if (inside) {
+                TRACKMOUSEEVENT tracking = {sizeof(tracking), TME_LEAVE, button, 0};
+                TrackMouseEvent(&tracking);
+            }
+            InvalidateRect(button, NULL, FALSE);
+        }
+    } else if (message == WM_MOUSELEAVE && hovered) {
+        SetWindowSubclass(button, close_button_proc, id, 0);
+        InvalidateRect(button, NULL, FALSE);
+    } else if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(button, close_button_proc, id);
+    }
+    return DefSubclassProc(button, message, wparam, lparam);
+}
+
+bool xui_win32_attach_close_button(HWND button)
+{
+    return SetWindowSubclass(button, close_button_proc, 0, 0) != FALSE;
+}
+
+void xui_win32_paint_close_button(const DRAWITEMSTRUCT *item, xui_win32_close_button_style style)
+{
+    const HWND button = item->hwndItem;
+    const bool enabled = IsWindowEnabled(button) && !(item->itemState & ODS_DISABLED);
+    DWORD_PTR hovered = 0;
+    GetWindowSubclass(button, close_button_proc, 0, &hovered);
+    const bool hot = enabled && hovered;
+    const xui_color close_red = {196, 43, 28, 255};
+    const xui_color white = {255, 255, 255, 255};
+    const xui_color fill = hot ? close_red : (item->itemState & ODS_SELECTED) ? style.pressed : style.background;
+    const xui_color ink = hot ? white : enabled ? style.text : style.disabled_text;
+    xui_win32_paint_rect(item->hDC, item->rcItem, fill, fill);
+    xui_win32_paint_control_text(item->hDC, button, item->rcItem, L"\u00d7", 1, ink, DT_CENTER);
+    if (item->itemState & ODS_FOCUS) DrawFocusRect(item->hDC, &item->rcItem);
+}
+
+void xui_win32_fit_dropdown(HWND popup, HWND anchor, HWND host, WINDOWPOS *position)
+{
+    if (!position || !(position->flags & SWP_SHOWWINDOW)) return;
+    RECT field = {0}, client = {0}, bounds = {0};
+    if (!GetWindowRect(anchor, &field) || !GetClientRect(host, &client) || !GetWindowRect(popup, &bounds)) return;
+    MapWindowPoints(host, NULL, (POINT*)&client, 2);
+    const LONG height = position->flags & SWP_NOSIZE ? bounds.bottom - bounds.top : position->cy;
+    const LONG below = client.bottom - field.bottom;
+    const LONG above = field.top - client.top;
+    if (height <= below || above <= below) return;
+    position->cy = smaller(height, above);
+    position->y = field.top - position->cy;
+    if (position->flags & SWP_NOSIZE) position->cx = bounds.right - bounds.left;
+    if (position->flags & SWP_NOMOVE) position->x = bounds.left;
+    position->flags &= ~(SWP_NOMOVE | SWP_NOSIZE);
+}
+
+static HRGN popup_region(int width, int height, int inset, UINT dpi, int radius)
+{
+    const int diameter = larger(0, MulDiv(2 * radius, dpi, 96) - 2 * inset);
+    // GDI rounded regions leave out the last right and bottom pixels at the nominal bounds.
+    if (!diameter) return CreateRectRgn(inset, inset, width - inset, height - inset);
+    return CreateRoundRectRgn(inset, inset, width - inset + 1, height - inset + 1, diameter, diameter);
+}
+
+bool xui_win32_round_popup(HWND popup, UINT dpi, int radius)
+{
+    RECT bounds = {0};
+    if (!GetWindowRect(popup, &bounds)) return false;
+    const HRGN region = popup_region(bounds.right - bounds.left, bounds.bottom - bounds.top, 0, dpi, radius);
+    if (!region) return false;
+    if (SetWindowRgn(popup, region, TRUE)) return true;
+    DeleteObject(region);
+    return false;
+}
+
+void xui_win32_clip_popup_client(HWND popup, HDC dc, UINT dpi, int radius)
+{
+    RECT bounds = {0};
+    POINT client = {0};
+    if (!IsWindowVisible(popup) || !GetWindowRect(popup, &bounds) || !ClientToScreen(popup, &client)) return;
+    const HRGN inside = popup_region(bounds.right - bounds.left, bounds.bottom - bounds.top,
+        MulDiv(1, dpi, 96), dpi, radius);
+    if (!inside) return;
+    OffsetRgn(inside, bounds.left - client.x, bounds.top - client.y);
+    ExtSelectClipRgn(dc, inside, RGN_AND);
+    DeleteObject(inside);
+}
+
+static void paint_popup_outline(HWND popup, HDC dc, UINT dpi, xui_win32_popup_style style)
+{
+    RECT bounds = {0};
+    if (!GetWindowRect(popup, &bounds)) return;
+    const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+    const int border = MulDiv(1, dpi, 96);
+    if (width <= 2 * border || height <= 2 * border) return;
+
+    const HRGN outer = popup_region(width, height, 0, dpi, style.radius);
+    const HRGN inner = popup_region(width, height, border, dpi, style.radius);
+    const HBRUSH background = CreateSolidBrush(xui_win32_color(style.background));
+    const HBRUSH brush = CreateSolidBrush(xui_win32_color(style.outline));
+    const int rim = MulDiv(3, dpi, 96);
+    if (outer && background) FrameRgn(dc, outer, background, rim, rim);
+    if (outer && inner && brush && CombineRgn(outer, outer, inner, RGN_DIFF) != ERROR) {
+        FillRgn(dc, outer, brush);
+    }
+    if (outer) DeleteObject(outer);
+    if (inner) DeleteObject(inner);
+    if (background) DeleteObject(background);
+    if (brush) DeleteObject(brush);
+}
+
+void xui_win32_repaint_popup_outline(HWND popup, UINT message, WPARAM wparam, LPARAM lparam, UINT dpi,
+                                     xui_win32_popup_style style)
+{
+    if (message == WM_NCPAINT || message == WM_PAINT) {
+        HDC dc = GetWindowDC(popup);
+        if (dc) {
+            paint_popup_outline(popup, dc, dpi, style);
+            ReleaseDC(popup, dc);
+        }
+    } else if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
+        paint_popup_outline(popup, (HDC)wparam, dpi, style);
+    }
+}
+
+typedef struct {
+    HWND combo, list;
+    xui_win32_combo_style style;
+} styled_combo;
+
+static bool combo_item_text(HWND combo, WPARAM index, wchar_t **out)
+{
+    *out = NULL;
+    const LRESULT length = SendMessageW(combo, CB_GETLBTEXTLEN, index, 0);
+    if (length == CB_ERR) return true;
+    if (length < 0 || (size_t)length >= SIZE_MAX / sizeof(wchar_t)) return false;
+    wchar_t *label = malloc(((size_t)length + 1) * sizeof(*label));
+    if (!label) return false;
+    if (SendMessageW(combo, CB_GETLBTEXT, index, (LPARAM)label) == CB_ERR) free(label);
+    else *out = label;
+    return true;
+}
+
+static void paint_combo_field(HWND combo, HDC dc, const wchar_t *label, xui_win32_combo_style style)
+{
+    const bool enabled = IsWindowEnabled(combo);
+    const xui_color text = enabled ? style.text : style.disabled_text;
+    const xui_color fill = enabled ? style.background : style.disabled_background;
+    const UINT dpi = GetDpiForWindow(combo);
+    RECT bounds = {0};
+    if (!GetClientRect(combo, &bounds)) return;
+    xui_win32_paint_rect(dc, bounds, style.background, style.background);
+    xui_win32_paint_rounded_rect(dc, bounds, MulDiv(2 * style.radius, dpi, 96), fill, style.outline);
+    const int center_x = bounds.right - MulDiv(12, dpi, 96);
+    const int center_y = bounds.bottom / 2;
+    const int half = MulDiv(4, dpi, 96);
+    xui_win32_paint_chevron(dc, (POINT){center_x, center_y}, half, false, text);
+    bounds.left += MulDiv(8, dpi, 96);
+    bounds.right = center_x - 2 * half;
+    xui_win32_paint_control_text(dc, combo, bounds, label ? label : L"", -1, text, DT_LEFT);
+}
+
+static LRESULT CALLBACK combo_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM lparam,
+                                         UINT_PTR id, DWORD_PTR context)
+{
+    styled_combo *state = (styled_combo *)context;
+    if (message == WM_NCDESTROY) {
+        state->list = NULL;
+        RemoveWindowSubclass(list, combo_list_proc, id);
+        return DefSubclassProc(list, message, wparam, lparam);
+    }
+    const xui_win32_combo_style style = state->style;
+    const HWND combo = state->combo;
+    const UINT dpi = GetDpiForWindow(combo);
+    if (message == WM_ERASEBKGND) {
+        RECT bounds = {0};
+        GetClientRect(list, &bounds);
+        xui_win32_paint_rect((HDC)wparam, bounds, style.background, style.background);
+        return 1;
+    }
+    if (message == WM_WINDOWPOSCHANGING)
+        xui_win32_fit_dropdown(list, combo, GetParent(combo), (WINDOWPOS*)lparam);
+    const LRESULT result = DefSubclassProc(list, message, wparam, lparam);
+    if (message == WM_WINDOWPOSCHANGED && IsWindow(list)) {
+        const WINDOWPOS *position = (const WINDOWPOS *)lparam;
+        if (position->flags & SWP_SHOWWINDOW) xui_win32_round_popup(list, dpi, style.radius);
+        else if (position->flags & SWP_HIDEWINDOW) SetWindowRgn(list, NULL, FALSE);
+    }
+    xui_win32_repaint_popup_outline(list, message, wparam, lparam, dpi,
+        (xui_win32_popup_style){style.radius, style.background, style.outline});
+    return result;
+}
+
+static LRESULT CALLBACK combo_field_proc(HWND combo, UINT message, WPARAM wparam, LPARAM lparam,
+                                          UINT_PTR id, DWORD_PTR context)
+{
+    styled_combo *state = (styled_combo *)context;
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(combo, combo_field_proc, id);
+        if (state->list) RemoveWindowSubclass(state->list, combo_list_proc, id);
+        free(state);
+        return DefSubclassProc(combo, message, wparam, lparam);
+    }
+    if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_PAINT || message == WM_PRINTCLIENT) {
+        wchar_t *label;
+        if (!combo_item_text(combo, SendMessageW(combo, CB_GETCURSEL, 0, 0), &label))
+            return DefSubclassProc(combo, message, wparam, lparam);
+        const xui_win32_combo_style style = state->style;
+        if (message == WM_PAINT) {
+            PAINTSTRUCT paint = {0};
+            paint_combo_field(combo, BeginPaint(combo, &paint), label, style);
+            EndPaint(combo, &paint);
+        } else {
+            paint_combo_field(combo, (HDC)wparam, label, style);
+        }
+        free(label);
+        return 0;
+    }
+    const LRESULT result = DefSubclassProc(combo, message, wparam, lparam);
+    if (message == CB_SETCURSEL || message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_ENABLE)
+        InvalidateRect(combo, NULL, FALSE);
+    return result;
+}
+
+bool xui_win32_attach_combo(HWND combo, xui_win32_combo_style style)
+{
+    if (GetWindowThreadProcessId(combo, NULL) != GetCurrentThreadId() ||
+        style.radius < 0 || style.radius > INT_MAX / 2) return false;
+    DWORD_PTR context = 0;
+    if (GetWindowSubclass(combo, combo_field_proc, 0, &context)) {
+        styled_combo *state = (styled_combo *)context;
+        state->style = style;
+        InvalidateRect(combo, NULL, FALSE);
+        const HWND list = state->list;
+        if (IsWindowVisible(list)) {
+            xui_win32_round_popup(list, GetDpiForWindow(combo), style.radius);
+            RedrawWindow(list, NULL, NULL, RDW_INVALIDATE | RDW_FRAME);
+        }
+        return true;
+    }
+
+    const LONG_PTR flags = GetWindowLongPtrW(combo, GWL_STYLE);
+    const DWORD required = CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
+    if ((flags & (required | CBS_OWNERDRAWVARIABLE)) != required) return false;
+    COMBOBOXINFO info = {0};
+    info.cbSize = sizeof(info);
+    if (!GetComboBoxInfo(combo, &info) || !info.hwndList) return false;
+    styled_combo *state = malloc(sizeof(*state));
+    if (!state) return false;
+    *state = (styled_combo){combo, info.hwndList, style};
+    context = (DWORD_PTR)state;
+    if (!SetWindowSubclass(combo, combo_field_proc, 0, context)) {
+        free(state);
+        return false;
+    }
+    if (!SetWindowSubclass(info.hwndList, combo_list_proc, 0, context)) {
+        RemoveWindowSubclass(combo, combo_field_proc, 0);
+        free(state);
+        return false;
+    }
+    InvalidateRect(combo, NULL, FALSE);
+    return true;
+}
+
+bool xui_win32_paint_combo_item(const DRAWITEMSTRUCT *item)
+{
+    DWORD_PTR context = 0;
+    if (!item || item->CtlType != ODT_COMBOBOX || !item->hDC ||
+        !GetWindowSubclass(item->hwndItem, combo_field_proc, 0, &context)) return false;
+    const styled_combo state = *(const styled_combo *)context;
+    wchar_t *label = NULL;
+    if (item->itemID != (UINT)-1 && !combo_item_text(state.combo, item->itemID, &label)) return false;
+    const xui_win32_combo_style style = state.style;
+    const bool enabled = IsWindowEnabled(state.combo) && !(item->itemState & ODS_DISABLED);
+    const bool field = (item->itemState & ODS_COMBOBOXEDIT) != 0;
+    const bool selected = !field && (item->itemState & ODS_SELECTED);
+    const xui_color fill = selected ? style.selection : style.background;
+    const xui_color outline = !field && (item->itemState & ODS_FOCUS) ? style.focus : fill;
+    const UINT dpi = GetDpiForWindow(state.combo);
+    const int saved = SaveDC(item->hDC);
+    if (saved && !field) xui_win32_clip_popup_client(state.list, item->hDC, dpi, style.radius);
+    if (selected) {
+        xui_win32_paint_rect(item->hDC, item->rcItem, style.background, style.background);
+        RECT highlight = item->rcItem;
+        InflateRect(&highlight, -MulDiv(3, dpi, 96), -MulDiv(2, dpi, 96));
+        xui_win32_paint_rounded_rect(item->hDC, highlight, MulDiv(2 * style.radius, dpi, 96), fill, outline);
+    } else {
+        xui_win32_paint_rect(item->hDC, item->rcItem, fill, outline);
+    }
+    RECT text = item->rcItem;
+    text.left += MulDiv(field ? 6 : 8, dpi, 96);
+    xui_win32_paint_control_text(item->hDC, state.combo, text, label ? label : L"", -1,
+        enabled ? style.text : style.disabled_text, DT_LEFT);
+    if (saved) RestoreDC(item->hDC, saved);
+    free(label);
+    return true;
+}
+
+typedef struct {
+    HWND font_source, popup;
+    const xui_win32_popup_menu_item *items;
+    size_t count;
+    xui_win32_popup_menu_style style;
+    UINT dpi;
+} popup_menu;
+
+static const xui_win32_popup_menu_item *popup_menu_find(const popup_menu *menu, ULONG_PTR data)
+{
+    for (size_t i = 0; i < menu->count; ++i) {
+        if (data == (ULONG_PTR)&menu->items[i]) return &menu->items[i];
+    }
+    return NULL;
+}
+
+static LRESULT CALLBACK popup_menu_proc(HWND popup, UINT message, WPARAM wparam, LPARAM lparam,
+                                        UINT_PTR id, DWORD_PTR context)
+{
+    popup_menu *menu = (popup_menu *)context;
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(popup, popup_menu_proc, id);
+        menu->popup = NULL;
+        return DefSubclassProc(popup, message, wparam, lparam);
+    }
+    const LRESULT result = DefSubclassProc(popup, message, wparam, lparam);
+    xui_win32_repaint_popup_outline(popup, message, wparam, lparam, GetDpiForWindow(popup), menu->style.frame);
+    return result;
+}
+
+static void paint_popup_menu_item(const popup_menu *menu, const DRAWITEMSTRUCT *draw,
+                                  const xui_win32_popup_menu_item *item)
+{
+    const int saved = SaveDC(draw->hDC);
+    const xui_win32_popup_menu_style style = menu->style;
+    const xui_color background = style.frame.background;
+    xui_win32_paint_rect(draw->hDC, draw->rcItem, background, background);
+    if (draw->itemState & (ODS_SELECTED | ODS_CHECKED)) {
+        RECT highlight = draw->rcItem;
+        InflateRect(&highlight, -MulDiv(4, menu->dpi, 96), -MulDiv(2, menu->dpi, 96));
+        const xui_color fill = draw->itemState & ODS_SELECTED ? style.selected : style.checked;
+        xui_win32_paint_rounded_rect(draw->hDC, highlight, MulDiv(12, menu->dpi, 96), fill, fill);
+    }
+    RECT label = draw->rcItem;
+    label.left += MulDiv(22, menu->dpi, 96);
+    label.right -= MulDiv(12, menu->dpi, 96);
+    if (draw->itemState & ODS_CHECKED) {
+        RECT mark = draw->rcItem;
+        mark.left += MulDiv(5, menu->dpi, 96);
+        mark.right = label.left;
+        xui_win32_paint_control_text(draw->hDC, menu->font_source, mark, L"\u2713", 1, style.text, DT_LEFT);
+    }
+    xui_win32_paint_control_text(draw->hDC, menu->font_source, label, item->label, -1, style.text, DT_LEFT);
+    if (saved) RestoreDC(draw->hDC, saved);
+}
+
+static LRESULT CALLBACK popup_menu_owner_proc(HWND owner, UINT message, WPARAM wparam, LPARAM lparam,
+                                              UINT_PTR id, DWORD_PTR context)
+{
+    popup_menu *menu = (popup_menu *)context;
+    if (message == WM_MEASUREITEM) {
+        MEASUREITEMSTRUCT *measure = (MEASUREITEMSTRUCT *)lparam;
+        const xui_win32_popup_menu_item *item = measure->CtlType == ODT_MENU ?
+            popup_menu_find(menu, measure->itemData) : NULL;
+        if (item) {
+            SIZE text = {0};
+            HDC dc = GetDC(owner);
+            if (dc) {
+                const HFONT font = GetWindowFont(menu->font_source);
+                const HGDIOBJ previous = font ? SelectObject(dc, font) : NULL;
+                GetTextExtentPoint32W(dc, item->label, lstrlenW(item->label), &text);
+                if (previous) SelectObject(dc, previous);
+                ReleaseDC(owner, dc);
+            }
+            measure->itemWidth = larger(MulDiv(112, menu->dpi, 96), text.cx + MulDiv(34, menu->dpi, 96));
+            measure->itemHeight = larger(MulDiv(28, menu->dpi, 96), text.cy + MulDiv(10, menu->dpi, 96));
+            return TRUE;
+        }
+    } else if (message == WM_DRAWITEM) {
+        const DRAWITEMSTRUCT *draw = (const DRAWITEMSTRUCT *)lparam;
+        const xui_win32_popup_menu_item *item = draw->CtlType == ODT_MENU ? popup_menu_find(menu, draw->itemData) : NULL;
+        if (item) {
+            paint_popup_menu_item(menu, draw, item);
+            return TRUE;
+        }
+    } else if (message == WM_ENTERIDLE && wparam == MSGF_MENU && !menu->popup) {
+        const HWND popup = (HWND)lparam;
+        wchar_t name[12] = {0};
+        if (GetWindowThreadProcessId(popup, NULL) == GetCurrentThreadId() &&
+            GetClassNameW(popup, name, 12) && lstrcmpW(name, L"#32768") == 0 &&
+            SetWindowSubclass(popup, popup_menu_proc, id, context)) {
+            if (xui_win32_round_popup(popup, GetDpiForWindow(popup), menu->style.frame.radius)) {
+                menu->popup = popup;
+                const COLORREF border = DWMWA_COLOR_NONE;
+                DwmSetWindowAttribute(popup, DWMWA_BORDER_COLOR, &border, sizeof(border));
+                RedrawWindow(popup, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+            } else {
+                RemoveWindowSubclass(popup, popup_menu_proc, id);
+            }
+        }
+    } else if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(owner, popup_menu_owner_proc, id);
+    }
+    return DefSubclassProc(owner, message, wparam, lparam);
+}
+
+UINT xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT alignment,
+                              const xui_win32_popup_menu_item *items, size_t count,
+                              xui_win32_popup_menu_style style)
+{
+    if (!items || !count) return 0;
+    UINT chosen = 0;
+    const HBRUSH background = CreateSolidBrush(xui_win32_color(style.frame.background));
+    const HMENU handle = CreatePopupMenu();
+    if (!background || !handle) goto done;
+    MENUINFO info = {0};
+    info.cbSize = sizeof(info);
+    info.fMask = MIM_BACKGROUND;
+    info.hbrBack = background;
+    if (!SetMenuInfo(handle, &info)) goto done;
+    for (size_t i = 0; i < count; ++i) {
+        if (!items[i].command || !items[i].label) goto done;
+        MENUITEMINFOW entry = {0};
+        entry.cbSize = sizeof(entry);
+        entry.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING | MIIM_STATE;
+        entry.fType = MFT_OWNERDRAW;
+        entry.wID = items[i].command;
+        entry.fState = items[i].checked ? MFS_CHECKED : MFS_UNCHECKED;
+        entry.dwItemData = (ULONG_PTR)&items[i];
+        entry.dwTypeData = (wchar_t*)items[i].label;
+        if (!InsertMenuItemW(handle, (UINT)i, TRUE, &entry)) goto done;
+    }
+    popup_menu menu = {font_source, NULL, items, count, style, GetDpiForWindow(owner)};
+    const UINT_PTR id = (UINT_PTR)&menu;
+    if (!SetWindowSubclass(owner, popup_menu_owner_proc, id, id)) goto done;
+    chosen = TrackPopupMenu(handle, alignment | TPM_RETURNCMD, anchor.x, anchor.y, 0, owner, NULL);
+    RemoveWindowSubclass(owner, popup_menu_owner_proc, id);
+    if (menu.popup) {
+        RemoveWindowSubclass(menu.popup, popup_menu_proc, id);
+        const COLORREF border = DWMWA_COLOR_DEFAULT;
+        DwmSetWindowAttribute(menu.popup, DWMWA_BORDER_COLOR, &border, sizeof(border));
+        SetWindowRgn(menu.popup, NULL, FALSE);
+    }
+done:
+    if (handle) DestroyMenu(handle);
+    if (background) DeleteObject(background);
+    return chosen;
+}
+
+HWND xui_win32_create_tooltip(HWND owner, HWND control, HINSTANCE instance, const wchar_t *text)
+{
+    INITCOMMONCONTROLSEX common = {sizeof(common), ICC_BAR_CLASSES};
+    if (!InitCommonControlsEx(&common)) return NULL;
+    const HWND tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
+        WS_POPUP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+        owner, NULL, instance, NULL);
+    if (!tooltip) return NULL;
+    TOOLINFOW tool = {0};
+    tool.cbSize = TTTOOLINFOW_V2_SIZE;
+    tool.hwnd = owner;
+    tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    tool.uId = (UINT_PTR)control;
+    tool.lpszText = (wchar_t*)text;
+    if (SendMessageW(tooltip, TTM_ADDTOOLW, 0, (LPARAM)&tool)) return tooltip;
+    DestroyWindow(tooltip);
+    return NULL;
+}
+
+struct xui_win32_edit_scrollbar {
+    HWND editor, bar;
+    xui_win32_scrollbar_colors colors;
+    UINT dpi;
+    int page, count, first, wheel_delta;
+    float grab;
+};
+
+void xui_win32_edit_scrollbar_layout(xui_win32_edit_scrollbar *scrollbar)
+{
+    if (!scrollbar || !scrollbar->bar) return;
+    scrollbar->dpi = GetDpiForWindow(scrollbar->editor);
+    RECT area = {0};
+    GetClientRect(scrollbar->editor, &area);
+    const int width = larger(0L, area.right - 2);
+    const int gutter = smaller(width, MulDiv(XUI_SCROLLBAR_GUTTER, scrollbar->dpi, 96));
+    MoveWindow(scrollbar->bar, 1 + width - gutter, 1, gutter, larger(0L, area.bottom - 2), TRUE);
+
+    SendMessageW(scrollbar->editor, EM_GETRECT, 0, (LPARAM)&area);
+    HDC dc = GetDC(scrollbar->editor);
+    if (dc) {
+        const HFONT font = GetWindowFont(scrollbar->editor);
+        const HGDIOBJ old = font ? SelectObject(dc, font) : NULL;
+        TEXTMETRICW metrics = {0};
+        if (GetTextMetricsW(dc, &metrics) && metrics.tmHeight > 0) {
+            scrollbar->page = larger(1L, (area.bottom - area.top) / metrics.tmHeight);
+        }
+        if (old) SelectObject(dc, old);
+        ReleaseDC(scrollbar->editor, dc);
+    }
+    xui_win32_edit_scrollbar_sync(scrollbar);
+}
+
+void xui_win32_edit_scrollbar_sync(xui_win32_edit_scrollbar *scrollbar)
+{
+    if (!scrollbar || !scrollbar->bar) return;
+    const int count = Edit_GetLineCount(scrollbar->editor);
+    const int first = Edit_GetFirstVisibleLine(scrollbar->editor);
+    const bool visible = (GetWindowLongW(scrollbar->bar, GWL_STYLE) & WS_VISIBLE) != 0;
+    const bool overflow = count > scrollbar->page;
+    if (count != scrollbar->count || first != scrollbar->first) InvalidateRect(scrollbar->bar, NULL, FALSE);
+    scrollbar->count = count;
+    scrollbar->first = first;
+    if (visible != overflow) {
+        if (!overflow && GetCapture() == scrollbar->bar) ReleaseCapture();
+        ShowWindow(scrollbar->bar, overflow ? SW_SHOWNA : SW_HIDE);
+    }
+}
+
+static float scrollbar_scale(const xui_win32_edit_scrollbar *scrollbar) { return scrollbar->dpi / 96.0f; }
+static int scrollbar_limit(const xui_win32_edit_scrollbar *scrollbar) { return larger(0, scrollbar->count - scrollbar->page); }
+
+static xui_rect scrollbar_thumb(const xui_win32_edit_scrollbar *scrollbar, RECT area)
+{
+    const float factor = scrollbar_scale(scrollbar);
+    return xui_vertical_scrollbar_thumb((xui_rect){0, 0, area.right / factor, area.bottom / factor},
+        (float)scrollbar->count, (float)scrollbar->page, (float)scrollbar->first);
+}
+
+static void scrollbar_paint(const xui_win32_edit_scrollbar *scrollbar, HDC dc)
+{
+    RECT area = {0};
+    GetClientRect(scrollbar->bar, &area);
+    const HBRUSH brush = (HBRUSH)GetStockObject(DC_BRUSH);
+    SetDCBrushColor(dc, xui_win32_color(scrollbar->colors.track));
+    FillRect(dc, &area, brush);
+
+    const xui_rect slider = scrollbar_thumb(scrollbar, area);
+    if (slider.height <= 0) return;
+    const float factor = scrollbar_scale(scrollbar);
+    const RECT pixels = {lroundf(slider.x * factor), lroundf(slider.y * factor),
+        lroundf((slider.x + slider.width) * factor), lroundf((slider.y + slider.height) * factor)};
+    SetDCBrushColor(dc, xui_win32_color(IsWindowEnabled(scrollbar->editor) ? scrollbar->colors.thumb : scrollbar->colors.disabled_thumb));
+    FillRect(dc, &pixels, brush);
+}
+
+static void scrollbar_scroll_to(xui_win32_edit_scrollbar *scrollbar, int line)
+{
+    const int delta = smaller(larger(line, 0), scrollbar_limit(scrollbar)) - scrollbar->first;
+    if (delta) SendMessageW(scrollbar->editor, EM_LINESCROLL, 0, delta);
+}
+
+static void scrollbar_wheel(xui_win32_edit_scrollbar *scrollbar, WPARAM wparam)
+{
+    if (!scrollbar_limit(scrollbar)) return;
+    scrollbar->wheel_delta += GET_WHEEL_DELTA_WPARAM(wparam);
+    const int steps = scrollbar->wheel_delta / WHEEL_DELTA;
+    scrollbar->wheel_delta %= WHEEL_DELTA;
+    if (!steps) return;
+    UINT lines = 3;
+    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    const int distance = lines == WHEEL_PAGESCROLL ? scrollbar->page : (int)(lines < (UINT)scrollbar->page ? lines : (UINT)scrollbar->page);
+    scrollbar_scroll_to(scrollbar, scrollbar->first - steps * distance);
+}
+
+static void scrollbar_track(xui_win32_edit_scrollbar *scrollbar, int y)
+{
+    RECT area = {0};
+    GetClientRect(scrollbar->bar, &area);
+    const xui_rect slider = scrollbar_thumb(scrollbar, area);
+    const float travel = area.bottom / scrollbar_scale(scrollbar) - slider.height;
+    if (travel > 0) {
+        const float fraction = (y / scrollbar_scale(scrollbar) - fminf(scrollbar->grab, slider.height)) / travel;
+        scrollbar_scroll_to(scrollbar, lroundf(fminf(fmaxf(fraction, 0), 1) * scrollbar_limit(scrollbar)));
+    }
+}
+
+static LRESULT CALLBACK scrollbar_editor_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR context)
+{
+    xui_win32_edit_scrollbar *scrollbar = (xui_win32_edit_scrollbar *)context;
+    if (message == WM_NCDESTROY) {
+        scrollbar->editor = NULL;
+        RemoveWindowSubclass(window, scrollbar_editor_proc, id);
+    }
+    if (message == WM_MOUSEWHEEL) {
+        RECT bounds = {0};
+        GetWindowRect(window, &bounds);
+        if (PtInRect(&bounds, (POINT){GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)})) {
+            scrollbar_wheel(scrollbar, wparam);
+            return 0;
+        }
+        return DefWindowProcW(window, message, wparam, lparam);
+    }
+    const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
+    switch (message) {
+    case WM_PAINT: case WM_KEYDOWN: case WM_SETTEXT: case EM_LINESCROLL: case EM_SCROLLCARET:
+        xui_win32_edit_scrollbar_sync(scrollbar);
+        break;
+    case WM_ENABLE:
+        if (scrollbar->bar) InvalidateRect(scrollbar->bar, NULL, FALSE);
+        break;
+    }
+    return result;
+}
+
+static LRESULT CALLBACK scrollbar_bar_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR context)
+{
+    xui_win32_edit_scrollbar *scrollbar = (xui_win32_edit_scrollbar *)context;
+    switch (message) {
+    case WM_PAINT: {
+        PAINTSTRUCT state = {0};
+        scrollbar_paint(scrollbar, BeginPaint(window, &state));
+        EndPaint(window, &state);
+        return 0;
+    }
+    case WM_PRINTCLIENT:
+        scrollbar_paint(scrollbar, (HDC)wparam);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_LBUTTONDOWN: {
+        RECT area = {0};
+        GetClientRect(window, &area);
+        const xui_rect slider = scrollbar_thumb(scrollbar, area);
+        const float y = GET_Y_LPARAM(lparam) / scrollbar_scale(scrollbar);
+        if (y >= slider.y && y < slider.y + slider.height) {
+            scrollbar->grab = y - slider.y;
+            SetCapture(window);
+        } else {
+            scrollbar_scroll_to(scrollbar, scrollbar->first + (y < slider.y ? -scrollbar->page : scrollbar->page));
+        }
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+        if (GetCapture() == window) scrollbar_track(scrollbar, GET_Y_LPARAM(lparam));
+        return 0;
+    case WM_LBUTTONUP:
+        if (GetCapture() == window) {
+            scrollbar_track(scrollbar, GET_Y_LPARAM(lparam));
+            ReleaseCapture();
+        }
+        return 0;
+    case WM_CANCELMODE:
+        if (GetCapture() == window) ReleaseCapture();
+        return 0;
+    case WM_MOUSEWHEEL:
+        scrollbar_wheel(scrollbar, wparam);
+        return 0;
+    case WM_NCDESTROY:
+        scrollbar->bar = NULL;
+        RemoveWindowSubclass(window, scrollbar_bar_proc, id);
+        break;
+    }
+    return DefSubclassProc(window, message, wparam, lparam);
+}
+
+xui_win32_edit_scrollbar *xui_win32_edit_scrollbar_create(HWND editor, HINSTANCE instance,
+    xui_win32_scrollbar_colors colors)
+{
+    xui_win32_edit_scrollbar *scrollbar = calloc(1, sizeof(*scrollbar));
+    if (!scrollbar) return NULL;
+    scrollbar->editor = editor;
+    scrollbar->colors = colors;
+    scrollbar->dpi = 96;
+    scrollbar->page = scrollbar->count = 1;
+    scrollbar->bar = CreateWindowExW(0, L"STATIC", NULL, WS_CHILD | SS_NOTIFY,
+        0, 0, 0, 0, editor, NULL, instance, NULL);
+    if (!scrollbar->bar || !SetWindowSubclass(scrollbar->bar, scrollbar_bar_proc, 0, (DWORD_PTR)scrollbar) ||
+        !SetWindowSubclass(editor, scrollbar_editor_proc, 0, (DWORD_PTR)scrollbar)) {
+        if (scrollbar->bar) DestroyWindow(scrollbar->bar);
+        free(scrollbar);
+        return NULL;
+    }
+    return scrollbar;
+}
+
+void xui_win32_edit_scrollbar_destroy(xui_win32_edit_scrollbar *scrollbar)
+{
+    if (!scrollbar) return;
+    if (scrollbar->editor) RemoveWindowSubclass(scrollbar->editor, scrollbar_editor_proc, 0);
+    if (scrollbar->bar) DestroyWindow(scrollbar->bar);
+    free(scrollbar);
+}
+
+void xui_win32_edit_scrollbar_set_colors(xui_win32_edit_scrollbar *scrollbar, xui_win32_scrollbar_colors colors)
+{
+    if (!scrollbar) return;
+    scrollbar->colors = colors;
+    if (scrollbar->bar) InvalidateRect(scrollbar->bar, NULL, FALSE);
+}
+
+HWND xui_win32_edit_scrollbar_window(const xui_win32_edit_scrollbar *scrollbar)
+{
+    return scrollbar ? scrollbar->bar : NULL;
+}
+
+// Dialogs and clipboard
+
+HRESULT xui_win32_pick_path(HWND owner, const wchar_t *title, const wchar_t *initial_directory,
+    bool directory, wchar_t **path)
+{
+    if (!path) return E_POINTER;
+    *path = NULL;
+    HRESULT status = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(status)) return status;
+
+    IFileOpenDialog *dialog = NULL;
+    IShellItem *selected = NULL;
+    FILEOPENDIALOGOPTIONS flags = 0;
+    status = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&dialog);
+    if (FAILED(status)) goto done;
+    status = IFileOpenDialog_GetOptions(dialog, &flags);
+    if (FAILED(status)) goto done;
+    flags |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST |
+        (directory ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST);
+    status = IFileOpenDialog_SetOptions(dialog, flags);
+    if (SUCCEEDED(status) && title) status = IFileOpenDialog_SetTitle(dialog, title);
+    if (FAILED(status)) goto done;
+    if (initial_directory && *initial_directory) {
+        IShellItem *folder = NULL;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initial_directory, NULL, &IID_IShellItem, (void **)&folder)))
+            IFileOpenDialog_SetFolder(dialog, folder);
+        if (folder) IShellItem_Release(folder);
+    }
+    status = IFileOpenDialog_Show(dialog, owner);
+    if (status == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+        status = S_FALSE;
+        goto done;
+    }
+    if (SUCCEEDED(status)) status = IFileOpenDialog_GetResult(dialog, &selected);
+    if (SUCCEEDED(status)) status = IShellItem_GetDisplayName(selected, SIGDN_FILESYSPATH, path);
+done:
+    if (selected) IShellItem_Release(selected);
+    if (dialog) IFileOpenDialog_Release(dialog);
+    CoUninitialize();
+    return status;
+}
+
+wchar_t *xui_win32_copy_crlf(const wchar_t *text, size_t length, size_t *written)
+{
+    if (written) *written = 0;
+    const size_t capacity = SIZE_MAX / sizeof(wchar_t);
+    if (length >= capacity || (!text && length)) return NULL;
+    size_t extra = 0;
+    for (size_t i = 0; i < length; ++i) {
+        if (text[i] == L'\n' && (!i || text[i - 1] != L'\r')) ++extra;
+    }
+    if (extra >= capacity - length) return NULL;
+    wchar_t *lines = malloc((length + extra + 1) * sizeof(*lines));
+    if (!lines) return NULL;
+    size_t out = 0;
+    for (size_t i = 0; i < length; ++i) {
+        if (text[i] == L'\n' && (!i || text[i - 1] != L'\r')) lines[out++] = L'\r';
+        lines[out++] = text[i];
+    }
+    lines[out] = L'\0';
+    if (written) *written = out;
+    return lines;
+}
+
+bool xui_win32_write_clipboard(HWND owner, const wchar_t *text)
+{
+    if (!owner || !text) return false;
+    size_t length;
+    wchar_t *lines = xui_win32_copy_crlf(text, wcslen(text), &length);
+    if (!lines) return false;
+    const size_t size = (length + 1) * sizeof(*lines);
+    const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+    void *destination = memory ? GlobalLock(memory) : NULL;
+    if (destination) {
+        memcpy(destination, lines, size);
+        GlobalUnlock(memory);
+    }
+    free(lines);
+    if (!destination || !OpenClipboard(owner)) {
+        if (memory) GlobalFree(memory);
+        return false;
+    }
+    const bool copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory);
+    CloseClipboard();
+    if (!copied) GlobalFree(memory);
+    return copied;
+}
+
+wchar_t *xui_win32_read_control_text(HWND control)
+{
+    const int length = GetWindowTextLengthW(control);
+    if (length == INT_MAX) return NULL;
+    wchar_t *text = malloc(((size_t)length + 1) * sizeof(*text));
+    if (!text) return NULL;
+    text[0] = L'\0';
+    GetWindowTextW(control, text, length + 1);
+    return text;
+}
+
+// Modal form
+
+typedef struct {
+    const xui_win32_form *form;
+    const xui_win32_form_style *style;
+    HFONT font;
+    HBRUSH brush;
+    bool ready;
+} form_window;
+
+static INT_PTR form_fail(HWND window)
+{
+    EndDialog(window, -1);
+    return TRUE;
+}
+
+static HWND form_add_control(HWND window, HINSTANCE instance, HFONT font, UINT dpi,
+    const wchar_t *kind, const wchar_t *value, DWORD flags, int id, int x, int y, int width, int height)
+{
+    const HWND child = CreateWindowExW(0, kind, value, WS_CHILD | WS_VISIBLE | flags,
+        MulDiv(x, dpi, 96), MulDiv(y, dpi, 96), MulDiv(width, dpi, 96), MulDiv(height, dpi, 96),
+        window, (HMENU)(INT_PTR)id, instance, NULL);
+    if (child) SendMessageW(child, WM_SETFONT, (WPARAM)font, FALSE);
+    return child;
+}
+
+static INT_PTR form_initialize(HWND window, form_window *state)
+{
+    const xui_win32_form *form = state->form;
+    const xui_win32_form_style *style = state->style;
+    SetWindowTextW(window, form->title);
+    const COLORREF background = xui_win32_color(style->background);
+    const COLORREF ink = xui_win32_color(style->heading);
+    const COLORREF border = xui_win32_color(style->outline);
+    DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, &background, sizeof(background));
+    DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, &ink, sizeof(ink));
+    DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &border, sizeof(border));
+    const UINT dpi = GetDpiForWindow(window);
+    state->font = CreateFontW(-MulDiv(14, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    const HINSTANCE instance = GetModuleHandleW(NULL);
+    const HFONT font = state->font ? state->font : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    int y = 14;
+    bool read_only = true;
+    for (size_t i = 0; i < form->field_count; ++i) {
+        xui_win32_form_field *field = &form->fields[i];
+        if (!form_add_control(window, instance, font, dpi, L"STATIC", field->label, SS_CENTERIMAGE, 0, 14, y, 120, 27))
+            return form_fail(window);
+        const wchar_t *value = field->value ? field->value : L"";
+        wchar_t *multiline = NULL;
+        if (field->style & ES_MULTILINE) {
+            multiline = xui_win32_copy_crlf(value, wcslen(value), NULL);
+            if (!multiline) return form_fail(window);
+            value = multiline;
+        }
+        const bool locked = (field->style & ES_READONLY) != 0;
+        if (!locked) read_only = false;
+        const xui_win32_edit_spec spec = {field->label, value, NULL, WS_VISIBLE | field->style,
+            100u + (UINT)i, locked ? 0u : 16384u, &style->edit_frame};
+        const RECT bounds = {MulDiv(136, dpi, 96), MulDiv(y, dpi, 96), MulDiv(484, dpi, 96),
+            MulDiv(y + field->height, dpi, 96)};
+        field->control = xui_win32_edit_create(window, instance, bounds, &spec);
+        free(multiline);
+        if (!field->control) return form_fail(window);
+        SendMessageW(field->control, WM_SETFONT, (WPARAM)font, FALSE);
+        y += field->height + 8;
+    }
+    const DWORD button = WS_TABSTOP | BS_OWNERDRAW;
+    if (form->alternate && !form_add_control(window, instance, font, dpi, L"BUTTON", form->alternate, button,
+            IDRETRY, 14, y, 110, 28)) return form_fail(window);
+    if (form->apply && !form_add_control(window, instance, font, dpi, L"BUTTON", form->apply, button,
+            IDYES, 136, y, 120, 28)) return form_fail(window);
+    const HWND accept = form_add_control(window, instance, font, dpi, L"BUTTON", form->accept ? form->accept : L"OK",
+        button, IDOK, read_only ? 402 : 310, y, 82, 28);
+    if (!accept || (!read_only && !form_add_control(window, instance, font, dpi, L"BUTTON",
+            form->cancel ? form->cancel : L"Cancel", button, IDCANCEL, 402, y, 82, 28))) return form_fail(window);
+    SendMessageW(window, DM_SETDEFID, IDOK, 0);
+
+    RECT bounds = {0, 0, MulDiv(498, dpi, 96), MulDiv(y + 42, dpi, 96)}, parent = {0};
+    AdjustWindowRectExForDpi(&bounds, GetWindowLongW(window, GWL_STYLE), FALSE,
+        GetWindowLongW(window, GWL_EXSTYLE), dpi);
+    if (!GetWindowRect(GetParent(window), &parent)) SystemParametersInfoW(SPI_GETWORKAREA, 0, &parent, 0);
+    const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+    SetWindowPos(window, NULL, parent.left + (parent.right - parent.left - width) / 2,
+        parent.top + (parent.bottom - parent.top - height) / 2, width, height, SWP_NOZORDER);
+    state->ready = true;
+    if (read_only) SetFocus(accept);
+    return !read_only;
+}
+
+static INT_PTR form_paint_button(HWND window, const xui_win32_form_style *style, const DRAWITEMSTRUCT *item)
+{
+    if (item->CtlType != ODT_BUTTON) return FALSE;
+    const xui_color fill = item->itemState & ODS_SELECTED ? style->button_pressed : style->button;
+    const xui_color border = item->itemState & ODS_FOCUS ? style->focus : style->outline;
+    xui_win32_paint_rect(item->hDC, item->rcItem, style->background, style->background);
+    xui_win32_paint_rounded_rect(item->hDC, item->rcItem, MulDiv(8, GetDpiForWindow(window), 96), fill, border);
+    wchar_t *label = xui_win32_read_control_text(item->hwndItem);
+    if (label) {
+        xui_win32_paint_control_text(item->hDC, item->hwndItem, item->rcItem, label, -1, style->heading, DT_CENTER);
+        free(label);
+    }
+    return TRUE;
+}
+
+static INT_PTR form_command(HWND window, const form_window *state, WPARAM wparam)
+{
+    if (!state->ready) return FALSE;
+    const xui_win32_form *form = state->form;
+    if (HIWORD(wparam) == EN_CHANGE && form->preview) {
+        form->preview(form->context, window, false);
+        return TRUE;
+    }
+    const WORD id = LOWORD(wparam);
+    if (id != IDOK && id != IDCANCEL && id != IDRETRY && id != IDYES) return FALSE;
+    if (form->accessory && (id == IDRETRY || id == IDYES)) {
+        form->accessory(form->context, id);
+        return TRUE;
+    }
+    if (id == IDOK) {
+        if (form->preview) {
+            if (!form->preview(form->context, window, true)) return TRUE;
+        } else {
+            for (size_t i = 0; i < form->field_count; ++i) {
+                xui_win32_form_field *field = &form->fields[i];
+                if (field->style & ES_READONLY) continue;
+                field->result = xui_win32_read_control_text(field->control);
+                if (!field->result) return form_fail(window);
+            }
+        }
+    }
+    EndDialog(window, id);
+    return TRUE;
+}
+
+static INT_PTR CALLBACK form_message(HWND window, UINT code, WPARAM wparam, LPARAM lparam)
+{
+    if (code == WM_INITDIALOG) {
+        SetWindowLongPtrW(window, DWLP_USER, lparam);
+        return form_initialize(window, (form_window *)lparam);
+    }
+    if (code == WM_CLOSE) {
+        EndDialog(window, IDCANCEL);
+        return TRUE;
+    }
+    form_window *state = (form_window *)GetWindowLongPtrW(window, DWLP_USER);
+    if (!state) return FALSE;
+    if (code == WM_CTLCOLORDLG || code == WM_CTLCOLOREDIT || code == WM_CTLCOLORSTATIC) {
+        const HDC dc = (HDC)wparam;
+        SetBkColor(dc, xui_win32_color(state->style->background));
+        SetTextColor(dc, xui_win32_color(state->style->text));
+        return (INT_PTR)state->brush;
+    }
+    if (code == WM_DRAWITEM) return form_paint_button(window, state->style, (const DRAWITEMSTRUCT *)lparam);
+    if (code == WM_COMMAND) return form_command(window, state, wparam);
+    return FALSE;
+}
+
+INT_PTR xui_win32_form_show(HWND parent, const xui_win32_form *form, const xui_win32_form_style *style)
+{
+    if (!form || !style || (!form->fields && form->field_count)) return -1;
+    int height = 54;
+    bool valid = true;
+    for (size_t i = 0; i < form->field_count; ++i) {
+        xui_win32_form_field *field = &form->fields[i];
+        field->control = NULL;
+        field->result = NULL;
+        if (!field->label || !*field->label || field->height <= 0 || field->height > SHRT_MAX - height - 8)
+            valid = false;
+        else height += field->height + 8;
+    }
+    if (!valid) return -1;
+
+    form_window state = {form, style, NULL, CreateSolidBrush(xui_win32_color(style->background)), false};
+    if (!state.brush) return -1;
+    struct form_dialog_template {
+        DLGTEMPLATE dialog;
+        WORD menu, window_class, title;
+    };
+    _Alignas(DWORD) struct form_dialog_template layout = {0};
+    layout.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
+    layout.dialog.cx = 315;
+    layout.dialog.cy = (short)(height / 2 + 10);
+    const INT_PTR result = DialogBoxIndirectParamW(GetModuleHandleW(NULL), &layout.dialog, parent, form_message,
+        (LPARAM)&state);
+    for (size_t i = 0; i < form->field_count; ++i) {
+        form->fields[i].control = NULL;
+        if (result != IDOK) {
+            free(form->fields[i].result);
+            form->fields[i].result = NULL;
+        }
+    }
+    if (state.font) DeleteObject(state.font);
+    DeleteObject(state.brush);
+    return result;
+}

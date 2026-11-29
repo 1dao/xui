@@ -83,7 +83,7 @@ cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_session.c /Fo"%OBJDI
 cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_protocol.c /Fo"%OBJDIR%\chat_protocol.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_history.c /Fo"%OBJDIR%\chat_history.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c win32_input.c /Fo"%OBJDIR%\win32_input.obj" || goto failed
-cl %COMMON% /EHsc %FLAGS% /c win32_native.cpp /Fo"%OBJDIR%\win32_native.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c win32_native.c /Fo"%OBJDIR%\win32_native.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c d3d11_renderer.c /Fo"%OBJDIR%\d3d11_renderer.obj" || goto failed
 cl %COMMON% /GR- /EHs-c- %FLAGS% /c d3d11_sdk.cpp /Fo"%OBJDIR%\d3d11_sdk.obj" || goto failed
 cl %COMMON% /EHsc %FLAGS% /c examples\win32.cpp /Fo"%OBJDIR%\win32.obj" || goto failed
