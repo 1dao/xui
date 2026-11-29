@@ -4,6 +4,7 @@
 
 #import "appkit_controls.h"
 #import "appkit_form.h"
+#import "appkit_metal_view.h"
 #import "appkit_services.h"
 #include "chat_history.h"
 #import "macos_settings.h"
@@ -19,50 +20,12 @@ static void codua_settings_message(NSString *title, NSString *detail)
     xui_appkit_run_form(title, detail, @[], @[], @[@"确定"]);
 }
 
-@interface CoduaCanvas : MTKView
-@property(nonatomic, assign) xui_ui *ui;
+@interface CoduaCanvas : XUIAppKitMetalView
 @property(nonatomic) xui_widget_id transcript;
 - (BOOL)copyTranscript;
 @end
 
 @implementation CoduaCanvas
-- (BOOL)isFlipped { return YES; }
-- (void)updateTrackingAreas
-{
-    [super updateTrackingAreas];
-    for (NSTrackingArea *area in self.trackingAreas) [self removeTrackingArea:area];
-    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
-        options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
-            NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect owner:self userInfo:nil]];
-}
-- (xui_point)position:(NSEvent *)event
-{
-    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    return (xui_point){point.x, point.y};
-}
-- (void)mouseMoved:(NSEvent *)event
-{
-    if (xui_pointer_move(self.ui, [self position:event])) [self setNeedsDisplay:YES];
-}
-- (void)mouseDragged:(NSEvent *)event { [self mouseMoved:event]; }
-- (void)mouseExited:(NSEvent *)event
-{
-    (void)event;
-    if (xui_pointer_leave(self.ui)) [self setNeedsDisplay:YES];
-}
-- (void)mouseDown:(NSEvent *)event
-{
-    if (xui_pointer_down(self.ui, [self position:event])) [self setNeedsDisplay:YES];
-}
-- (void)mouseUp:(NSEvent *)event
-{
-    if (xui_pointer_up(self.ui, [self position:event])) [self setNeedsDisplay:YES];
-}
-- (void)scrollWheel:(NSEvent *)event
-{
-    const float rows = -event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 24 : 1);
-    if (xui_pointer_scroll(self.ui, [self position:event], rows)) [self setNeedsDisplay:YES];
-}
 - (BOOL)copyTranscript
 {
     size_t bytes = xui_tree_copy_text(self.ui, self.transcript, NULL, 0);
@@ -81,7 +44,7 @@ static void codua_settings_message(NSString *title, NSString *detail)
 - (NSMenu *)menuForEvent:(NSEvent *)event
 {
     xui_rect bounds = {0};
-    xui_point point = [self position:event];
+    xui_point point = [self xuiPositionForEvent:event];
     if (!xui_get_visible_bounds(self.ui, self.transcript, &bounds) ||
         !NSPointInRect(NSMakePoint(point.x, point.y), NSMakeRect(bounds.x, bounds.y, bounds.width, bounds.height)) ||
         xui_tree_copy_text(self.ui, self.transcript, NULL, 0) <= 1) return [super menuForEvent:event];
@@ -282,6 +245,7 @@ static bool history_matches(void *context, const char *label)
     [_timer invalidate];
     [_settings invalidate];
     _canvas.delegate = nil;
+    _canvas.ui = NULL;
     _window.delegate = nil;
     codua_chat_history_destroy(_history);
     codua_chat_session_destroy(_session);
@@ -1302,21 +1266,8 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
 
 - (void)drawInMTKView:(MTKView *)view
 {
-    MTLRenderPassDescriptor *pass = view.currentRenderPassDescriptor;
-    id<CAMetalDrawable> drawable = view.currentDrawable;
-    if (!pass || !drawable) return;
-    id<MTLCommandBuffer> commands = [_queue commandBuffer];
-    id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
-    const NSSize size = view.bounds.size;
-    BOOL rendered = xui_metal_draw(_renderer, _ui, (__bridge void *)encoder, size.width, size.height,
-        (uint32_t)drawable.texture.width, (uint32_t)drawable.texture.height);
-    [encoder endEncoding];
-    [commands presentDrawable:drawable];
-    [commands commit];
-    if (_selfTest) {
-        [commands waitUntilCompleted];
-        _framePresented = rendered && commands.status == MTLCommandBufferStatusCompleted;
-    }
+    const BOOL presented = xui_appkit_draw_metal_frame(view, _queue, _renderer, _ui, _selfTest);
+    if (_selfTest && presented) _framePresented = YES;
 }
 
 - (BOOL)showWithLayout:(NSString *)layoutPath

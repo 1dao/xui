@@ -71,11 +71,12 @@ endif
 
 ifeq ($(PLATFORM),macos)
     METAL_LIB := $(BIN_DIR)/libxui_metal$(SUFFIX).a
+    APPKIT_LIB := $(BIN_DIR)/libxui_appkit$(SUFFIX).a
     METAL_TEST := $(BIN_DIR)/xui_metal_test$(SUFFIX)
     METAL_LIBS := -framework Foundation -framework CoreGraphics -framework CoreText -framework Metal
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX)
-    TARGETS += $(METAL_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
-    OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o
+    TARGETS += $(METAL_LIB) $(APPKIT_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
+    OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/appkit_metal_view.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o
 endif
 
 .PHONY: all test clean
@@ -160,7 +161,13 @@ $(OBJ_DIR)/macos.o: examples/macos.m Makefile | $(OBJ_DIR)
 $(OBJ_DIR)/macos_settings.o: examples/macos_settings.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
-$(DEMO): $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(CHAT_OBJECTS) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
+$(OBJ_DIR)/appkit_metal_view.o: src/appkit_metal_view.m Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
+
+$(APPKIT_LIB): $(OBJ_DIR)/appkit_metal_view.o | $(BIN_DIR)
+	$(AR) rcs $@ $<
+
+$(DEMO): $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(CHAT_OBJECTS) $(APPKIT_LIB) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
 	$(CC) $(LDFLAGS) -o $@ $^ $(METAL_LIBS) -framework AppKit -framework MetalKit $(LDLIBS)
 
 $(OBJ_DIR)/metal_renderer.o: src/metal_renderer.m Makefile | $(OBJ_DIR)
