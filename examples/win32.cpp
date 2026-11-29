@@ -552,7 +552,8 @@ public:
         }
 
         ComPtr<IDXGIDevice> dxgi_device;
-        check(xui::create_window_surface(window_, history, device_, d3d_context_, dxgi_device, swap_chain_),
+        check(xui_d3d11_create_window_swap_chain(window_, history, device_.GetAddressOf(),
+            d3d_context_.GetAddressOf(), dxgi_device.GetAddressOf(), swap_chain_.GetAddressOf()),
             "Create D3D11 window surface");
         xui_d3d11_renderer* renderer = nullptr;
         check(xui_d3d11_create(dxgi_device.Get(), &renderer), "Initialize Direct2D and DirectWrite");

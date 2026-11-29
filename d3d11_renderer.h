@@ -2,7 +2,8 @@
 #define XUI_D3D11_RENDERER_H
 
 #include "ui.h"
-#include <dxgi.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -52,23 +53,12 @@ HRESULT xui_win32_surface_create(HWND window, xui_win32_surface **out);
 void xui_win32_surface_destroy(xui_win32_surface *surface);
 HRESULT xui_win32_surface_draw(xui_win32_surface *surface, HWND window, xui_ui *ui);
 
+/* Outputs own one reference each. A blt swap chain permits native child
+ * controls. On failure all outputs are NULL. */
+HRESULT xui_d3d11_create_window_swap_chain(HWND window, bool native_children, ID3D11Device **device,
+    ID3D11DeviceContext **context, IDXGIDevice **dxgi, IDXGISwapChain1 **swap_chain);
+
 #ifdef __cplusplus
 }
-
-#include <d3d11.h>
-#include <dxgi1_2.h>
-#include <wrl/client.h>
-
-namespace xui {
-
-// A blt swap chain lets native child controls paint over the rendered parent.
-HRESULT create_window_surface(HWND window, bool native_children,
-    Microsoft::WRL::ComPtr<ID3D11Device>& device,
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext>& context,
-    Microsoft::WRL::ComPtr<IDXGIDevice>& dxgi_device,
-    Microsoft::WRL::ComPtr<IDXGISwapChain1>& swap_chain);
-
-} // namespace xui
-
 #endif
 #endif

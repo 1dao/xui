@@ -120,6 +120,13 @@ int main(void)
 
     xui_point extent;
     OK(xui_d3d11_measure_text(renderer, "界面 C", 16, &extent));
+    char long_text[301];
+    memset(long_text, 'W', sizeof(long_text) - 1);
+    long_text[sizeof(long_text) - 1] = '\0';
+    xui_point long_extent;
+    OK(xui_d3d11_measure_text(renderer, long_text, 16, &long_extent));
+    CHECK(long_extent.x > extent.x);
+    CHECK(FAILED(xui_d3d11_measure_text(renderer, "\xc0\x80", 16, &long_extent)));
     CHECK(extent.x > 0 && extent.y > 0);
     xui_point latin, han;
     OK(xui_d3d11_measure_text(renderer, "Windows history", 16, &latin));
