@@ -13,6 +13,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+static NSData *read_file(NSString *path, size_t max_bytes)
+{
+    char *bytes;
+    size_t size;
+    if (xui_read_file(path.fileSystemRepresentation, max_bytes, &bytes, &size) != XUI_FILE_OK) return nil;
+    return bytes ? [NSData dataWithBytesNoCopy:bytes length:size freeWhenDone:YES] : [NSData data];
+}
+
 static void codua_settings_message(NSString *title, NSString *detail)
 {
     xui_appkit_run_form(title, detail, @[], @[], @[@"确定"]);
@@ -995,7 +1003,7 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     codua_chat_state state = codua_chat_get_state(_session);
     if (!*state.pending_id) return;
     NSString *path = [_path stringByAppendingString:streaming ? @".stream" : @".preview"];
-    NSData *data = [NSData dataWithContentsOfFile:path];
+    NSData *data = read_file(path, SIZE_MAX);
     if (!data.length || (streaming && [data isEqualToData:_lastStream])) return;
     codua_chat_packet packet = {0};
     codua_chat_packet_result decoded = codua_chat_decode_preview(data.bytes, data.length, state.pending_id, &packet);
@@ -1302,7 +1310,7 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     }
     _ui = xui_create(codua_chat_colors(CODUA_THEME_DARK)->background);
     if (!_ui) return NO;
-    NSData *layout = [NSData dataWithContentsOfFile:layoutPath];
+    NSData *layout = read_file(layoutPath, XUI_LAYOUT_MAX_BYTES);
     xui_layout_error error = {0};
     const xui_layout_events events = {NULL, route_layout_event, (__bridge void *)self};
     if (!layout || !codua_chat_build(&_view, _ui, &events, layout.bytes, layout.length, &error)) {
@@ -1312,7 +1320,7 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     codua_chat_transport transport = {(__bridge void *)self, write_request, write_cancel};
     _session = codua_chat_session_create(_ui, &_view, transport);
     if (!_session) return NO;
-    NSData *data = [NSData dataWithContentsOfFile:_path];
+    NSData *data = read_file(_path, SIZE_MAX);
     codua_chat_packet packet = {0};
     if (codua_chat_decode_catalog(data.bytes, data.length, &packet) != CODUA_CHAT_PACKET_OK) {
         fputs("Could not read the xui history catalog\n", stderr);

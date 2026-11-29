@@ -7,7 +7,9 @@
 
 #include "utils.h"
 
+#include <limits.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -156,3 +158,100 @@ int xui_list_directory(const xui_path_char *path, xui_directory *out)
     if (error) xui_free_directory(out);
     return error;
 }
+
+xui_file_result xui_read_file(const xui_path_char *path, size_t max_bytes, char **data, size_t *size)
+{
+    *data = NULL;
+    *size = 0;
+    if (!path || !*path) return XUI_FILE_IO_ERROR;
+#ifdef _WIN32
+    FILE *file = _wfopen(path, L"rb");
+#else
+    FILE *file = fopen(path, "rb");
+#endif
+    if (!file) return XUI_FILE_IO_ERROR;
+
+    char block[8192];
+    char *buffer = NULL;
+    size_t used = 0, capacity = 0;
+    xui_file_result result = XUI_FILE_OK;
+    while (used < max_bytes) {
+        size_t count = max_bytes - used;
+        if (count > sizeof(block)) count = sizeof(block);
+        const size_t bytes = fread(block, 1, count, file);
+        if (ferror(file)) {
+            result = XUI_FILE_IO_ERROR;
+            break;
+        }
+        if (used + bytes > capacity) {
+            size_t next = capacity > max_bytes / 2 ? max_bytes : capacity * 2;
+            if (next < used + bytes) next = used + bytes;
+            char *grown = realloc(buffer, next);
+            if (!grown) {
+                result = XUI_FILE_NO_MEMORY;
+                break;
+            }
+            buffer = grown;
+            capacity = next;
+        }
+        if (bytes) memcpy(buffer + used, block, bytes);
+        used += bytes;
+        if (bytes < count) break;
+    }
+    if (result == XUI_FILE_OK && used == max_bytes) {
+        if (fgetc(file) != EOF) result = XUI_FILE_TOO_LARGE;
+        else if (ferror(file)) result = XUI_FILE_IO_ERROR;
+    }
+    fclose(file);
+    if (result != XUI_FILE_OK) {
+        free(buffer);
+        return result;
+    }
+    *data = buffer;
+    *size = used;
+    return XUI_FILE_OK;
+}
+
+bool xui_parse_hex(const char *digits, size_t length, uint32_t *value)
+{
+    if (!length || length > 8) return false;
+    uint32_t parsed = 0;
+    for (size_t i = 0; i < length; ++i) {
+        unsigned digit;
+        const char ch = digits[i];
+        if (ch >= '0' && ch <= '9') digit = ch - '0';
+        else if (ch >= 'a' && ch <= 'f') digit = ch - 'a' + 10;
+        else if (ch >= 'A' && ch <= 'F') digit = ch - 'A' + 10;
+        else return false;
+        parsed = (parsed << 4) | digit;
+    }
+    *value = parsed;
+    return true;
+}
+
+#ifdef _WIN32
+int xui_utf8_to_utf16(const char *text, size_t length, wchar_t *out, size_t capacity, size_t *written)
+{
+    *written = 0;
+    if (length > INT_MAX || capacity > INT_MAX || (!out && capacity)) return ERROR_INVALID_PARAMETER;
+    if (!length) return 0;
+    if (out && !capacity) return ERROR_INSUFFICIENT_BUFFER;
+    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)length, out, (int)capacity);
+    if (!count) return (int)GetLastError();
+    *written = (size_t)count;
+    return 0;
+}
+
+int xui_utf16_to_utf8(const wchar_t *text, size_t length, char *out, size_t capacity, size_t *written)
+{
+    *written = 0;
+    if (length > INT_MAX || capacity > INT_MAX || (!out && capacity)) return ERROR_INVALID_PARAMETER;
+    if (!length) return 0;
+    if (out && !capacity) return ERROR_INSUFFICIENT_BUFFER;
+    const int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, (int)length, out, (int)capacity,
+        NULL, NULL);
+    if (!count) return (int)GetLastError();
+    *written = (size_t)count;
+    return 0;
+}
+#endif

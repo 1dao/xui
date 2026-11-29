@@ -1,5 +1,6 @@
 #include "layout.h"
 #include "ui_internal.h"
+#include "utils.h"
 #include "yyjson.h"
 
 #include <math.h>
@@ -71,18 +72,11 @@ static bool read_color(yyjson_val *value, xui_color *out)
     const char *color = string_value(value);
     const size_t length = yyjson_get_len(value);
     if (!color || color[0] != '#' || (length != 7 && length != 9)) return false;
-    uint8_t components[] = {0, 0, 0, 255};
-    for (size_t i = 1; i < length; ++i) {
-        const unsigned char ch = (unsigned char)color[i];
-        unsigned digit;
-        if (ch >= '0' && ch <= '9') digit = ch - '0';
-        else if (ch >= 'a' && ch <= 'f') digit = ch - 'a' + 10;
-        else if (ch >= 'A' && ch <= 'F') digit = ch - 'A' + 10;
-        else return false;
-        const size_t channel = (i - 1) / 2;
-        components[channel] = (uint8_t)(i % 2 ? digit << 4 : components[channel] | digit);
-    }
-    *out = (xui_color){components[0], components[1], components[2], components[3]};
+    uint32_t rgba;
+    if (!xui_parse_hex(color + 1, length - 1, &rgba)) return false;
+    if (length == 7) rgba = (rgba << 8) | 255u;
+    *out = (xui_color){(uint8_t)(rgba >> 24), (uint8_t)(rgba >> 16),
+        (uint8_t)(rgba >> 8), (uint8_t)rgba};
     return true;
 }
 

@@ -3,6 +3,7 @@
 
 #include "d3d11_renderer.h"
 #include "layout.h"
+#include "utils.h"
 #include "win32.h"
 
 #include <stdio.h>
@@ -155,8 +156,10 @@ static int open_window(lua_State *L)
     luaL_argcheck(L, width >= 1 && width <= 16384, 1, "invalid width");
     luaL_argcheck(L, height >= 1 && height <= 16384, 2, "invalid height");
     wchar_t wide_title[4096];
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, title, -1, wide_title, _countof(wide_title)))
+    size_t title_length;
+    if (xui_utf8_to_utf16(title, strlen(title), wide_title, _countof(wide_title) - 1, &title_length))
         return fail(L, "Invalid xui window title");
+    wide_title[title_length] = L'\0';
     lua_window *window = lua_newuserdatauv(L, sizeof(*window), 0);
     memset(window, 0, sizeof(*window));
     luaL_setmetatable(L, window_type);

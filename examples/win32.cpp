@@ -67,19 +67,24 @@ void verify(bool condition, const char* message)
     }
 }
 
+std::optional<std::string> read_file(const std::filesystem::path& path, size_t max_bytes)
+{
+    char* bytes;
+    size_t size;
+    if (xui_read_file(path.c_str(), max_bytes, &bytes, &size) != XUI_FILE_OK) return std::nullopt;
+    const std::unique_ptr<char, decltype(&std::free)> owned(bytes, std::free);
+    return bytes ? std::string(bytes, size) : std::string{};
+}
+
 std::string load_chat_layout()
 {
     wchar_t executable[32768];
     const DWORD length = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
     verify(length && length < std::size(executable), "Could not locate chat.layout.json");
     const auto path = std::filesystem::path(executable).parent_path() / L"chat.layout.json";
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    const auto size = file.tellg();
-    verify(size > 0 && size <= XUI_LAYOUT_MAX_BYTES, "Missing or invalid chat.layout.json beside xui_demo.exe");
-    std::string data(static_cast<std::size_t>(size), '\0');
-    verify(static_cast<bool>(file.seekg(0).read(data.data(), static_cast<std::streamsize>(data.size()))),
-        "Could not read chat.layout.json");
-    return data;
+    auto data = read_file(path, XUI_LAYOUT_MAX_BYTES);
+    verify(data && !data->empty(), "Missing or invalid chat.layout.json beside xui_demo.exe");
+    return std::move(*data);
 }
 
 struct Pixels {
@@ -158,14 +163,11 @@ std::optional<DWORD> parse_palette_color(std::wstring_view text)
 {
     if (text.empty()) return default_color;
     if (text.size() != 7 || text.front() != L'#') return std::nullopt;
-    DWORD value = 0;
-    for (const auto digit : text.substr(1)) {
-        value <<= 4;
-        if (digit >= L'0' && digit <= L'9') value |= digit - L'0';
-        else if (digit >= L'a' && digit <= L'f') value |= digit - L'a' + 10;
-        else if (digit >= L'A' && digit <= L'F') value |= digit - L'A' + 10;
-        else return std::nullopt;
-    }
+    char digits[6];
+    size_t length;
+    uint32_t value;
+    if (xui_utf16_to_utf8(text.data() + 1, 6, digits, sizeof(digits), &length) ||
+        length != sizeof(digits) || !xui_parse_hex(digits, length, &value)) return std::nullopt;
     return value;
 }
 
@@ -212,11 +214,10 @@ xui_win32_combo_style model_combo_style(const codua_chat_palette& colors)
 std::wstring wide_text(std::string_view utf8)
 {
     if (utf8.empty()) return {};
-    const auto size = static_cast<int>(utf8.size());
-    const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), size, nullptr, 0);
-    verify(length > 0, "Invalid UTF-8 in xui data");
+    size_t length;
+    verify(!xui_utf8_to_utf16(utf8.data(), utf8.size(), nullptr, 0, &length), "Invalid UTF-8 in xui data");
     std::wstring wide(length, L'\0');
-    verify(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), size, wide.data(), length) == length,
+    verify(!xui_utf8_to_utf16(utf8.data(), utf8.size(), wide.data(), wide.size(), &length),
         "Could not decode UTF-8");
     return wide;
 }
@@ -224,13 +225,10 @@ std::wstring wide_text(std::string_view utf8)
 std::string utf8_text(std::wstring_view wide)
 {
     if (wide.empty()) return {};
-    const auto size = static_cast<int>(wide.size());
-    const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), size,
-        nullptr, 0, nullptr, nullptr);
-    verify(bytes > 0, "Could not encode UTF-8");
-    std::string text(bytes, '\0');
-    verify(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), size,
-        text.data(), bytes, nullptr, nullptr) == bytes, "Could not encode UTF-8");
+    size_t length;
+    verify(!xui_utf16_to_utf8(wide.data(), wide.size(), nullptr, 0, &length), "Could not encode UTF-8");
+    std::string text(length, '\0');
+    verify(!xui_utf16_to_utf8(wide.data(), wide.size(), text.data(), text.size(), &length), "Could not encode UTF-8");
     return text;
 }
 
@@ -390,9 +388,9 @@ public:
             }
             std::string file_catalog, file_layout;
             if (!embedded) {
-                std::ifstream input(history_path_, std::ios::binary);
-                verify(static_cast<bool>(input), "Could not open the Codua history");
-                file_catalog.assign(std::istreambuf_iterator<char>(input), {});
+                auto catalog = read_file(history_path_, SIZE_MAX);
+                verify(catalog.has_value(), "Could not read the Codua history");
+                file_catalog = std::move(*catalog);
                 file_layout = load_chat_layout();
             }
             const std::string_view bytes = embedded ? embedded->catalog : file_catalog;
@@ -2811,11 +2809,8 @@ private:
     bool receive_history_preview(bool streaming)
     {
         const auto& path = streaming ? history_stream_path_ : history_preview_path_;
-        std::ifstream file(path, std::ios::binary);
-        if (!file) return false;
-        std::string bytes{std::istreambuf_iterator<char>(file), {}};
-        file.close();
-        return apply_preview(std::move(bytes), streaming, path);
+        auto bytes = read_file(path, SIZE_MAX);
+        return bytes && apply_preview(std::move(*bytes), streaming, path);
     }
 
     bool apply_preview(std::string bytes, bool streaming, const std::filesystem::path& path)

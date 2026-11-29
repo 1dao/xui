@@ -1,4 +1,5 @@
 #include "win32.h"
+#include "utils.h"
 #include <windowsx.h>
 
 static unsigned modifiers(void)
@@ -87,7 +88,8 @@ static bool dispatch_text(xui_win32_input *input, UINT message, WPARAM value,
         utf16[0] = (wchar_t)value;
     }
     char utf8[5] = {0};
-    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, utf16, count, utf8, 4, NULL, NULL)) return false;
+    size_t bytes;
+    if (xui_utf16_to_utf8(utf16, (size_t)count, utf8, sizeof(utf8) - 1, &bytes)) return false;
     const xui_input_event event = {.type = XUI_INPUT_TEXT, .modifiers = modifiers(), .data.text = utf8};
     return (sink(context, &event) & XUI_INPUT_HANDLED) != 0;
 }

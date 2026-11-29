@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,6 +31,25 @@ typedef struct {
  * leaving an empty output on failure. */
 int xui_list_directory(const xui_path_char *path, xui_directory *out);
 void xui_free_directory(xui_directory *directory);
+
+typedef enum {
+    XUI_FILE_OK, XUI_FILE_IO_ERROR, XUI_FILE_TOO_LARGE, XUI_FILE_NO_MEMORY
+} xui_file_result;
+
+/* Reads raw bytes up to max_bytes. A successful empty file returns NULL and
+ * zero. The caller owns the buffer. Failures also clear both outputs. */
+xui_file_result xui_read_file(const xui_path_char *path, size_t max_bytes, char **data, size_t *size);
+
+/* Parses one to eight ASCII hex digits without a prefix. */
+bool xui_parse_hex(const char *digits, size_t length, uint32_t *value);
+
+#ifdef _WIN32
+/* Strict conversion of explicitly sized strings. Pass NULL and zero capacity
+ * to query the required length. Lengths exclude any caller-added terminator.
+ * Returns zero or a native Win32 error code. */
+int xui_utf8_to_utf16(const char *text, size_t length, wchar_t *out, size_t capacity, size_t *written);
+int xui_utf16_to_utf8(const wchar_t *text, size_t length, char *out, size_t capacity, size_t *written);
+#endif
 
 /* Returns a malloc-owned copy or NULL on failure or NULL input. */
 char *xui_copy_string(const char *text);

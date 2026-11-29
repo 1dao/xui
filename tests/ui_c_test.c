@@ -632,6 +632,45 @@ static void test_directory_listing(void)
     CHECK(!listing.count && !listing.entries);
 }
 
+static void test_shared_utils(void)
+{
+#ifdef _WIN32
+    const xui_path_char *path = L"examples/chat.layout.json";
+    const xui_path_char *invalid = L"";
+#else
+    const xui_path_char *path = "examples/chat.layout.json";
+    const xui_path_char *invalid = "";
+#endif
+    char *bytes;
+    size_t size;
+    CHECK(xui_read_file(path, XUI_LAYOUT_MAX_BYTES, &bytes, &size) == XUI_FILE_OK);
+    CHECK(size > 0 && bytes[0] == '{');
+    free(bytes);
+    const size_t limit = size;
+    CHECK(xui_read_file(path, limit, &bytes, &size) == XUI_FILE_OK && size == limit);
+    free(bytes);
+    CHECK(xui_read_file(path, limit - 1, &bytes, &size) == XUI_FILE_TOO_LARGE && !bytes && !size);
+    CHECK(xui_read_file(invalid, limit, &bytes, &size) == XUI_FILE_IO_ERROR && !bytes && !size);
+
+    uint32_t color;
+    CHECK(xui_parse_hex("a1Bc009F", 8, &color) && color == UINT32_C(0xa1bc009f));
+    CHECK(!xui_parse_hex("12x", 3, &color) && color == UINT32_C(0xa1bc009f));
+    CHECK(!xui_parse_hex("123456789", 9, &color));
+#ifdef _WIN32
+    const char text[] = "\xe4\xb8\xad\xf0\x9f\x98\x80";
+    wchar_t wide[3];
+    char round_trip[sizeof(text) - 1];
+    size_t length;
+    CHECK(xui_utf8_to_utf16(text, sizeof(text) - 1, NULL, 0, &length) == 0 && length == 3);
+    CHECK(xui_utf8_to_utf16(text, sizeof(text) - 1, wide, 2, &length) != 0 && !length);
+    CHECK(xui_utf8_to_utf16(text, sizeof(text) - 1, wide, 3, &length) == 0 && length == 3);
+    CHECK(xui_utf16_to_utf8(wide, length, round_trip, sizeof(round_trip), &length) == 0);
+    CHECK(length == sizeof(round_trip) && memcmp(text, round_trip, length) == 0);
+    CHECK(xui_utf8_to_utf16("\xc0\x80", 2, NULL, 0, &length) != 0 && !length);
+    CHECK(xui_utf16_to_utf8(wide + 1, 1, NULL, 0, &length) != 0 && !length);
+#endif
+}
+
 int main(void)
 {
     const xui_color black = {0, 0, 0, 255};
@@ -705,6 +744,7 @@ int main(void)
     test_resource_layout();
     test_layout_events();
     test_directory_listing();
+    test_shared_utils();
     puts("PASS pure C xui API");
     return 0;
 }

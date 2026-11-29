@@ -1,4 +1,5 @@
 #include "d3d11_renderer.h"
+#include "utils.h"
 
 #include <d2d1_1.h>
 #include <d2d1_1helper.h>
@@ -34,14 +35,12 @@ HRESULT decode(const char* utf8, std::wstring& text)
 {
     const std::size_t bytes = std::strlen(utf8);
     if (bytes == 0) return S_OK;
-    if (bytes > static_cast<std::size_t>((std::numeric_limits<int>::max)())) return E_INVALIDARG;
-    const int count = static_cast<int>(bytes);
-    const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, count, nullptr, 0);
-    if (!length) return HRESULT_FROM_WIN32(GetLastError());
+    size_t length;
+    int error = xui_utf8_to_utf16(utf8, bytes, nullptr, 0, &length);
+    if (error) return HRESULT_FROM_WIN32(error);
     text.resize(length);
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, count, text.data(), length)) {
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
+    error = xui_utf8_to_utf16(utf8, bytes, text.data(), text.size(), &length);
+    if (error) return HRESULT_FROM_WIN32(error);
     return S_OK;
 }
 
