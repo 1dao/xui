@@ -176,3 +176,19 @@ bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, 
     return (dispatched & XUI_INPUT_HANDLED) != 0 || message == WM_MOUSEMOVE || message == WM_MOUSELEAVE ||
         message == WM_LBUTTONDOWN || message == WM_LBUTTONUP || message == WM_CANCELMODE || message == WM_CAPTURECHANGED;
 }
+
+void xui_win32_step_messages(HWND window, HWND popup, xui_win32_message_filter filter, void *context)
+{
+    MSG message;
+    for (unsigned i = 0; i < 128 && IsWindow(window); ++i) {
+        if (!PeekMessageW(&message, window, 0, 0, PM_REMOVE) &&
+            !(popup && IsWindow(popup) && PeekMessageW(&message, popup, 0, 0, PM_REMOVE))) break;
+        if (message.message == WM_QUIT) {
+            PostQuitMessage((int)message.wParam);
+            return;
+        }
+        if (filter && filter(context, &message)) continue;
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+}

@@ -233,10 +233,10 @@ HRESULT xui_d3d11_prepare_swap_target(xui_d3d11_renderer* renderer, IDXGISwapCha
 HRESULT xui_d3d11_draw_swap_target(xui_d3d11_renderer* renderer, const xui_ui* ui)
 {
     if (!renderer || !ui) return E_INVALIDARG;
-    const auto chain = renderer->swap_chain;
-    if (!chain) return E_UNEXPECTED;
+    if (!renderer->swap_chain) return E_UNEXPECTED;
     const HRESULT result = xui_d3d11_draw(renderer, ui);
     if (result == D2DERR_RECREATE_TARGET) {
+        const auto chain = renderer->swap_chain;
         xui_d3d11_unbind_target(renderer);
         const HRESULT rebound = xui_d3d11_prepare_swap_target(renderer, chain.Get(),
             renderer->swap_width, renderer->swap_height, renderer->swap_dpi);

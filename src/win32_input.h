@@ -26,6 +26,11 @@ bool xui_win32_key_event(UINT message, WPARAM wparam, LPARAM lparam, xui_input_e
 bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, WPARAM wparam, LPARAM lparam,
                              xui_win32_input_sink sink, void *context, LRESULT *result);
 
+typedef bool (*xui_win32_message_filter)(void *context, const MSG *message);
+/* Dispatch a bounded batch for the window, its children, and an optional native popup
+ * on the owning thread. Owned top-level popups are not children of the window. */
+void xui_win32_step_messages(HWND window, HWND popup, xui_win32_message_filter filter, void *context);
+
 #ifdef __cplusplus
 }
 #endif

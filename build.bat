@@ -4,6 +4,7 @@ pushd "%~dp0" || exit /b 1
 
 set "BUILD_MODE=release"
 set "RUN_TEST=0"
+set "BUILD_LUA=0"
 set "CLEAN=0"
 set "OBJDIR="
 
@@ -16,6 +17,8 @@ if /I "%~1"=="debug" (
     set "BUILD_MODE=release"
 ) else if /I "%~1"=="test" (
     set "RUN_TEST=1"
+) else if /I "%~1"=="lua" (
+    set "BUILD_LUA=1"
 ) else if /I "%~1"=="clean" (
     set "CLEAN=1"
 ) else (
@@ -27,7 +30,8 @@ shift
 goto parse_args
 
 :help
-echo Usage: build.bat [debug^|release] [test]
+echo Usage: build.bat [debug^|release] [test] [lua]
+echo        Set XNET_ROOT to a built xnet2lua checkout when building lua.
 echo        build.bat clean
 popd
 exit /b 0
@@ -87,7 +91,19 @@ lib /nologo /OUT:"bin\xui_layout%SUFFIX%.lib" "%OBJDIR%\layout.obj" "%OBJDIR%\yy
 lib /nologo /OUT:"bin\xui_d3d11%SUFFIX%.lib" "%OBJDIR%\d3d11_renderer.obj" || goto failed
 lib /nologo /OUT:"bin\xui_win32%SUFFIX%.lib" "%OBJDIR%\win32_input.obj" "%OBJDIR%\win32_controls.obj" "%OBJDIR%\win32_form.obj" "%OBJDIR%\win32_services.obj" || goto failed
 set CHAT_OBJECTS="%OBJDIR%\chat_view.obj" "%OBJDIR%\chat_session.obj" "%OBJDIR%\chat_protocol.obj" "%OBJDIR%\chat_history.obj"
-link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib ole32.lib uuid.lib gdi32.lib comctl32.lib dwmapi.lib advapi32.lib winhttp.lib || goto failed
+set WIN32_LIBS=d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib ole32.lib uuid.lib gdi32.lib comctl32.lib dwmapi.lib advapi32.lib winhttp.lib
+if "%BUILD_LUA%"=="1" (
+    if not exist "%XNET_ROOT%\bin\xnet.lib" (
+        echo [ERROR] Set XNET_ROOT to the built xnet2lua checkout with the Lua import library.
+        goto failed
+    )
+    cl /nologo /std:c11 /utf-8 /W3 /Isrc /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /I"%XNET_ROOT%\3rd" /c src\lua_xui.c /Fo"%OBJDIR%\lua_xui.obj" || goto failed
+    cl /nologo /std:c11 /utf-8 /W3 %FLAGS% /I"%XNET_ROOT%\3rd" /c examples\lua_chat.c /Fo"%OBJDIR%\lua_chat.obj" || goto failed
+    cl %COMMON% %FLAGS% /c src\win32_surface.cpp /Fo"%OBJDIR%\win32_surface.obj" || goto failed
+    if not exist "bin\lua%SUFFIX%\" mkdir "bin\lua%SUFFIX%" || goto failed
+    link /nologo /DLL /INCREMENTAL:NO /OUT:"bin\lua%SUFFIX%\xui.dll" "%OBJDIR%\lua_xui.obj" "%OBJDIR%\lua_chat.obj" "%OBJDIR%\win32_surface.obj" "%OBJDIR%\win32.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" "%XNET_ROOT%\bin\xnet.lib" %WIN32_LIBS% || goto failed
+)
+link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" %WIN32_LIBS% || goto failed
 copy /Y "examples\chat.layout.json" "bin\chat.layout.json" >nul || goto failed
 
 echo [INFO] Output: %CD%\bin\xui_demo%SUFFIX%.exe

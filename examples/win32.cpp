@@ -3,9 +3,11 @@
 #include "folder_icon.h"
 #include "ui.hpp"
 #include "win32_controls.h"
+#include "win32_chat.h"
 #include "win32_form.hpp"
 #include "win32_input.h"
 #include "win32_services.h"
+#include "win32_surface.hpp"
 
 #include <commctrl.h>
 #include <d2d1.h>
@@ -246,7 +248,30 @@ struct ChatPacket {
 
 using SettingsFields = std::vector<std::wstring>;
 
-SettingsFields settings_request(INTERNET_PORT port, const std::wstring& route, const SettingsFields& fields)
+std::string encode_settings(const SettingsFields& fields)
+{
+    std::string body;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        if (i) body.push_back('\0');
+        body += utf8_text(fields[i]);
+    }
+    return body;
+}
+
+SettingsFields decode_settings(std::string_view response)
+{
+    SettingsFields reply;
+    size_t begin = 0;
+    for (size_t i = 0; i <= response.size(); ++i) {
+        if (i == response.size() || response[i] == '\0') {
+            reply.push_back(wide_text(response.substr(begin, i - begin)));
+            begin = i + 1;
+        }
+    }
+    return reply;
+}
+
+SettingsFields request_settings_http(INTERNET_PORT port, const std::wstring& route, const SettingsFields& fields)
 {
     using Handle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
     const Handle session(WinHttpOpen(L"Codua xui", WINHTTP_ACCESS_TYPE_NO_PROXY,
@@ -259,11 +284,7 @@ SettingsFields settings_request(INTERNET_PORT port, const std::wstring& route, c
     if (!request) return {};
     DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
     if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled))) return {};
-    std::string body;
-    for (size_t i = 0; i < fields.size(); ++i) {
-        if (i) body.push_back('\0');
-        body += utf8_text(fields[i]);
-    }
+    auto body = encode_settings(fields);
     const auto size = static_cast<DWORD>(body.size());
     if (!WinHttpSendRequest(request.get(), L"Content-Type: application/octet-stream\r\nX-Codua-Xui: 1",
             static_cast<DWORD>(-1), body.data(), size, size, 0) ||
@@ -279,15 +300,7 @@ SettingsFields settings_request(INTERNET_PORT port, const std::wstring& route, c
             response.size() + read > 16 * 1024 * 1024) return {};
         response.append(buffer, read);
     } while (read);
-    SettingsFields reply;
-    size_t begin = 0;
-    for (size_t i = 0; i <= response.size(); ++i) {
-        if (i == response.size() || response[i] == '\0') {
-            reply.push_back(wide_text(std::string_view(response).substr(begin, i - begin)));
-            begin = i + 1;
-        }
-    }
-    return reply;
+    return decode_settings(response);
 }
 
 xui::Win32Form settings_dialog(const wchar_t* title, std::vector<xui::Win32Form::Field> fields)
@@ -341,41 +354,57 @@ HIMAGELIST workspace_folder_images(UINT dpi)
     return images;
 }
 
+struct EmbeddedChat {
+    std::string_view catalog, layout;
+    xui_chat_settings_fn settings;
+    void* context;
+};
+
 class Demo {
     enum class Inspector { closed, workspace, models, tools, logs };
 
 public:
-    explicit Demo(bool self_test, std::filesystem::path history_path = {}, bool chat_test = false, INTERNET_PORT settings_port = 0)
-        : self_test_(self_test), chat_test_(chat_test), history_path_(std::move(history_path)),
-          settings_port_(settings_port), ui_(background)
+    explicit Demo(bool self_test, std::filesystem::path history_path = {}, bool chat_test = false,
+        INTERNET_PORT settings_port = 0, const EmbeddedChat* embedded = nullptr)
+        : self_test_(self_test), chat_test_(chat_test), embedded_(embedded != nullptr),
+          history_path_(std::move(history_path)), settings_port_(settings_port),
+          settings_(embedded ? embedded->settings : nullptr), settings_context_(embedded ? embedded->context : nullptr),
+          ui_(background)
     {
-        if (!history_path_.empty()) {
+        if (is_chat()) {
             if (settings_port_) {
                 const auto filename = history_path_.stem().wstring();
                 constexpr std::wstring_view prefix = L"xui-history-";
                 verify(filename.find(prefix) == 0, "Invalid xui settings route");
                 settings_route_ = L"/xui/" + filename.substr(prefix.size());
             }
-            history_stop_path_ = history_path_;
-            history_stop_path_ += L".stop";
-            history_selection_path_ = history_path_;
-            history_selection_path_ += L".select";
-            history_preview_path_ = history_path_;
-            history_preview_path_ += L".preview";
-            history_stream_path_ = history_path_;
-            history_stream_path_ += L".stream";
-            history_cancel_path_ = history_path_;
-            history_cancel_path_ += L".cancel";
-            history_wrap_path_ = history_path_;
-            history_wrap_path_ += L".wrap";
-            std::ifstream input(history_path_, std::ios::binary);
-            verify(static_cast<bool>(input), "Could not open the Codua history");
-            const std::string bytes{std::istreambuf_iterator<char>(input), {}};
+            if (!embedded_) {
+                history_stop_path_ = history_path_;
+                history_stop_path_ += L".stop";
+                history_selection_path_ = history_path_;
+                history_selection_path_ += L".select";
+                history_preview_path_ = history_path_;
+                history_preview_path_ += L".preview";
+                history_stream_path_ = history_path_;
+                history_stream_path_ += L".stream";
+                history_cancel_path_ = history_path_;
+                history_cancel_path_ += L".cancel";
+                history_wrap_path_ = history_path_;
+                history_wrap_path_ += L".wrap";
+            }
+            std::string file_catalog, file_layout;
+            if (!embedded) {
+                std::ifstream input(history_path_, std::ios::binary);
+                verify(static_cast<bool>(input), "Could not open the Codua history");
+                file_catalog.assign(std::istreambuf_iterator<char>(input), {});
+                file_layout = load_chat_layout();
+            }
+            const std::string_view bytes = embedded ? embedded->catalog : file_catalog;
+            const std::string_view layout = embedded ? embedded->layout : file_layout;
             ChatPacket decoded;
             verify(codua_chat_decode_catalog(bytes.data(), bytes.size(), &decoded.value) == CODUA_CHAT_PACKET_OK,
                 "Invalid Codua history");
             replace_history(decoded.value.catalog);
-            const auto layout = load_chat_layout();
             xui_layout_error layout_error{};
             const xui_layout_events events{
                 [](void*, xui_action_source source, xui_action_event type, const char* name) noexcept {
@@ -414,9 +443,7 @@ public:
                 },
                 [](void* context) noexcept {
                     try {
-                        std::ofstream stop(static_cast<Demo*>(context)->history_cancel_path_, std::ios::binary);
-                        stop.close();
-                        return static_cast<bool>(stop);
+                        return static_cast<Demo*>(context)->request_cancel();
                     } catch (...) { return false; }
                 },
             };
@@ -467,6 +494,7 @@ public:
         if (field_brush_) DeleteObject(field_brush_);
         if (search_brush_) DeleteObject(search_brush_);
         if (!history_wrap_path_.empty()) DeleteFileW(history_wrap_path_.c_str());
+        if (instance_) UnregisterClassW(window_class, instance_);
     }
 
     void initialize(HINSTANCE instance)
@@ -477,9 +505,10 @@ public:
         window_info.lpszClassName = window_class;
         window_info.lpfnWndProc = window_proc;
         window_info.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-        verify(RegisterClassW(&window_info) != 0, "RegisterClassW failed");
+        verify(RegisterClassW(&window_info) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS, "RegisterClassW failed");
+        instance_ = instance;
 
-        const bool history = !history_path_.empty();
+        const bool history = is_chat();
         for (size_t i = 0; i < palette_overrides_.size(); ++i) {
             if (history && !self_test_) palette_overrides_[i] = load_palette_overrides(static_cast<codua_chat_theme>(i));
             else palette_overrides_[i].fill(default_color);
@@ -528,34 +557,9 @@ public:
             verify(SetTimer(window_, 1, 80, nullptr) != 0, "Could not monitor the Codua history window");
         }
 
-        constexpr UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-        HRESULT result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-            nullptr, 0, D3D11_SDK_VERSION, device_.GetAddressOf(), nullptr, d3d_context_.GetAddressOf());
-        if (FAILED(result)) {
-            result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
-                nullptr, 0, D3D11_SDK_VERSION, device_.ReleaseAndGetAddressOf(), nullptr,
-                d3d_context_.ReleaseAndGetAddressOf());
-        }
-        check(result, "D3D11CreateDevice");
-
         ComPtr<IDXGIDevice> dxgi_device;
-        check(device_.As(&dxgi_device), "Get DXGI device");
-        ComPtr<IDXGIAdapter> adapter;
-        check(dxgi_device->GetAdapter(adapter.GetAddressOf()), "Get DXGI adapter");
-        ComPtr<IDXGIFactory2> factory;
-        check(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf())), "Get DXGI factory");
-
-        DXGI_SWAP_CHAIN_DESC1 desc{};
-        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        desc.SampleDesc.Count = 1;
-        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        // The chat window mixes D3D rendering with native GDI child controls.
-        // Use a blt swap chain so presenting the parent preserves those controls.
-        desc.BufferCount = history ? 1 : 2;
-        desc.SwapEffect = history ? DXGI_SWAP_EFFECT_DISCARD : DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        check(factory->CreateSwapChainForHwnd(device_.Get(), window_, &desc, nullptr, nullptr,
-            swap_chain_.GetAddressOf()), "Create D3D11 swap chain");
-        check(factory->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER), "Configure swap chain window");
+        check(xui::create_window_surface(window_, history, device_, d3d_context_, dxgi_device, swap_chain_),
+            "Create D3D11 window surface");
         xui_d3d11_renderer* renderer = nullptr;
         check(xui_d3d11_create(dxgi_device.Get(), &renderer), "Initialize Direct2D and DirectWrite");
         renderer_.reset(renderer);
@@ -566,11 +570,40 @@ public:
             const auto layout = xui_d3d11_wrapped_text_layout(renderer_.get());
             verify(xui_tree_set_text_layout(ui_.native_handle(), chat_.transcript, &layout),
                 "Could not enable transcript wrapping and selection");
-            std::ofstream wrap(history_wrap_path_, std::ios::binary);
-            wrap << "user-bubbles\nmarkdown-blocks\n";
-            wrap.close();
-            verify(static_cast<bool>(wrap), "Could not advertise transcript wrapping support");
+            if (!embedded_) {
+                std::ofstream wrap(history_wrap_path_, std::ios::binary);
+                wrap << "user-bubbles\nmarkdown-blocks\n";
+                wrap.close();
+                verify(static_cast<bool>(wrap), "Could not advertise transcript wrapping support");
+            }
         }
+    }
+
+    void show()
+    {
+        SetWindowPos(window_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW);
+    }
+    bool closed() const { return !window_; }
+    bool test_passed() const { return test_passed_; }
+    const std::string& pending_request() const { return pending_request_; }
+    void clear_request() { pending_request_.clear(); }
+    bool take_cancel() { return std::exchange(cancel_requested_, false); }
+
+    void step()
+    {
+        COMBOBOXINFO models{};
+        models.cbSize = sizeof(models);
+        const auto combo = controls_[CODUA_MODELS];
+        const HWND popup = combo && GetComboBoxInfo(combo, &models) ? models.hwndList : nullptr;
+        xui_win32_step_messages(window_, popup, [](void* context, const MSG* message) {
+            return static_cast<Demo*>(context)->dispatch_chat_shortcut(*message);
+        }, this);
+        if (window_failed_) throw std::runtime_error(window_error_);
+    }
+
+    bool push_preview(std::string_view bytes, bool streaming)
+    {
+        return apply_preview(std::string(bytes), streaming, {});
     }
 
     int run(int show)
@@ -750,7 +783,7 @@ public:
         DestroyWindow(input);
     }
 
-    int run_history_self_test()
+    void start_history_self_test()
     {
         DXGI_SWAP_CHAIN_DESC1 desc{};
         check(swap_chain_->GetDesc1(&desc), "Get chat swap chain description");
@@ -843,10 +876,45 @@ public:
             click({120, CODUA_HISTORY_TOP + 36});
         }
         verify(*codua_chat_get_state(session_.get()).pending_id, "History window did not request a conversation");
+    }
+
+    int run_history_self_test()
+    {
+        start_history_self_test();
         return run(SW_HIDE);
     }
 
 private:
+    bool is_chat() const { return embedded_ || !history_path_.empty(); }
+
+    SettingsFields settings_request(const SettingsFields& fields)
+    {
+        if (!embedded_) return request_settings_http(settings_port_, settings_route_, fields);
+        const auto request = encode_settings(fields);
+        std::string response;
+        const auto collect = [](void* output, const char* bytes, size_t size) noexcept {
+            try {
+                static_cast<std::string*>(output)->assign(bytes, size);
+                return true;
+            } catch (...) { return false; }
+        };
+        if (!settings_(settings_context_, request.data(), request.size(), collect, &response)) return {};
+        return decode_settings(response);
+    }
+
+    bool request_cancel()
+    {
+        if (embedded_) { cancel_requested_ = true; return true; }
+        std::ofstream stop(history_cancel_path_, std::ios::binary);
+        stop.close();
+        return static_cast<bool>(stop);
+    }
+
+    bool cancel_pending() const
+    {
+        return embedded_ ? cancel_requested_ : std::filesystem::exists(history_cancel_path_);
+    }
+
     bool dispatch_chat_shortcut(const MSG& message)
     {
         if (!session_ || message.message != WM_KEYDOWN || !message.hwnd ||
@@ -919,9 +987,12 @@ private:
             try {
                 return app->handle_message(message, wparam, lparam);
             } catch (const std::exception& error) {
-                app->report_error(error.what());
                 app->window_failed_ = true;
-                PostQuitMessage(1);
+                if (app->embedded_) std::snprintf(app->window_error_, sizeof(app->window_error_), "%s", error.what());
+                else {
+                    app->report_error(error.what());
+                    PostQuitMessage(1);
+                }
                 return 0;
             }
         }
@@ -1084,7 +1155,7 @@ private:
             }
             return DefWindowProcW(window_, message, wparam, lparam);
         case WM_GETMINMAXINFO:
-            if (history_path_.empty()) {
+            if (!is_chat()) {
                 return DefWindowProcW(window_, message, wparam, lparam);
             }
             if (const UINT dpi = GetDpiForWindow(window_)) {
@@ -1115,30 +1186,28 @@ private:
                 EndMenu();
                 return 0;
             }
-            if (!history_path_.empty()) {
-                if (GetFileAttributesW(history_path_.c_str()) == INVALID_FILE_ATTRIBUTES
-                    || GetFileAttributesW(history_stop_path_.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                    PostMessageW(window_, WM_CLOSE, 0, 0);
-                } else {
+            if (wparam == 1 && is_chat()) {
+                if (!embedded_) {
+                    if (GetFileAttributesW(history_path_.c_str()) == INVALID_FILE_ATTRIBUTES ||
+                        GetFileAttributesW(history_stop_path_.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                        PostMessageW(window_, WM_CLOSE, 0, 0);
+                        return 0;
+                    }
                     const auto state = codua_chat_get_state(session_.get());
                     if (*state.pending_id && !receive_history_preview(false) &&
-                        (state.send == CODUA_CHAT_SEND_STOP || state.send == CODUA_CHAT_SEND_STOPPING)) {
+                        (state.send == CODUA_CHAT_SEND_STOP || state.send == CODUA_CHAT_SEND_STOPPING))
                         receive_history_preview(true);
-                    }
-                    if (inspector_ == Inspector::tools && tools_refresh_at_ && GetTickCount64() >= tools_refresh_at_) {
-                        show_tools_catalog(settings_request(settings_port_, settings_route_, {L"tools"}));
-                    }
-                    if (inspector_ == Inspector::logs && log_refresh_at_ && GetTickCount64() >= log_refresh_at_) {
-                        refresh_log_catalog();
-                    }
                 }
+                if (test_tools_phase_) advance_test_tools();
+                if (inspector_ == Inspector::tools && tools_refresh_at_ && GetTickCount64() >= tools_refresh_at_)
+                    show_tools_catalog(settings_request({L"tools"}));
+                if (inspector_ == Inspector::logs && log_refresh_at_ && GetTickCount64() >= log_refresh_at_)
+                    refresh_log_catalog();
             }
             return 0;
         case WM_DESTROY:
-            if (!history_path_.empty()) {
-                KillTimer(window_, 1);
-            }
-            PostQuitMessage(0);
+            if (is_chat()) KillTimer(window_, 1);
+            if (!embedded_) PostQuitMessage(0);
             return 0;
         case WM_NCDESTROY: {
             const auto window = window_;
@@ -1215,7 +1284,7 @@ private:
     void report_error(const char* message) const
     {
         std::fprintf(stderr, "%s\n", message);
-        if (!self_test_ && history_path_.empty()) {
+        if (!self_test_ && !is_chat()) {
             MessageBoxA(window_, message, "xui", MB_OK | MB_ICONERROR);
         }
     }
@@ -1654,7 +1723,7 @@ private:
 
     SettingsFields query_settings(const SettingsFields& fields)
     {
-        auto result = settings_request(settings_port_, settings_route_, fields);
+        auto result = settings_request(fields);
         if (result.empty() || result[0] != L"ok") {
             const auto summary = result.size() > 1 ? result[1].c_str() : L"无法连接 xui 设置服务。";
             MessageBoxW(window_, summary, L"Codua", MB_OK | MB_ICONWARNING);
@@ -1826,7 +1895,7 @@ private:
 
     void refresh_log_catalog()
     {
-        show_log_catalog(settings_request(settings_port_, settings_route_, {L"logs"}));
+        show_log_catalog(settings_request({L"logs"}));
     }
 
     void show_log_catalog(const SettingsFields& fields)
@@ -2389,6 +2458,27 @@ private:
         SendMessageW(combo, CB_SHOWDROPDOWN, TRUE, 0);
         RECT reopened{};
         const bool stable = GetWindowRect(info.hwndList, &reopened) && EqualRect(&popup, &reopened);
+        if (embedded_) {
+            verify(InvalidateRect(info.hwndList, nullptr, FALSE), "Could not invalidate the model list");
+            step();
+            verify(!GetUpdateRect(info.hwndList, nullptr, FALSE), "The embedded message pump must paint the model list");
+            const auto previous = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+            const auto next = previous == 0 ? 1 : 0;
+            RECT row{};
+            verify(SendMessageW(info.hwndList, LB_GETITEMRECT, next, reinterpret_cast<LPARAM>(&row)) != LB_ERR,
+                "Could not find the alternate model row");
+            const auto point = MAKELPARAM((row.left + row.right) / 2, (row.top + row.bottom) / 2);
+            verify(PostMessageW(info.hwndList, WM_MOUSEMOVE, 0, point) &&
+                PostMessageW(info.hwndList, WM_LBUTTONDOWN, MK_LBUTTON, point) &&
+                PostMessageW(info.hwndList, WM_LBUTTONUP, 0, point), "Could not queue a model row click");
+            step();
+            verify(SendMessageW(combo, CB_GETCURSEL, 0, 0) == next &&
+                !SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) &&
+                control_text(controls_[CODUA_CLASSIC_TAB]) == control_text(combo),
+                "Clicking a model row must select it, update the tab and close the list");
+            SendMessageW(combo, CB_SETCURSEL, previous, 0);
+            sync_model_tab();
+        }
         SendMessageW(combo, CB_SHOWDROPDOWN, FALSE, 0);
         verify(stable, "Reopening the model list must keep the same bounds");
 
@@ -2710,6 +2800,11 @@ private:
         const std::unique_ptr<char, decltype(&std::free)> bytes(
             codua_chat_encode_request(id, action, profile, text), std::free);
         if (!bytes) return false;
+        if (embedded_) {
+            pending_request_.assign(bytes.get());
+            cancel_requested_ = false;
+            return true;
+        }
         DeleteFileW(history_cancel_path_.c_str());
         std::ofstream request(history_selection_path_, std::ios::binary);
         request << bytes.get();
@@ -2724,6 +2819,11 @@ private:
         if (!file) return false;
         std::string bytes{std::istreambuf_iterator<char>(file), {}};
         file.close();
+        return apply_preview(std::move(bytes), streaming, path);
+    }
+
+    bool apply_preview(std::string bytes, bool streaming, const std::filesystem::path& path)
+    {
         if (streaming && bytes == last_stream_) return false;
         ChatPacket decoded;
         const auto state = codua_chat_get_state(session_.get());
@@ -2734,8 +2834,10 @@ private:
         if (streaming != (reply.kind == CODUA_CHAT_STREAM) ||
             !codua_chat_accepts(session_.get(), reply.token, reply.kind)) return false;
         if (!streaming) {
-            if (!DeleteFileW(path.c_str())) return false;
-            DeleteFileW(history_stream_path_.c_str());
+            if (!embedded_) {
+                if (!DeleteFileW(path.c_str())) return false;
+                DeleteFileW(history_stream_path_.c_str());
+            }
             last_stream_.clear();
             if (decoded.value.has_catalog) replace_history(decoded.value.catalog);
         }
@@ -2756,12 +2858,12 @@ private:
             if (chat_test_ && !test_stream_seen_ && last_stream_.find("模拟流式片段") != std::string::npos) {
                 verify_markdown_preview(reply);
                 UpdateWindow(window_);
-                const auto log = settings_request(settings_port_, settings_route_, {L"logs"});
+                const auto log = settings_request({L"logs"});
                 verify(log.size() == 6 && log[1] == L"pending" && log[2] == L"2" && log[4] == L"1",
                     "API requests must appear in newest-first order while streaming");
                 verify(test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter must be consumed while generating");
                 verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP &&
-                    !std::filesystem::exists(history_cancel_path_), "Ctrl+Enter must not stop generation");
+                    !cancel_pending(), "Ctrl+Enter must not stop generation");
                 SendMessageW(controls_[CODUA_SEND], BM_CLICK, 0, 0);
                 verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOPPING,
                     "The Stop button must still stop generation");
@@ -3001,6 +3103,55 @@ private:
         KillTimer(window_, timer);
     }
 
+    void advance_test_tools()
+    {
+        const auto tools = settings_request({L"tools"});
+        if (tools.size() <= 2 || tools[1] != L"ready") {
+            verify(GetTickCount64() < test_tools_deadline_, "The MCP fixture did not finish connecting");
+            return;
+        }
+        if (test_tools_phase_ == 1) {
+            verify(std::find(tools.begin(), tools.end(), L"mcp__fixture_project__inspect") != tools.end(),
+                "The tool catalog must show tools discovered over HTTP");
+            const auto removed = settings_request({L"mcp-delete", L"fixture_user"});
+            verify(!removed.empty() && removed[0] == L"ok", "Could not remove the user MCP server");
+            test_tools_phase_ = 2;
+            test_tools_deadline_ = GetTickCount64() + 3000;
+            return;
+        }
+        verify(std::find(tools.begin(), tools.end(), L"fixture_user") == tools.end(),
+            "The deleted user MCP server must be absent");
+        test_tools_phase_ = 0;
+        for (const auto panel : {Inspector::models, Inspector::tools, Inspector::logs}) {
+            set_inspector(panel);
+            verify((GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE) && control_text(inspector_close_) == L"×",
+                "Each inspector panel must show an X close button");
+            const bool show_action = (GetWindowLongW(inspector_action_, GWL_STYLE) & WS_VISIBLE) != 0;
+            verify(show_action == (panel != Inspector::models),
+                "Only the MCP and API panels should show a secondary action");
+            SendMessageW(inspector_close_, BM_CLICK, 0, 0);
+            verify(inspector_ == Inspector::closed && !(GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE),
+                "Each inspector panel must close via its button");
+        }
+        verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
+        const HWND editor = controls_[CODUA_EDITOR];
+        SetWindowTextW(editor, L"");
+        verify(!test_editor_shortcut(0), "Plain Enter must pass through to the editor");
+        SendMessageW(editor, WM_CHAR, L'\r', 0);
+        verify(control_text(editor) == L"\r\n", "Plain Enter must insert a newline");
+        SetWindowTextW(editor, L"继续聊天测试");
+        verify(!test_editor_shortcut(XUI_MOD_CONTROL | XUI_MOD_SHIFT), "Shortcut modifiers must match exactly");
+        SendMessageW(editor, WM_IME_STARTCOMPOSITION, 0, 0);
+        verify(!test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter must reach the IME during composition");
+        SendMessageW(editor, WM_IME_ENDCOMPOSITION, 0, 0);
+        verify(!test_editor_shortcut(XUI_MOD_CONTROL, VK_PROCESSKEY), "IME-owned keys must pass through");
+        verify(test_editor_shortcut(XUI_MOD_CONTROL, VK_RETURN, 1L << 30) &&
+            codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_READY,
+            "Holding Enter must not send a message");
+        verify(test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter was not recognized");
+        verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP, "Composer did not submit the message");
+    }
+
     void verify_history_preview(const codua_chat_reply& reply)
     {
         if (chat_test_) {
@@ -3031,82 +3182,40 @@ private:
                 verify_rounded_chat_menu([this] { SendMessageW(controls_[CODUA_ACTIONS], BM_CLICK, 0, 0); });
                 verify_transcript_copy(reply);
                 verify_workspace();
-                const auto catalog = settings_request(settings_port_, settings_route_, {L"models", L"2"});
+                const auto catalog = settings_request({L"models", L"2"});
                 verify(catalog.size() == 6 && catalog[0] == L"ok" && catalog[1] == L"2" && catalog[4] == L"离线模型",
                     "The settings catalog must retain model order and selection");
-                const auto profile = settings_request(settings_port_, settings_route_, {L"model-read", L"2"});
+                const auto profile = settings_request({L"model-read", L"2"});
                 verify(profile.size() == 11 && profile[3] == L"second" && profile[10] == L"1" &&
                     std::find(profile.begin(), profile.end(), L"offline") == profile.end(),
                     "Model inspection must indicate credential status without returning the token");
-                const auto added = settings_request(settings_port_, settings_route_, {L"model-add", L"", L"测试模型",
+                const auto added = settings_request({L"model-add", L"", L"测试模型",
                     L"http://127.0.0.1/v1", L"fixture", L"openai", L"test-only-key", L"", L"2"});
                 verify(added.size() == 8 && added[1] == L"3" && added[6] == L"测试模型", "Could not add a local model");
-                const auto edited = settings_request(settings_port_, settings_route_, {L"model-save", added[7], L"改名",
+                const auto edited = settings_request({L"model-save", added[7], L"改名",
                     L"http://127.0.0.1/v1", L"fixture", L"openai", L"", L"", L"2"});
                 verify(edited.size() == 8 && edited[1] == L"2" && edited[6] == L"改名", "Could not edit the local model");
-                const auto deleted = settings_request(settings_port_, settings_route_, {L"model-delete", added[7],
+                const auto deleted = settings_request({L"model-delete", added[7],
                     L"", L"", L"", L"", L"", L"", L"2"});
                 verify(deleted == catalog, "Deleting the local model must preserve the active selection");
-                const auto tools = settings_request(settings_port_, settings_route_, {L"tools"});
+                const auto tools = settings_request({L"tools"});
                 verify(!tools.empty() && tools[0] == L"ok" &&
                     std::find(tools.begin(), tools.end(), L"Read") != tools.end() &&
                     std::find(tools.begin(), tools.end(), L"fixture_project") != tools.end(),
                     "The tools panel must list built-in tools and project MCP servers");
-                const auto project = settings_request(settings_port_, settings_route_, {L"mcp-read", L"fixture_project"});
+                const auto project = settings_request({L"mcp-read", L"fixture_project"});
                 verify(project.size() == 7 && project[5] == L"project", "Could not inspect the project server");
-                const auto rejected = settings_request(settings_port_, settings_route_, {L"mcp-delete", L"fixture_project"});
+                const auto rejected = settings_request({L"mcp-delete", L"fixture_project"});
                 verify(!rejected.empty() && rejected[0] == L"error",
                     "Project MCP configuration must remain workspace-owned");
-                const auto mcp = settings_request(settings_port_, settings_route_, {L"mcp-save", L"", L"fixture_user",
+                const auto mcp = settings_request({L"mcp-save", L"", L"fixture_user",
                     L"http", project[3], L"[]", L"{\"Authorization\":\"fixture-only\"}", L"2"});
                 verify(!mcp.empty() && mcp[0] == L"ok" &&
                     std::find(mcp.begin(), mcp.end(), L"fixture_user") != mcp.end(), "Could not save and reload user MCP");
-                const auto user = settings_request(settings_port_, settings_route_, {L"mcp-read", L"fixture_user"});
+                const auto user = settings_request({L"mcp-read", L"fixture_user"});
                 verify(user.size() == 7 && user[5] == L"user" && user[6] == L"1", "MCP settings must mask headers");
-                const auto settled = [&] {
-                    for (int i = 0; i < 25; ++i) {
-                        const auto data = settings_request(settings_port_, settings_route_, {L"tools"});
-                        if (data.size() > 2 && data[1] == L"ready") return data;
-                        Sleep(40);
-                    }
-                    return SettingsFields{};
-                };
-                const auto connected = settled();
-                verify(std::find(connected.begin(), connected.end(), L"mcp__fixture_project__inspect") != connected.end(),
-                    "The tool catalog must show tools discovered over HTTP");
-                const auto removed = settings_request(settings_port_, settings_route_, {L"mcp-delete", L"fixture_user"});
-                const auto remaining = settled();
-                verify(!removed.empty() && removed[0] == L"ok" && !remaining.empty() &&
-                    std::find(remaining.begin(), remaining.end(), L"fixture_user") == remaining.end(),
-                    "Could not remove the user MCP server");
-                for (const auto panel : {Inspector::models, Inspector::tools, Inspector::logs}) {
-                    set_inspector(panel);
-                    verify((GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE) && control_text(inspector_close_) == L"×",
-                        "Each inspector panel must show an X close button");
-                    const bool show_action = (GetWindowLongW(inspector_action_, GWL_STYLE) & WS_VISIBLE) != 0;
-                    verify(show_action == (panel != Inspector::models),
-                        "Only the MCP and API panels should show a secondary action");
-                    SendMessageW(inspector_close_, BM_CLICK, 0, 0);
-                    verify(inspector_ == Inspector::closed && !(GetWindowLongW(inspector_close_, GWL_STYLE) & WS_VISIBLE),
-                        "Each inspector panel must close via its button");
-                }
-                verify(SendMessageW(controls_[CODUA_MODELS], CB_SETCURSEL, 1, 0) == 1, "Could not select the second model");
-                const HWND editor = controls_[CODUA_EDITOR];
-                SetWindowTextW(editor, L"");
-                verify(!test_editor_shortcut(0), "Plain Enter must pass through to the editor");
-                SendMessageW(editor, WM_CHAR, L'\r', 0);
-                verify(control_text(editor) == L"\r\n", "Plain Enter must insert a newline");
-                SetWindowTextW(editor, L"继续聊天测试");
-                verify(!test_editor_shortcut(XUI_MOD_CONTROL | XUI_MOD_SHIFT), "Shortcut modifiers must match exactly");
-                SendMessageW(editor, WM_IME_STARTCOMPOSITION, 0, 0);
-                verify(!test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter must reach the IME during composition");
-                SendMessageW(editor, WM_IME_ENDCOMPOSITION, 0, 0);
-                verify(!test_editor_shortcut(XUI_MOD_CONTROL, VK_PROCESSKEY), "IME-owned keys must pass through");
-                verify(test_editor_shortcut(XUI_MOD_CONTROL, VK_RETURN, 1L << 30) &&
-                    codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_READY,
-                    "Holding Enter must not send a message");
-                verify(test_editor_shortcut(XUI_MOD_CONTROL), "Ctrl+Enter was not recognized");
-                verify(codua_chat_get_state(session_.get()).send == CODUA_CHAT_SEND_STOP, "Composer did not submit the message");
+                test_tools_phase_ = 1;
+                test_tools_deadline_ = GetTickCount64() + 3000;
                 return;
             }
             if (test_chat_stage_ == 6) {
@@ -3144,19 +3253,19 @@ private:
                 verify(test_stream_seen_ && kind == CODUA_CHAT_SENT && status.find("已停止") != std::string_view::npos,
                     "The streamed turn did not stop and finish correctly");
                 verify(control_text(controls_[CODUA_EDITOR]).empty(), "The streamed turn did not clear the composer");
-                const auto detail = settings_request(settings_port_, settings_route_, {L"log-read", L"2"});
+                const auto detail = settings_request({L"log-read", L"2"});
                 verify(detail.size() == 4 && detail[1].find(L"缓存命中 75%") != std::wstring::npos &&
                     detail[3].size() < 7100, "Request details must include usage and a bounded preview");
-                const auto request = settings_request(settings_port_, settings_route_, {L"log-request", L"2"});
+                const auto request = settings_request({L"log-request", L"2"});
                 verify(request.size() == 2 && request[1].find(L"Authorization: ***redacted***") != std::wstring::npos &&
                     request[1].find(L"fixture-authorization") == std::wstring::npos &&
                     request[1].find(L"{\"prompt\":\"中文\"}") != std::wstring::npos, "Request copy data must mask credentials");
-                const auto response = settings_request(settings_port_, settings_route_, {L"log-response", L"2"});
+                const auto response = settings_request({L"log-response", L"2"});
                 verify(response.size() == 2 && response[1].size() == 4000000 + std::wstring_view(L"\n…[原始响应已截断]").size() &&
                     response[1].find(L"data: ") == 0, "Response copy data must retain the capped raw body");
                 const SettingsFields empty{L"ok", L"ready"};
-                verify(settings_request(settings_port_, settings_route_, {L"log-clear"}) == empty &&
-                    settings_request(settings_port_, settings_route_, {L"logs"}) == empty,
+                verify(settings_request({L"log-clear"}) == empty &&
+                    settings_request({L"logs"}) == empty,
                     "Clearing API records must leave an empty log");
                 apply_chat_theme(CODUA_THEME_DARK);
                 show_rename(true);
@@ -3213,8 +3322,11 @@ private:
             }
             verify(text_pixels > 20, "Conversation text was not rendered");
         }
-        std::puts("XUI_PREVIEW_READY");
-        std::fflush(stdout);
+        test_passed_ = true;
+        if (!embedded_) {
+            std::puts("XUI_PREVIEW_READY");
+            std::fflush(stdout);
+        }
         PostMessageW(window_, WM_CLOSE, 0, 0);
     }
 
@@ -3377,7 +3489,7 @@ private:
         check(prepared, "Prepare the D3D11 swap chain target");
         if (prepared == S_OK) {
             dpi_ = static_cast<float>(viewport.dpi);
-            if (history_path_.empty()) ui_.resize(viewport.logical_width, viewport.logical_height);
+            if (!is_chat()) ui_.resize(viewport.logical_width, viewport.logical_height);
             else layout_composer(viewport.logical_width, viewport.logical_height, viewport.dpi);
         }
         check(xui_d3d11_draw_swap_target(renderer_.get(), ui_.native_handle()), "Draw xui frame");
@@ -3414,6 +3526,10 @@ private:
 
     bool self_test_;
     bool chat_test_;
+    bool embedded_;
+    bool test_passed_ = false;
+    int test_tools_phase_ = 0;
+    ULONGLONG test_tools_deadline_ = 0;
     int test_chat_stage_ = 0;
     bool test_stream_seen_ = false;
     std::filesystem::path history_path_;
@@ -3425,6 +3541,12 @@ private:
     std::filesystem::path history_wrap_path_;
     INTERNET_PORT settings_port_ = 0;
     std::wstring settings_route_;
+    xui_chat_settings_fn settings_;
+    void* settings_context_;
+    std::string pending_request_;
+    bool cancel_requested_ = false;
+    HINSTANCE instance_ = nullptr;
+    char window_error_[256]{};
     std::unique_ptr<codua_chat_history, decltype(&codua_chat_history_destroy)> history_{
         nullptr, codua_chat_history_destroy};
     codua_chat_view chat_{};
@@ -3494,6 +3616,76 @@ private:
 };
 
 } // namespace
+
+struct xui_win32_chat {
+    Demo app;
+};
+
+namespace {
+struct ChatDpiContext {
+    const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ~ChatDpiContext() { if (previous) SetThreadDpiAwarenessContext(previous); }
+};
+}
+
+xui_win32_chat* xui_win32_chat_open(const char* catalog, size_t catalog_size, const char* layout, size_t layout_size,
+    xui_chat_settings_fn settings, void* context, xui_chat_mode mode, xui_chat_error* error)
+{
+    try {
+        const ChatDpiContext dpi;
+        const EmbeddedChat embedded{{catalog, catalog_size}, {layout, layout_size}, settings, context};
+        std::unique_ptr<xui_win32_chat> chat(new xui_win32_chat{
+            Demo(mode != XUI_CHAT_NORMAL, {}, mode == XUI_CHAT_TEST_CONVERSATION, 0, &embedded)});
+        HINSTANCE instance = nullptr;
+        verify(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            window_class, &instance), "Could not locate the native chat window module");
+        chat->app.initialize(instance);
+        if (mode != XUI_CHAT_NORMAL) chat->app.start_history_self_test();
+        else chat->app.show();
+        return chat.release();
+    } catch (const std::exception& failure) {
+        std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
+        return nullptr;
+    }
+}
+
+void xui_win32_chat_destroy(xui_win32_chat* chat) { delete chat; }
+bool xui_win32_chat_closed(const xui_win32_chat* chat) { return chat->app.closed(); }
+bool xui_win32_chat_test_passed(const xui_win32_chat* chat) { return chat->app.test_passed(); }
+void xui_win32_chat_clear_request(xui_win32_chat* chat) { chat->app.clear_request(); }
+bool xui_win32_chat_take_cancel(xui_win32_chat* chat) { return chat->app.take_cancel(); }
+
+const char* xui_win32_chat_request(const xui_win32_chat* chat, size_t* size)
+{
+    const auto& request = chat->app.pending_request();
+    *size = request.size();
+    return request.empty() ? nullptr : request.data();
+}
+
+bool xui_win32_chat_step(xui_win32_chat* chat, xui_chat_error* error)
+{
+    try {
+        const ChatDpiContext dpi;
+        chat->app.step();
+        return true;
+    } catch (const std::exception& failure) {
+        std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
+        return false;
+    }
+}
+
+bool xui_win32_chat_receive(xui_win32_chat* chat, const char* packet, size_t size, bool streaming,
+    bool* accepted, xui_chat_error* error)
+{
+    try {
+        const ChatDpiContext dpi;
+        *accepted = !chat->app.closed() && chat->app.push_preview({packet, size}, streaming);
+        return true;
+    } catch (const std::exception& failure) {
+        std::snprintf(error->message, sizeof(error->message), "%s", failure.what());
+        return false;
+    }
+}
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 {

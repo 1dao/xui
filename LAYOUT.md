@@ -88,6 +88,24 @@ Event pointers and strings are borrowed for the duration of `emit`.
 For a programmatically bound C handler, use `xui_set_button_callback`
 or `xui_set_tree_callback` as before.
 
+## Using xui from Lua on Windows
+
+Set `XNET_ROOT` to a Windows xnet2lua checkout built with the embedded Lua
+API exports, then run `build.bat release lua`. This creates `bin/lua/xui.dll`.
+Use the `xnet.exe` that supplied `bin/xnet.lib` to load the module so native
+calls use its Lua runtime. Run `examples/window.lua` from the xui root for
+a complete example.
+
+Call `xui.open(width, height, title)` on the thread that will drive the
+window. Load a JSON layout with `window:load_layout(json)`, call
+`window:step()` each tick, and drain `window:poll_event()` until it returns
+nil. Click and selection events include `type`, `action`, and `widget`.
+Selections also include `node_id` and `node_label`. Use
+`window:set_text(id, text)` with the layout's string ID and check
+`window:should_close()` before shutting down. `window:close()` releases
+the native window and may be called more than once. Open, layout, and
+rendering errors return `nil` and an error string.
+
 ```text
 ┌──────────────── Title bar and tabs ────────────────┐
 ├──────────┬───────────────────────────┬─────────────┤
