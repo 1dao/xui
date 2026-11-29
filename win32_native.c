@@ -1,6 +1,6 @@
 #define COBJMACROS
 #include "win32.h"
-#include "ui_internal.h"
+#include "ui.inl"
 
 #include <commctrl.h>
 #include <dwmapi.h>

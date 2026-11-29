@@ -1,5 +1,5 @@
-#ifndef XUI_UI_INTERNAL_H
-#define XUI_UI_INTERNAL_H
+#ifndef XUI_UI_INL
+#define XUI_UI_INL
 
 #include "ui.h"
 

@@ -1,4 +1,4 @@
-#include "ui_internal.h"
+#include "ui.inl"
 #include "utils.h"
 
 #include <float.h>
