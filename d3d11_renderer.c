@@ -1,7 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <initguid.h>
-#include "d3d11_sdk_internal.h"
+#include "d3d11_sdk.inl"
 #include "utils.h"
 
 #include <float.h>

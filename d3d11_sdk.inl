@@ -1,5 +1,5 @@
-#ifndef XUI_D3D11_SDK_INTERNAL_H
-#define XUI_D3D11_SDK_INTERNAL_H
+#ifndef XUI_D3D11_SDK_INL
+#define XUI_D3D11_SDK_INL
 
 #include "d3d11_renderer.h"
 

@@ -1,4 +1,4 @@
-#include "d3d11_sdk_internal.h"
+#include "d3d11_sdk.inl"
 
 #include <initguid.h>
 #include <stdlib.h>
