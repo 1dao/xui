@@ -81,15 +81,13 @@ cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_session.c /Fo"%OBJDI
 cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_protocol.c /Fo"%OBJDIR%\chat_protocol.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_history.c /Fo"%OBJDIR%\chat_history.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c win32_input.c /Fo"%OBJDIR%\win32_input.obj" || goto failed
-cl %COMMON% %FLAGS% /c win32_controls.cpp /Fo"%OBJDIR%\win32_controls.obj" || goto failed
-cl %COMMON% %FLAGS% /c win32_form.cpp /Fo"%OBJDIR%\win32_form.obj" || goto failed
-cl %COMMON% %FLAGS% /c win32_services.cpp /Fo"%OBJDIR%\win32_services.obj" || goto failed
+cl %COMMON% %FLAGS% /c win32_native.cpp /Fo"%OBJDIR%\win32_native.obj" || goto failed
 cl %COMMON% %FLAGS% /c d3d11_renderer.cpp /Fo"%OBJDIR%\d3d11_renderer.obj" || goto failed
 cl %COMMON% %FLAGS% /c examples\win32.cpp /Fo"%OBJDIR%\win32.obj" || goto failed
 lib /nologo /OUT:"bin\xui%SUFFIX%.lib" "%OBJDIR%\ui.obj" || goto failed
 lib /nologo /OUT:"bin\xui_layout%SUFFIX%.lib" "%OBJDIR%\layout.obj" "%OBJDIR%\yyjson.obj" || goto failed
 lib /nologo /OUT:"bin\xui_d3d11%SUFFIX%.lib" "%OBJDIR%\d3d11_renderer.obj" || goto failed
-lib /nologo /OUT:"bin\xui_win32%SUFFIX%.lib" "%OBJDIR%\win32_input.obj" "%OBJDIR%\win32_controls.obj" "%OBJDIR%\win32_form.obj" "%OBJDIR%\win32_services.obj" || goto failed
+lib /nologo /OUT:"bin\xui_win32%SUFFIX%.lib" "%OBJDIR%\win32_input.obj" "%OBJDIR%\win32_native.obj" || goto failed
 set CHAT_OBJECTS="%OBJDIR%\chat_view.obj" "%OBJDIR%\chat_session.obj" "%OBJDIR%\chat_protocol.obj" "%OBJDIR%\chat_history.obj"
 set WIN32_LIBS=d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib ole32.lib uuid.lib gdi32.lib comctl32.lib dwmapi.lib advapi32.lib winhttp.lib
 if "%BUILD_LUA%"=="1" (
@@ -99,9 +97,8 @@ if "%BUILD_LUA%"=="1" (
     )
     cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /I"%XNET_ROOT%\3rd" /c lua_xui.c /Fo"%OBJDIR%\lua_xui.obj" || goto failed
     cl /nologo /std:c11 /utf-8 /W3 %FLAGS% /I"%XNET_ROOT%\3rd" /c examples\lua_chat.c /Fo"%OBJDIR%\lua_chat.obj" || goto failed
-    cl %COMMON% %FLAGS% /c win32_surface.cpp /Fo"%OBJDIR%\win32_surface.obj" || goto failed
     if not exist "bin\lua%SUFFIX%\" mkdir "bin\lua%SUFFIX%" || goto failed
-    link /nologo /DLL /INCREMENTAL:NO /OUT:"bin\lua%SUFFIX%\xui.dll" "%OBJDIR%\lua_xui.obj" "%OBJDIR%\lua_chat.obj" "%OBJDIR%\win32_surface.obj" "%OBJDIR%\win32.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" "%XNET_ROOT%\bin\xnet.lib" %WIN32_LIBS% || goto failed
+    link /nologo /DLL /INCREMENTAL:NO /OUT:"bin\lua%SUFFIX%\xui.dll" "%OBJDIR%\lua_xui.obj" "%OBJDIR%\lua_chat.obj" "%OBJDIR%\win32.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" "%XNET_ROOT%\bin\xnet.lib" %WIN32_LIBS% || goto failed
 )
 link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" %WIN32_LIBS% || goto failed
 copy /Y "examples\chat.layout.json" "bin\chat.layout.json" >nul || goto failed
@@ -136,7 +133,7 @@ exit /b 0
 
 :clean_objects
 if exist "%~1\" (
-    for %%F in (ui.obj layout.obj yyjson.obj chat_view.obj chat_session.obj chat_protocol.obj chat_history.obj d3d11_renderer.obj win32.obj win32_input.obj win32_controls.obj win32_form.obj win32_services.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
+    for %%F in (ui.obj layout.obj yyjson.obj chat_view.obj chat_session.obj chat_protocol.obj chat_history.obj d3d11_renderer.obj win32.obj win32_input.obj win32_native.obj lua_xui.obj lua_chat.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
     rd "%~1" 2>nul
 )
 if exist ".obj-msvc\" rd ".obj-msvc" 2>nul

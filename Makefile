@@ -59,7 +59,7 @@ OBJECTS += $(CHAT_OBJECTS)
 ifeq ($(OS),Windows_NT)
     RENDER_LIB := $(BIN_DIR)/libxui_d3d11$(SUFFIX).a
     WIN32_LIB := $(BIN_DIR)/libxui_win32$(SUFFIX).a
-    WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_controls.o $(OBJ_DIR)/win32_form.o $(OBJ_DIR)/win32_services.o
+    WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_native.o
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX).exe
     TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/win32.o $(WIN32_OBJECTS)
@@ -76,7 +76,7 @@ ifeq ($(PLATFORM),macos)
     METAL_LIBS := -framework Foundation -framework CoreGraphics -framework CoreText -framework Metal
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX)
     TARGETS += $(METAL_LIB) $(APPKIT_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
-    OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/appkit_metal_view.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o
+    OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/appkit.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o
 endif
 
 .PHONY: all test clean
@@ -129,6 +129,7 @@ $(RENDER_LIB): $(OBJ_DIR)/d3d11_renderer.o | $(BIN_DIR)
 	$(AR) rcs $@ $<
 
 $(WIN32_LIB): $(WIN32_OBJECTS) | $(BIN_DIR)
+	$(call remove_files,$@)
 	$(AR) rcs $@ $^
 
 $(DEMO): $(OBJ_DIR)/win32.o $(CHAT_OBJECTS) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
@@ -161,10 +162,11 @@ $(OBJ_DIR)/macos.o: examples/macos.m Makefile | $(OBJ_DIR)
 $(OBJ_DIR)/macos_settings.o: examples/macos_settings.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/appkit_metal_view.o: appkit_metal_view.m Makefile | $(OBJ_DIR)
+$(OBJ_DIR)/appkit.o: appkit.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
-$(APPKIT_LIB): $(OBJ_DIR)/appkit_metal_view.o | $(BIN_DIR)
+$(APPKIT_LIB): $(OBJ_DIR)/appkit.o | $(BIN_DIR)
+	$(call remove_files,$@)
 	$(AR) rcs $@ $<
 
 $(DEMO): $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(CHAT_OBJECTS) $(APPKIT_LIB) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)

@@ -1,13 +1,8 @@
 #include "d3d11_renderer.h"
 #include "chat_history.h"
-#include "folder_icon.h"
 #include "ui.hpp"
-#include "win32_controls.h"
 #include "win32_chat.h"
-#include "win32_form.hpp"
-#include "win32_input.h"
-#include "win32_services.h"
-#include "win32_surface.hpp"
+#include "win32.hpp"
 
 #include <commctrl.h>
 #include <d2d1.h>

@@ -1,4 +1,4 @@
-#import "appkit_metal_view.h"
+#import "appkit.h"
 #import <QuartzCore/QuartzCore.h>
 
 static unsigned input_modifiers(NSEvent *event)

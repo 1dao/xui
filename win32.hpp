@@ -1,10 +1,14 @@
 #pragma once
 
-#include "win32_controls.h"
+#include "win32.h"
 
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
+
+/* For native multiline edits and clipboard text. Existing CRLF is preserved. */
+std::wstring xui_win32_text_crlf(std::wstring_view text);
 
 namespace xui {
 

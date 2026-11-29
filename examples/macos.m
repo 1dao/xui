@@ -2,10 +2,7 @@
 #import <MetalKit/MetalKit.h>
 #import <QuartzCore/QuartzCore.h>
 
-#import "appkit_controls.h"
-#import "appkit_form.h"
-#import "appkit_metal_view.h"
-#import "appkit_services.h"
+#import "appkit.h"
 #include "chat_history.h"
 #import "macos_settings.h"
 #include "metal_renderer.h"

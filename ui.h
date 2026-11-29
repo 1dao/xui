@@ -37,6 +37,10 @@ typedef struct {
     void (*fill_rounded_rectangle)(void *context, xui_rect bounds, float radius, xui_color color);
 } xui_renderer;
 
+enum { XUI_FOLDER_ICON_WIDTH = 12, XUI_FOLDER_ICON_HEIGHT = 14 };
+/* Paint the tree's folder glyph at a logical position. */
+void xui_paint_folder_icon(const xui_renderer *renderer, float x, float y);
+
 typedef struct {
     xui_color normal, hover, pressed, text;
     float text_size;

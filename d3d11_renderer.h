@@ -47,7 +47,28 @@ HRESULT xui_d3d11_create_texture(xui_d3d11_renderer *renderer, const void *pixel
                                  uint32_t width, uint32_t height, uint32_t pitch, xui_texture *out);
 void xui_d3d11_destroy_texture(xui_texture texture);
 
+typedef struct xui_win32_surface xui_win32_surface;
+HRESULT xui_win32_surface_create(HWND window, xui_win32_surface **out);
+void xui_win32_surface_destroy(xui_win32_surface *surface);
+HRESULT xui_win32_surface_draw(xui_win32_surface *surface, HWND window, xui_ui *ui);
+
 #ifdef __cplusplus
 }
+
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
+
+namespace xui {
+
+// A blt swap chain lets native child controls paint over the rendered parent.
+HRESULT create_window_surface(HWND window, bool native_children,
+    Microsoft::WRL::ComPtr<ID3D11Device>& device,
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext>& context,
+    Microsoft::WRL::ComPtr<IDXGIDevice>& dxgi_device,
+    Microsoft::WRL::ComPtr<IDXGISwapChain1>& swap_chain);
+
+} // namespace xui
+
 #endif
 #endif

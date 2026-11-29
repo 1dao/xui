@@ -52,8 +52,8 @@ the packaged resource take effect the next time the chat window opens.
 
 ## Placing native controls
 
-After layout changes, call `xui_win32_sync_slot` from `win32_controls.h` or
-`xui_appkit_sync_slot` from `appkit_controls.h` with the slot ID and its
+After layout changes, call `xui_win32_sync_slot` from `win32.h` or
+`xui_appkit_sync_slot` from `appkit.h` with the slot ID and its
 native child control. The helpers use the clipped slot rectangle and hide
 the control when the slot is hidden or fully clipped. Win32 callers pass
 the host's current DPI. AppKit uses points in the parent view's coordinate
@@ -62,6 +62,12 @@ system. The caller creates and owns the native controls.
 For custom geometry such as a Win32 combo box with a separate drop-down
 height, read the slot bounds and use the platform's `place_control` helper
 with the adjusted rectangle.
+
+Native consumers include `win32.h` for the Win32 C helpers, `win32.hpp` for
+the C++ form, `d3d11_renderer.h` for the Win32 swap chain helpers, and
+`appkit.h` for the AppKit view and controls. Win32 programs using the native
+controls and services link the Windows user, GDI, common controls, DWM,
+Shell and COM libraries listed in the build scripts.
 
 ## Handling layout events
 

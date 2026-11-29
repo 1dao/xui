@@ -3,8 +3,7 @@
 
 #include "d3d11_renderer.h"
 #include "layout.h"
-#include "win32_input.h"
-#include "win32_surface.h"
+#include "win32.h"
 
 #include <stdio.h>
 #include <stdlib.h>

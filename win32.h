@@ -1,5 +1,5 @@
-#ifndef XUI_WIN32_CONTROLS_H
-#define XUI_WIN32_CONTROLS_H
+#ifndef XUI_WIN32_H
+#define XUI_WIN32_H
 
 #include "ui.h"
 #include <windows.h>
@@ -7,6 +7,33 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Input and message dispatch */
+
+typedef struct {
+    bool tracking_mouse;
+    /* A read-only hit target may keep the current native keyboard focus. */
+    bool preserve_pointer_focus;
+    wchar_t high_surrogate;
+} xui_win32_input;
+
+typedef unsigned (*xui_win32_input_sink)(void *context, const xui_input_event *event);
+
+/* Decode a key message before TranslateMessage. IME-owned VK_PROCESSKEY
+ * messages have no xui key and stay in the normal Win32 message path. */
+bool xui_win32_key_event(UINT message, WPARAM wparam, LPARAM lparam, xui_input_event *event);
+
+/* Call from the host window procedure. Native text controls keep their own
+ * messages. A false result lets the host handle the original message. */
+bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, WPARAM wparam, LPARAM lparam,
+                             xui_win32_input_sink sink, void *context, LRESULT *result);
+
+typedef bool (*xui_win32_message_filter)(void *context, const MSG *message);
+/* Dispatch a bounded batch for the window, its children, and an optional native popup
+ * on the owning thread. Owned top-level popups are not children of the window. */
+void xui_win32_step_messages(HWND window, HWND popup, xui_win32_message_filter filter, void *context);
+
+/* Native controls */
 
 /* Shows title as the prompt. Cancel is the default. The callback runs on the
  * calling UI thread before this function returns, only after confirmation. */
@@ -122,6 +149,17 @@ void xui_win32_edit_scrollbar_set_colors(xui_win32_edit_scrollbar *scrollbar, xu
 void xui_win32_edit_scrollbar_layout(xui_win32_edit_scrollbar *scrollbar);
 void xui_win32_edit_scrollbar_sync(xui_win32_edit_scrollbar *scrollbar);
 HWND xui_win32_edit_scrollbar_window(const xui_win32_edit_scrollbar *scrollbar);
+
+/* Dialogs and clipboard */
+
+/* Select one filesystem item on the UI thread. Title and initial directory
+ * are optional. S_OK returns a path owned by the caller (CoTaskMemFree).
+ * S_FALSE means cancel. Errors return a failing HRESULT. */
+HRESULT xui_win32_pick_path(HWND owner, const wchar_t *title, const wchar_t *initial_directory,
+                           bool directory, wchar_t **path);
+
+/* Write NUL-terminated UTF-16 as CF_UNICODETEXT, normalizing LF to CRLF. */
+bool xui_win32_write_clipboard(HWND owner, const wchar_t *text);
 
 #ifdef __cplusplus
 }
