@@ -520,6 +520,60 @@ HRESULT xui_d3d11_create_window_swap_chain(HWND window, bool native_children, ID
     return status;
 }
 
+HRESULT xui_d3d11_readback(IDXGISwapChain *swap_chain, uint32_t **pixels, UINT *width, UINT *height)
+{
+    if (!swap_chain || !pixels || !width || !height) return E_INVALIDARG;
+    *pixels = NULL;
+    *width = *height = 0;
+    ID3D11Texture2D *buffer = NULL, *staging = NULL;
+    ID3D11Device *device = NULL;
+    ID3D11DeviceContext *context = NULL;
+    uint32_t *copy = NULL;
+    D3D11_TEXTURE2D_DESC desc;
+    HRESULT status = IDXGISwapChain_GetBuffer(swap_chain, 0, &IID_ID3D11Texture2D, (void **)&buffer);
+    if (FAILED(status)) return status;
+    ID3D11Texture2D_GetDesc(buffer, &desc);
+    if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || !desc.Width || !desc.Height ||
+        SIZE_MAX / sizeof(*copy) / desc.Width < desc.Height) {
+        status = E_INVALIDARG;
+        goto done;
+    }
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0;
+    ID3D11Texture2D_GetDevice(buffer, &device);
+    ID3D11Device_GetImmediateContext(device, &context);
+    status = ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging);
+    if (FAILED(status)) goto done;
+    const size_t pitch = (size_t)desc.Width * sizeof(*copy);
+    copy = malloc(pitch * desc.Height);
+    if (!copy) {
+        status = E_OUTOFMEMORY;
+        goto done;
+    }
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)buffer);
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    status = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &mapped);
+    if (FAILED(status)) goto done;
+    for (UINT row = 0; row < desc.Height; ++row) {
+        memcpy((char *)copy + row * pitch, (const char *)mapped.pData + (size_t)row * mapped.RowPitch, pitch);
+    }
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    *width = desc.Width;
+    *height = desc.Height;
+    *pixels = copy;
+    copy = NULL;
+
+done:
+    free(copy);
+    release_interface(context);
+    release_interface(device);
+    release_interface(staging);
+    release_interface(buffer);
+    return status;
+}
+
 struct xui_win32_surface {
     IDXGISwapChain1 *chain;
     xui_d3d11_renderer *renderer;

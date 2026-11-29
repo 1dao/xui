@@ -58,6 +58,9 @@ HRESULT xui_win32_surface_draw(xui_win32_surface *surface, HWND window, xui_ui *
 HRESULT xui_d3d11_create_window_swap_chain(HWND window, bool native_children, ID3D11Device **device,
     ID3D11DeviceContext **context, IDXGIDevice **dxgi, IDXGISwapChain1 **swap_chain);
 
+/* Copy buffer zero into a tightly packed BGRA8 buffer owned by the caller. */
+HRESULT xui_d3d11_readback(IDXGISwapChain *swap_chain, uint32_t **pixels, UINT *width, UINT *height);
+
 #ifdef __cplusplus
 }
 #endif

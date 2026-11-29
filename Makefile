@@ -63,7 +63,8 @@ ifeq ($(OS),Windows_NT)
     WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_native.o
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX).exe
     TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
-    OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(OBJ_DIR)/win32.o $(WIN32_OBJECTS)
+    DEMO_WIN32_OBJECTS := $(OBJ_DIR)/win32.o $(OBJ_DIR)/win32_inspector.o $(OBJ_DIR)/win32_settings.o $(OBJ_DIR)/win32_workspace.o
+    OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(WIN32_OBJECTS)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
@@ -129,6 +130,9 @@ ifeq ($(OS),Windows_NT)
 $(OBJ_DIR)/win32.o: examples/win32.cpp Makefile | $(OBJ_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c++17 -MMD -MP -c $< -o $@
 
+$(filter-out $(OBJ_DIR)/win32.o,$(DEMO_WIN32_OBJECTS)): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
+
 $(OBJ_DIR)/win32_input.o: win32_input.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
@@ -149,7 +153,7 @@ $(WIN32_LIB): $(WIN32_OBJECTS) | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $^
 
-$(DEMO): $(OBJ_DIR)/win32.o $(CHAT_OBJECTS) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
+$(DEMO): $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
 	$(CXX) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -lole32 -luuid -ldwmapi -ladvapi32 -lwinhttp $(LDLIBS)
 
 $(OBJ_DIR)/d3d11_c_test.o: tests/d3d11_c_test.c Makefile | $(OBJ_DIR)
