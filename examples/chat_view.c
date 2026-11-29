@@ -267,7 +267,7 @@ bool codua_chat_drag_history(codua_chat_view *view, xui_ui *ui, xui_point point)
 }
 
 void codua_chat_layout(codua_chat_view *view, xui_ui *ui, float width, float height,
-                       xui_rect boxes[CODUA_CONTROL_COUNT], bool empty, bool sidebar, bool inspector)
+                       bool empty, bool sidebar, bool inspector)
 {
     xui_resize(ui, width, height);
     xui_set_visible(ui, view->sidebar, sidebar);
@@ -302,9 +302,4 @@ void codua_chat_layout(codua_chat_view *view, xui_ui *ui, float width, float hei
     const bool show_actions = show_welcome && content.width >= 260 && top + actions_end <= composer.y;
     xui_set_visible(ui, view->welcome_actions, show_actions);
     if (show_actions) layout_welcome_actions(view, ui, content.width);
-
-    if (boxes) {
-        for (int i = 0; i < CODUA_CONTROL_COUNT; ++i)
-            xui_get_visible_bounds(ui, view->control_slots[i], &boxes[i]);
-    }
 }

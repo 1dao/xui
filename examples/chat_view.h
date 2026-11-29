@@ -70,7 +70,7 @@ bool codua_chat_apply_theme(const codua_chat_view *view, xui_ui *ui, codua_chat_
 bool codua_chat_apply_palette(const codua_chat_view *view, xui_ui *ui, codua_chat_theme theme,
                               const codua_chat_palette *palette);
 void codua_chat_layout(codua_chat_view *view, xui_ui *ui, float width, float height,
-                       xui_rect controls[CODUA_CONTROL_COUNT], bool empty, bool sidebar, bool inspector);
+                       bool empty, bool sidebar, bool inspector);
 bool codua_chat_history_splitter(const codua_chat_view *view, xui_ui *ui, xui_rect *bounds);
 bool codua_chat_resize_history(codua_chat_view *view, xui_ui *ui, float width);
 bool codua_chat_drag_history(codua_chat_view *view, xui_ui *ui, xui_point point);

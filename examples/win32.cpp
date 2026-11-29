@@ -830,7 +830,7 @@ public:
         verify(named_edit_has_frame(controls_[CODUA_SEARCH], sidebar_edit_frame(colors_)),
             "The search frame must stay rounded across themes");
         SetWindowTextW(editor, L"");
-        verify(codua_chat_history_session_count(history_.get()) && draw(), "History test needs a saved conversation");
+        verify(codua_chat_history_session_count(history_.get()) && draw_frame(false), "History test needs a saved conversation");
         if (chat_test_) {
             apply_chat_theme(CODUA_THEME_CLASSIC);
             verify(xui_tree_expand_all(ui_.native_handle(), chat_.history, false), "Could not collapse test history");
@@ -1107,9 +1107,7 @@ private:
             PAINTSTRUCT paint{};
             BeginPaint(window_, &paint);
             EndPaint(window_, &paint);
-            if (!window_failed_ && swap_chain_ && draw()) {
-                check(swap_chain_->Present(1, 0), "Present D3D11 frame");
-            }
+            if (!window_failed_ && swap_chain_) draw_frame(true);
             return 0;
         }
         case WM_TIMER:
@@ -2119,17 +2117,23 @@ private:
         RECT client{};
         GetClientRect(window_, &client);
         const UINT dpi = GetDpiForWindow(window_);
+        if (!dpi) return;
+        layout_composer(client.right * 96.0f / dpi, client.bottom * 96.0f / dpi, dpi);
+    }
+
+    void layout_composer(float width, float height, UINT dpi)
+    {
         const float scale = dpi / 96.0f;
-        xui_rect bounds[CODUA_CONTROL_COUNT]{};
+        const auto ui = ui_.native_handle();
         welcome_visible_ = show_welcome();
-        const float width = client.right / scale;
         const bool was_dragging = chat_.history_splitter.dragging;
-        codua_chat_layout(&chat_, ui_.native_handle(), width, client.bottom / scale, bounds,
+        codua_chat_layout(&chat_, ui, width, height,
             welcome_visible_, history_visible(width), inspector_ != Inspector::closed);
         if (was_dragging && !chat_.history_splitter.dragging && GetCapture() == window_) ReleaseCapture();
         const auto pixel = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
         for (std::size_t i = 0; i < CODUA_CONTROL_COUNT; ++i) {
-            auto box = bounds[i];
+            xui_rect box{};
+            xui_get_visible_bounds(ui, chat_.control_slots[i], &box);
             if (i == CODUA_MODELS) {
                 SendMessageW(controls_[i], CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), pixel(box.height) - 4);
                 SendMessageW(controls_[i], CB_SETITEMHEIGHT, 0, pixel(26));
@@ -3361,10 +3365,10 @@ private:
         held.Reset();
         check(xui_d3d11_prepare_swap_target(renderer, chain, width + 8, height + 8, viewport.dpi),
             "Retry a swap chain resize after releasing the back buffer");
-        verify(draw(), "Restore the window's swap chain viewport");
+        verify(draw_frame(false), "Restore the window's swap chain viewport");
     }
 
-    bool draw()
+    bool draw_frame(bool present)
     {
         xui_d3d11_viewport viewport{};
         if (!xui_d3d11_window_viewport(window_, &viewport)) return false;
@@ -3374,15 +3378,16 @@ private:
         if (prepared == S_OK) {
             dpi_ = static_cast<float>(viewport.dpi);
             if (history_path_.empty()) ui_.resize(viewport.logical_width, viewport.logical_height);
-            else layout_composer();
+            else layout_composer(viewport.logical_width, viewport.logical_height, viewport.dpi);
         }
         check(xui_d3d11_draw_swap_target(renderer_.get(), ui_.native_handle()), "Draw xui frame");
+        if (present) check(swap_chain_->Present(1, 0), "Present D3D11 frame");
         return true;
     }
 
     Pixels capture()
     {
-        verify(draw(), "Test window has an empty client area");
+        verify(draw_frame(false), "Test window has an empty client area");
         ComPtr<ID3D11Texture2D> buffer;
         check(swap_chain_->GetBuffer(0, IID_PPV_ARGS(buffer.GetAddressOf())), "Get rendered texture");
         D3D11_TEXTURE2D_DESC desc{};

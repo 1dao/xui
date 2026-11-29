@@ -295,11 +295,16 @@ static bool history_matches(void *context, const char *label)
 
 - (void)layoutControls
 {
-    NSSize size = _canvas.bounds.size;
+    [self layoutControlsForSize:_canvas.bounds.size];
+    [_canvas setNeedsDisplay:YES];
+}
+
+- (void)layoutControlsForSize:(NSSize)size
+{
     codua_chat_state state = codua_chat_get_state(_session);
     BOOL idleNew = !state.has_transcript && !*state.pending_id && strcmp(state.current_id, "new") == 0;
     BOOL sidebar = _sidebarVisible && (_inspector == CoduaInspectorClosed || size.width >= 990);
-    codua_chat_layout(&_view, _ui, size.width, size.height, NULL, idleNew, sidebar,
+    codua_chat_layout(&_view, _ui, size.width, size.height, idleNew, sidebar,
         _inspector != CoduaInspectorClosed);
     xui_rect splitter = {0};
     codua_chat_history_splitter(&_view, _ui, &splitter);
@@ -337,7 +342,6 @@ static bool history_matches(void *context, const char *label)
     }
     for (NSUInteger i = 0; i < _starters.count; ++i)
         xui_appkit_sync_slot(_starters[i], _ui, _view.control_slots[CODUA_START_PROJECT + i]);
-    [_canvas setNeedsDisplay:YES];
 }
 
 - (void)syncControls
@@ -1057,7 +1061,6 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
 {
     (void)note;
     xui_splitter_cancel(&_view.history_splitter);
-    if (xui_cancel_pointer(_ui)) [_canvas setNeedsDisplay:YES];
 }
 
 - (void)testSettings
@@ -1200,9 +1203,16 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
             xui_rect bounds;
             if (xui_tree_expand_all(_ui, _view.history, true) &&
                 xui_get_visible_bounds(_ui, _view.history, &bounds)) {
-                const xui_point firstSession = {bounds.x + 88, bounds.y + 46};
-                xui_pointer_down(_ui, firstSession);
-                xui_pointer_up(_ui, firstSession);
+                const NSPoint firstSession = [_canvas convertPoint:NSMakePoint(bounds.x + 88, bounds.y + 46)
+                    toView:nil];
+                const NSEventType types[] = {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp};
+                for (NSUInteger i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
+                    NSEvent *event = [NSEvent mouseEventWithType:types[i] location:firstSession modifierFlags:0
+                        timestamp:0 windowNumber:_canvas.window.windowNumber context:nil eventNumber:0
+                        clickCount:1 pressure:0];
+                    if (types[i] == NSEventTypeLeftMouseDown) [_canvas mouseDown:event];
+                    else [_canvas mouseUp:event];
+                }
             }
         } else {
             [self openSession:_testSession];
@@ -1266,6 +1276,11 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
 
 - (void)drawInMTKView:(MTKView *)view
 {
+    const NSSize size = view.bounds.size;
+    if (size.width <= 0 || size.height <= 0) return;
+    xui_rect root;
+    if (xui_get_bounds(_ui, XUI_ROOT, &root) && (root.width != (float)size.width || root.height != (float)size.height))
+        [self layoutControlsForSize:size];
     const BOOL presented = xui_appkit_draw_metal_frame(view, _queue, _renderer, _ui, _selfTest);
     if (_selfTest && presented) _framePresented = YES;
 }

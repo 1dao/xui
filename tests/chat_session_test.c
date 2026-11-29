@@ -187,8 +187,7 @@ static void test_history(void)
     xui_ui *ui = xui_create((xui_color){20, 27, 39, 255});
     codua_chat_view view;
     CHECK(ui && build_chat(&view, ui));
-    xui_rect controls[CODUA_CONTROL_COUNT];
-    codua_chat_layout(&view, ui, 960, 630, controls, false, true, 0);
+    codua_chat_layout(&view, ui, 960, 630, false, true, 0);
     unsigned visible = 0;
     const xui_renderer renderer = {&visible, clip, fill, draw_history_text, NULL, NULL, NULL};
     CHECK(codua_chat_history_show(history, ui, view.history, "7361", NULL, NULL));
@@ -206,7 +205,7 @@ static void test_history(void)
     xui_draw(ui, &renderer);
     CHECK(visible == 7);
     CHECK(codua_chat_apply_theme(&view, ui, CODUA_THEME_CLASSIC));
-    codua_chat_layout(&view, ui, 960, 630, controls, false, true, 0);
+    codua_chat_layout(&view, ui, 960, 630, false, true, 0);
     CHECK(codua_chat_history_show(history, ui, view.history, "7361", NULL, NULL));
     visible = 0;
     const xui_renderer rounded = {&visible, clip, fill, draw_history_text, NULL, NULL, record_history_highlight};
@@ -278,8 +277,7 @@ static void test_stream_scroll(void)
     xui_ui *ui = xui_create((xui_color){20, 27, 39, 255});
     codua_chat_view view;
     CHECK(ui && build_chat(&view, ui));
-    xui_rect controls[CODUA_CONTROL_COUNT];
-    codua_chat_layout(&view, ui, 960, 386, controls, false, true, 0);
+    codua_chat_layout(&view, ui, 960, 386, false, true, 0);
     codua_chat_session *session = codua_chat_session_create(ui, &view,
         (codua_chat_transport){&transport_data, request, cancel});
     CHECK(session);
@@ -337,11 +335,17 @@ static void record_classic_frames(void *context, xui_rect rect, float radius, xu
     if (rect.x == 20 && rect.y == 140 && rect.width == 1160 && rect.height == 562 && radius == 17) *frames |= 4;
 }
 
+static xui_rect control_bounds(const codua_chat_view *view, const xui_ui *ui, codua_chat_control control)
+{
+    xui_rect bounds;
+    xui_get_visible_bounds(ui, view->control_slots[control], &bounds);
+    return bounds;
+}
+
 static void test_classic_layout(void)
 {
     xui_ui *ui = xui_create((xui_color){0});
     codua_chat_view view;
-    xui_rect controls[CODUA_CONTROL_COUNT];
     CHECK(ui && build_chat(&view, ui));
     for (int theme = 0; theme < CODUA_THEME_COUNT; ++theme) {
         CHECK(codua_chat_apply_theme(&view, ui, (codua_chat_theme)theme));
@@ -349,28 +353,33 @@ static void test_classic_layout(void)
         CHECK(style.text_size == 14 && style.row_height == 31);
     }
     CHECK(codua_chat_apply_theme(&view, ui, CODUA_THEME_CLASSIC));
-    codua_chat_layout(&view, ui, 1200, 876, controls, true, true, 0);
-    CHECK(controls[CODUA_CLASSIC_TAB].x == 6 && controls[CODUA_CLASSIC_TAB].y == 41);
-    CHECK(controls[CODUA_SEARCH].x == 12 && controls[CODUA_SEARCH].y == 116 &&
-        controls[CODUA_SEARCH].width == 221 && controls[CODUA_SEARCH].height == 27);
+    codua_chat_layout(&view, ui, 1200, 876, true, true, 0);
+    const xui_rect tab_slot = control_bounds(&view, ui, CODUA_CLASSIC_TAB);
+    const xui_rect search = control_bounds(&view, ui, CODUA_SEARCH);
+    CHECK(tab_slot.x == 6 && tab_slot.y == 41);
+    CHECK(search.x == 12 && search.y == 116 && search.width == 221 && search.height == 27);
     xui_rect history;
     CHECK(xui_get_visible_bounds(ui, view.history, &history));
     CHECK(history.x == 12 && history.y == CODUA_HISTORY_TOP && history.width == 276 && history.height == 708);
-    codua_chat_layout(&view, ui, 1200, 700, controls, true, true, 0);
+    codua_chat_layout(&view, ui, 1200, 700, true, true, 0);
     CHECK(xui_get_visible_bounds(ui, view.history, &history) && history.height == 532);
-    codua_chat_layout(&view, ui, 1200, 876, controls, true, true, 0);
-    CHECK(controls[CODUA_EDITOR].x == 332 && controls[CODUA_EDITOR].y == 736);
-    CHECK(controls[CODUA_SEND].x == 1136 && controls[CODUA_SEND].y == 815);
-    CHECK(controls[CODUA_ACTIONS].x == 1148 && controls[CODUA_ACTIONS].width == 32);
-    CHECK(controls[CODUA_START_PROJECT].y > 349 && controls[CODUA_START_PROJECT].y < 351);
+    codua_chat_layout(&view, ui, 1200, 876, true, true, 0);
+    const xui_rect editor = control_bounds(&view, ui, CODUA_EDITOR);
+    const xui_rect send = control_bounds(&view, ui, CODUA_SEND);
+    const xui_rect actions = control_bounds(&view, ui, CODUA_ACTIONS);
+    const xui_rect project = control_bounds(&view, ui, CODUA_START_PROJECT);
+    CHECK(editor.x == 332 && editor.y == 736);
+    CHECK(send.x == 1136 && send.y == 815);
+    CHECK(actions.x == 1148 && actions.width == 32);
+    CHECK(project.y > 349 && project.y < 351);
     unsigned frames = 0;
     const xui_renderer renderer = {&frames, clip, fill, draw_history_text, NULL, NULL, record_classic_frames};
     xui_draw(ui, &renderer);
     CHECK(frames == 2); /* The native search edit paints its own frame. */
-    codua_chat_layout(&view, ui, 1200, 876, controls, false, false, 0);
-    CHECK(controls[CODUA_EDITOR].x == 32 && controls[CODUA_SEARCH].width == 0);
+    codua_chat_layout(&view, ui, 1200, 876, false, false, 0);
+    CHECK(control_bounds(&view, ui, CODUA_EDITOR).x == 32 && control_bounds(&view, ui, CODUA_SEARCH).width == 0);
     CHECK(!xui_get_visible_bounds(ui, view.history, &history));
-    CHECK(controls[CODUA_START_PROJECT].width == 0);
+    CHECK(control_bounds(&view, ui, CODUA_START_PROJECT).width == 0);
     xui_rect viewport;
     CHECK(xui_get_visible_bounds(ui, view.transcript_frame, &viewport) && viewport.x == 20 &&
         viewport.y == 140 && viewport.width == 1160 && viewport.height == 562);
@@ -383,30 +392,32 @@ static void test_classic_layout(void)
     CHECK(xui_focused_widget(ui) != view.transcript);
     xui_draw(ui, &renderer);
     CHECK(frames == 0);
-    codua_chat_layout(&view, ui, 1200, 876, controls, false, true, true);
+    codua_chat_layout(&view, ui, 1200, 876, false, true, true);
     CHECK(xui_get_visible_bounds(ui, view.transcript_frame, &viewport) && viewport.x == 320 && viewport.width == 586);
     CHECK(xui_get_visible_bounds(ui, view.inspector_slots[CODUA_INSPECTOR_TREE], &viewport) &&
         viewport.x == 934 && viewport.y == 148 && viewport.width == 258 && viewport.height == 720);
-    codua_chat_layout(&view, ui, 650, 876, controls, true, true, false);
-    CHECK(controls[CODUA_START_PROJECT].width > 96 && controls[CODUA_START_PROJECT].width < 97);
-    const float edge = controls[CODUA_START_DEBUG].x + controls[CODUA_START_DEBUG].width;
+    codua_chat_layout(&view, ui, 650, 876, true, true, false);
+    const xui_rect narrow_project = control_bounds(&view, ui, CODUA_START_PROJECT);
+    const xui_rect narrow_debug = control_bounds(&view, ui, CODUA_START_DEBUG);
+    CHECK(narrow_project.width > 96 && narrow_project.width < 97);
+    const float edge = narrow_debug.x + narrow_debug.width;
     CHECK(edge > 629.99f && edge < 630.01f);
 
-    codua_chat_layout(&view, ui, 1200, 700, controls, false, true, false);
+    codua_chat_layout(&view, ui, 1200, 700, false, true, false);
     xui_rect splitter;
     CHECK(codua_chat_history_splitter(&view, ui, &splitter) && splitter.x == 295 && splitter.height == 622);
     CHECK(xui_splitter_begin(&view.history_splitter, splitter, (xui_point){297, 100}));
     CHECK(codua_chat_drag_history(&view, ui, (xui_point){417, 50}) && view.history_width == 420);
-    codua_chat_layout(&view, ui, 1200, 700, controls, false, true, false);
+    codua_chat_layout(&view, ui, 1200, 700, false, true, false);
     CHECK(codua_chat_history_splitter(&view, ui, &splitter) && splitter.x == 415);
-    CHECK(controls[CODUA_SEARCH].width == 341 && controls[CODUA_EDITOR].x == 452);
-    codua_chat_layout(&view, ui, 1000, 700, controls, false, true, true);
+    CHECK(control_bounds(&view, ui, CODUA_SEARCH).width == 341 && control_bounds(&view, ui, CODUA_EDITOR).x == 452);
+    codua_chat_layout(&view, ui, 1000, 700, false, true, true);
     CHECK(codua_chat_history_splitter(&view, ui, &splitter) && splitter.x == 371);
-    codua_chat_layout(&view, ui, 1200, 700, controls, false, false, false);
+    codua_chat_layout(&view, ui, 1200, 700, false, false, false);
     CHECK(!codua_chat_history_splitter(&view, ui, &splitter));
     CHECK(!view.history_splitter.dragging && !codua_chat_drag_history(&view, ui, (xui_point){500, 50}));
     CHECK(!codua_chat_resize_history(&view, ui, 250));
-    codua_chat_layout(&view, ui, 1200, 700, controls, false, true, false);
+    codua_chat_layout(&view, ui, 1200, 700, false, true, false);
     CHECK(codua_chat_history_splitter(&view, ui, &splitter) && splitter.x == 415);
     CHECK(!codua_chat_drag_history(&view, ui, (xui_point){500, 100}));
     CHECK(codua_chat_resize_history(&view, ui, 0) && view.history_width == 240);
@@ -429,8 +440,7 @@ int main(void)
     xui_ui *ui = xui_create((xui_color){20, 27, 39, 255});
     codua_chat_view view;
     CHECK(ui && build_chat(&view, ui));
-    xui_rect controls[CODUA_CONTROL_COUNT];
-    codua_chat_layout(&view, ui, 960, 630, controls, false, true, 0);
+    codua_chat_layout(&view, ui, 960, 630, false, true, 0);
     codua_chat_session *session = codua_chat_session_create(ui, &view,
         (codua_chat_transport){&test, request, cancel});
     CHECK(session);

@@ -4,8 +4,8 @@
 #import <MetalKit/MetalKit.h>
 #include "metal_renderer.h"
 
-/* Flipped Metal canvas that forwards primary mouse and wheel events to xui.
- * The host owns the UI and clears the pointer before destroying it. */
+/* Flipped Metal canvas that dispatches primary mouse, wheel and window focus
+ * loss events to xui. The host clears the UI pointer before destroying the UI. */
 @interface XUIAppKitMetalView : MTKView
 @property(nonatomic, assign) xui_ui *ui;
 - (xui_point)xuiPositionForEvent:(NSEvent *)event;
