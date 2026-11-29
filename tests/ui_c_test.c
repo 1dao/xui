@@ -210,6 +210,12 @@ static unsigned primary_pointer(xui_ui *ui, xui_input_type type, xui_point posit
     return xui_dispatch_input(ui, &event);
 }
 
+static bool click_primary(xui_ui *ui, xui_point position)
+{
+    return (primary_pointer(ui, XUI_INPUT_POINTER_DOWN, position) & XUI_INPUT_CAPTURE) &&
+           (primary_pointer(ui, XUI_INPUT_POINTER_UP, position) & XUI_INPUT_HANDLED);
+}
+
 static void test_pointer_capture(void)
 {
     fixture first = {.ui = xui_create((xui_color){0, 0, 0, 255})};
@@ -314,19 +320,19 @@ static void test_scrollbar(void)
     CHECK(primary_pointer(ui, XUI_INPUT_POINTER_MOVE, above) & XUI_INPUT_HANDLED);
     CHECK(primary_pointer(ui, XUI_INPUT_POINTER_UP, above) & XUI_INPUT_HANDLED);
     CHECK(probe.selections == 0);
-    CHECK(xui_pointer_down(ui, top_row) && xui_pointer_up(ui, top_row) && probe.id == '1');
+    CHECK(click_primary(ui, top_row) && probe.id == '1');
 
     CHECK(primary_pointer(ui, XUI_INPUT_POINTER_DOWN, track) & XUI_INPUT_CAPTURE);
     CHECK(primary_pointer(ui, XUI_INPUT_POINTER_UP, track) & XUI_INPUT_HANDLED);
     CHECK(probe.selections == 1);
-    CHECK(xui_pointer_down(ui, top_row) && xui_pointer_up(ui, top_row) && probe.id == '3');
+    CHECK(click_primary(ui, top_row) && probe.id == '3');
 
     CHECK(xui_set_tree_nodes(ui, tree, nodes, 6, false));
     CHECK(primary_pointer(ui, XUI_INPUT_POINTER_DOWN, thumb) & XUI_INPUT_CAPTURE);
     CHECK(primary_pointer(ui, XUI_INPUT_POINTER_MOVE, below) & XUI_INPUT_HANDLED);
     CHECK(primary_pointer(ui, XUI_INPUT_POINTER_UP, below) & XUI_INPUT_HANDLED);
     CHECK(probe.selections == 2);
-    CHECK(xui_pointer_down(ui, bottom_row) && xui_pointer_up(ui, bottom_row) && probe.id == '6');
+    CHECK(click_primary(ui, bottom_row) && probe.id == '6');
     xui_destroy(ui);
 }
 
@@ -445,17 +451,17 @@ static void test_folder_row(void)
     CHECK(probe.folder_parts == 3 && probe.label_left - probe.folder_right >= 3 && !probe.child_visible);
 
     const xui_point icon = {25, 12}, gap = {34, 12}, title = {65, 12};
-    CHECK(xui_pointer_down(ui, icon) && xui_pointer_up(ui, icon));
+    CHECK(click_primary(ui, icon));
     xui_draw(ui, &renderer);
     CHECK(probe.child_visible);
-    CHECK(xui_pointer_down(ui, gap) && xui_pointer_up(ui, gap));
+    CHECK(click_primary(ui, gap));
     probe.child_visible = false;
     xui_draw(ui, &renderer);
     CHECK(!probe.child_visible);
-    CHECK(xui_pointer_down(ui, title) && xui_pointer_up(ui, title));
+    CHECK(click_primary(ui, title));
     xui_draw(ui, &renderer);
     CHECK(probe.child_visible);
-    CHECK(xui_pointer_down(ui, title) && xui_pointer_up(ui, title));
+    CHECK(click_primary(ui, title));
     const xui_input_event double_click = {.type = XUI_INPUT_POINTER_DOUBLE_CLICK, .data.pointer = {title, XUI_POINTER_PRIMARY}};
     CHECK(xui_dispatch_input(ui, &double_click) == (XUI_INPUT_HANDLED | XUI_INPUT_REDRAW));
     probe.child_visible = false;
@@ -539,9 +545,9 @@ static void test_layout_events(void)
     const xui_tree_node node = {"first", "第一行", 0, false};
     CHECK(xui_set_tree_nodes(ui, test.tree, &node, 1, false));
     CHECK(test.default_clicks == 0 && test.native_clicks == 0 && test.selections == 0);
-    CHECK(xui_pointer_down(ui, (xui_point){10, 10}) && xui_pointer_up(ui, (xui_point){10, 10}));
-    CHECK(xui_pointer_down(ui, (xui_point){65, 10}) && xui_pointer_up(ui, (xui_point){65, 10}));
-    CHECK(xui_pointer_down(ui, (xui_point){40, 44}) && xui_pointer_up(ui, (xui_point){40, 44}));
+    CHECK(click_primary(ui, (xui_point){10, 10}));
+    CHECK(click_primary(ui, (xui_point){65, 10}));
+    CHECK(click_primary(ui, (xui_point){40, 44}));
     CHECK(test.default_clicks == 1 && test.native_clicks == 1 && test.selections == 1);
     xui_destroy(ui);
 }
@@ -577,8 +583,8 @@ static void test_resource_layout(void)
     CHECK(xui_set_bounds(ui, first, (xui_rect){10, 10, 130, 90}));
     CHECK(xui_get_visible_bounds(ui, button_a, &bounds) && bounds.x == 113);
     CHECK(xui_get_visible_bounds(ui, tree_a, &bounds) && bounds.width == 118 && bounds.height == 60);
-    CHECK(xui_pointer_down(ui, (xui_point){115, 20}) && xui_pointer_up(ui, (xui_point){115, 20}));
-    CHECK(xui_pointer_down(ui, (xui_point){240, 20}) && xui_pointer_up(ui, (xui_point){240, 20}));
+    CHECK(click_primary(ui, (xui_point){115, 20}));
+    CHECK(click_primary(ui, (xui_point){240, 20}));
     CHECK(left.clicks == 1 && right.clicks == 1);
 
     const char *invalid[] = {
@@ -595,14 +601,14 @@ static void test_resource_layout(void)
     CHECK(!xui_layout_load(ui, button_a, json, sizeof(json) - 1, &error));
     const xui_widget_id after_failure = xui_add_panel(ui, first, (xui_rect){0}, (xui_color){0});
     CHECK(after_failure == button_b + 2);
-    CHECK(xui_pointer_down(ui, (xui_point){115, 20}) && xui_pointer_up(ui, (xui_point){115, 20}));
+    CHECK(click_primary(ui, (xui_point){115, 20}));
     CHECK(left.clicks == 2 && right.clicks == 1);
     CHECK(xui_focus(ui, button_a) && xui_set_visible(ui, first, false));
     CHECK(xui_focused_widget(ui) == XUI_INVALID_WIDGET && !xui_focus(ui, button_a));
     CHECK(!xui_get_visible_bounds(ui, button_a, &bounds));
     CHECK(xui_get_bounds(ui, button_a, &bounds) && bounds.x == 113);
     CHECK(xui_set_bounds(ui, first, (xui_rect){10, 10, 100, 80}));
-    CHECK(!xui_pointer_down(ui, (xui_point){85, 20}));
+    CHECK(!(primary_pointer(ui, XUI_INPUT_POINTER_DOWN, (xui_point){85, 20}) & XUI_INPUT_CAPTURE));
     CHECK(xui_set_visible(ui, first, true));
     CHECK(xui_get_visible_bounds(ui, button_a, &bounds) && bounds.x == 83);
     xui_destroy(ui);
@@ -803,9 +809,9 @@ int main(void)
     CHECK(xui_get_theme(other).button.normal.r == button.normal.r);
     xui_destroy(other);
 
-    CHECK(!xui_pointer_down(test.ui, (xui_point){125, 20}));
-    CHECK(xui_pointer_down(test.ui, (xui_point){20, 20}));
-    CHECK(xui_pointer_up(test.ui, (xui_point){20, 20}));
+    CHECK(!(primary_pointer(test.ui, XUI_INPUT_POINTER_DOWN, (xui_point){125, 20}) & XUI_INPUT_CAPTURE));
+    CHECK(primary_pointer(test.ui, XUI_INPUT_POINTER_DOWN, (xui_point){20, 20}) & XUI_INPUT_CAPTURE);
+    CHECK(primary_pointer(test.ui, XUI_INPUT_POINTER_UP, (xui_point){20, 20}) & XUI_INPUT_HANDLED);
     CHECK(xui_refresh_tree_nodes(test.ui, test.tree, nodes, 4, NULL));
     const xui_renderer renderer = {&test, set_clip, fill, draw_text, measure, draw_texture, NULL};
     const xui_renderer minimal = {&test, set_clip, fill, draw_text, NULL, NULL, NULL};
@@ -821,11 +827,11 @@ int main(void)
     CHECK(test.textures == 1);
     CHECK(xui_set_theme(test.ui, NULL));
     CHECK(xui_get_theme(test.ui).button.normal.r == button.normal.r);
-    CHECK(xui_pointer_down(test.ui, (xui_point){55, 44}));
-    CHECK(xui_pointer_up(test.ui, (xui_point){55, 44}));
+    CHECK(primary_pointer(test.ui, XUI_INPUT_POINTER_DOWN, (xui_point){55, 44}) & XUI_INPUT_CAPTURE);
+    CHECK(primary_pointer(test.ui, XUI_INPUT_POINTER_UP, (xui_point){55, 44}) & XUI_INPUT_HANDLED);
     CHECK(test.selections == 1);
-    CHECK(xui_pointer_down(test.ui, (xui_point){8, 64}));
-    CHECK(xui_pointer_up(test.ui, (xui_point){8, 64}));
+    CHECK(primary_pointer(test.ui, XUI_INPUT_POINTER_DOWN, (xui_point){8, 64}) & XUI_INPUT_CAPTURE);
+    CHECK(primary_pointer(test.ui, XUI_INPUT_POINTER_UP, (xui_point){8, 64}) & XUI_INPUT_HANDLED);
     CHECK(test.clicks == 1);
     xui_destroy(test.ui);
     test_button_shortcut();

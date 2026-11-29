@@ -308,7 +308,8 @@ static void test_stream_scroll(void)
     CHECK(xui_tree_at_end(ui, view.transcript) && read_transcript(ui).last == 8);
 
     const xui_point transcript = {CODUA_CONVERSATION_X + 26, CODUA_TRANSCRIPT_TOP + 28};
-    CHECK(xui_pointer_scroll(ui, transcript, -1.5f));
+    xui_input_event scroll = {.type = XUI_INPUT_SCROLL, .data.scroll = {transcript, 0, -1.5f}};
+    CHECK(xui_dispatch_input(ui, &scroll) & XUI_INPUT_REDRAW);
     CHECK(!xui_tree_at_end(ui, view.transcript));
     const visible_transcript reading = read_transcript(ui);
     CHECK(reading.first > 1 && reading.last < 8);
@@ -323,7 +324,8 @@ static void test_stream_scroll(void)
     CHECK(after.first == reading.first && after.last == reading.last && after.first_y == reading.first_y);
 
     CHECK(codua_chat_request(session, CODUA_CHAT_SEND, "继续", 2) == CODUA_CHAT_CHANGED);
-    CHECK(xui_pointer_scroll(ui, transcript, 100));
+    scroll.data.scroll.y = 100;
+    CHECK(xui_dispatch_input(ui, &scroll) & XUI_INPUT_REDRAW);
     CHECK(xui_tree_at_end(ui, view.transcript));
     reply.kind = CODUA_CHAT_STREAM;
     reply.row_count = 11;

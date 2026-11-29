@@ -1,7 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <initguid.h>
-#include "d3d11_sdk.h"
+#include "d3d11_sdk_internal.h"
 #include "utils.h"
 
 #include <float.h>
@@ -76,7 +76,7 @@ HRESULT xui_d3d11_create(IDXGIDevice *device, xui_d3d11_renderer **out)
     if (!device) return E_INVALIDARG;
     xui_d3d11_renderer *renderer = calloc(1, sizeof(*renderer));
     if (!renderer) return E_OUTOFMEMORY;
-    const HRESULT status = xui_d2d_initialize(device, &renderer->context, &renderer->brush, &renderer->text_factory);
+    const HRESULT status = _xui_d2d_initialize(device, &renderer->context, &renderer->brush, &renderer->text_factory);
     if (SUCCEEDED(status)) *out = renderer;
     else xui_d3d11_destroy(renderer);
     return status;
@@ -86,7 +86,7 @@ HRESULT xui_d3d11_set_han_fallback(xui_d3d11_renderer *renderer, const wchar_t *
 {
     if (!renderer || !family || !*family) return E_INVALIDARG;
     IDWriteFontFallback *fallback = NULL;
-    const HRESULT status = xui_dwrite_fallback(renderer->text_factory, family, &fallback);
+    const HRESULT status = _xui_dwrite_fallback(renderer->text_factory, family, &fallback);
     if (status == S_OK) {
         release_interface(renderer->han_fallback);
         renderer->han_fallback = fallback;
@@ -113,7 +113,7 @@ void xui_d3d11_destroy(xui_d3d11_renderer *renderer)
 HRESULT xui_d3d11_bind_target(xui_d3d11_renderer *renderer, IDXGISurface *surface, float dpi)
 {
     if (!renderer || !surface || !isfinite(dpi) || dpi <= 0) return E_INVALIDARG;
-    const HRESULT status = xui_d2d_bind(renderer->context, surface, dpi);
+    const HRESULT status = _xui_d2d_bind(renderer->context, surface, dpi);
     if (SUCCEEDED(status)) {
         release_interface(renderer->swap_chain);
         renderer->swap_chain = NULL;
@@ -125,7 +125,7 @@ HRESULT xui_d3d11_bind_target(xui_d3d11_renderer *renderer, IDXGISurface *surfac
 void xui_d3d11_unbind_target(xui_d3d11_renderer *renderer)
 {
     if (renderer && renderer->has_target) {
-        xui_d2d_unbind(renderer->context);
+        _xui_d2d_unbind(renderer->context);
         renderer->has_target = false;
         release_interface(renderer->swap_chain);
         renderer->swap_chain = NULL;
@@ -217,7 +217,7 @@ static HRESULT get_format(xui_d3d11_renderer *renderer, float size, xui_text_ali
         renderer->format_capacity = next;
     }
     IDWriteTextFormat *format = NULL;
-    const HRESULT status = xui_dwrite_format(renderer->text_factory, renderer->han_fallback, size, alignment, &format);
+    const HRESULT status = _xui_dwrite_format(renderer->text_factory, renderer->han_fallback, size, alignment, &format);
     if (FAILED(status)) return status;
     memmove(renderer->formats + first + 1, renderer->formats + first, (renderer->format_count - first) * sizeof(*renderer->formats));
     renderer->formats[first] = (text_format){size, alignment, format};
@@ -230,8 +230,8 @@ static HRESULT style_layout(IDWriteTextLayout *layout, const char *utf8, UINT32 
     float size, const xui_text_style *style)
 {
     if (!style || !units) return S_OK;
-    if (style->kind == XUI_TEXT_CODE) return xui_dwrite_set_code(layout, units, size);
-    if (style->kind == XUI_TEXT_HEADING) return xui_dwrite_set_bold(layout, 0, units);
+    if (style->kind == XUI_TEXT_CODE) return _xui_dwrite_set_code(layout, units, size);
+    if (style->kind == XUI_TEXT_HEADING) return _xui_dwrite_set_bold(layout, 0, units);
     if (!style->bold_count) return S_OK;
 
     const size_t length = strlen(utf8);
@@ -243,7 +243,7 @@ static HRESULT style_layout(IDWriteTextLayout *layout, const char *utf8, UINT32 
         if (!xui_utf8_utf16_length(utf8 + byte, span.start - byte, &gap) ||
             !xui_utf8_utf16_length(utf8 + span.start, span.end - span.start, &count)) return E_INVALIDARG;
         unit += gap;
-        const HRESULT status = xui_dwrite_set_bold(layout, (UINT32)unit, (UINT32)count);
+        const HRESULT status = _xui_dwrite_set_bold(layout, (UINT32)unit, (UINT32)count);
         if (FAILED(status)) return status;
         byte = span.end;
         unit += count;
@@ -259,7 +259,7 @@ static HRESULT make_text_layout(xui_d3d11_renderer *renderer, const char *utf8, 
     HRESULT status = decode(utf8, &text);
     IDWriteTextFormat *format;
     if (SUCCEEDED(status)) status = get_format(renderer, size, XUI_TEXT_LEADING, &format);
-    if (SUCCEEDED(status)) status = xui_dwrite_layout(renderer->text_factory, format, text.data, text.length,
+    if (SUCCEEDED(status)) status = _xui_dwrite_layout(renderer->text_factory, format, text.data, text.length,
         width, height, wrap, out);
     if (SUCCEEDED(status)) status = style_layout(*out, utf8, text.length, size, style);
     if (SUCCEEDED(status) && units) *units = text.length;
@@ -276,7 +276,7 @@ HRESULT xui_d3d11_measure_text(xui_d3d11_renderer *renderer, const char *text, f
     if (!renderer || !text || !extent) return E_INVALIDARG;
     IDWriteTextLayout *layout;
     HRESULT status = make_text_layout(renderer, text, size, FLT_MAX, FLT_MAX, false, NULL, &layout, NULL);
-    if (SUCCEEDED(status)) status = xui_dwrite_metrics(layout, extent);
+    if (SUCCEEDED(status)) status = _xui_dwrite_metrics(layout, extent);
     release_interface(layout);
     return status;
 }
@@ -284,27 +284,27 @@ HRESULT xui_d3d11_measure_text(xui_d3d11_renderer *renderer, const char *text, f
 static void set_clip(void *context, xui_rect bounds)
 {
     xui_d3d11_renderer *renderer = context;
-    if (renderer->clip_active) xui_d2d_pop_clip(renderer->context);
-    xui_d2d_push_clip(renderer->context, bounds);
+    if (renderer->clip_active) _xui_d2d_pop_clip(renderer->context);
+    _xui_d2d_push_clip(renderer->context, bounds);
     renderer->clip_active = true;
 }
 
 static void fill_rectangle(void *context, xui_rect bounds, xui_color color)
 {
     xui_d3d11_renderer *renderer = context;
-    xui_d2d_fill(renderer->context, renderer->brush, bounds, 0, color);
+    _xui_d2d_fill(renderer->context, renderer->brush, bounds, 0, color);
 }
 
 static void fill_rounded(void *context, xui_rect bounds, float radius, xui_color color)
 {
     xui_d3d11_renderer *renderer = context;
-    xui_d2d_fill(renderer->context, renderer->brush, bounds, radius, color);
+    _xui_d2d_fill(renderer->context, renderer->brush, bounds, radius, color);
 }
 
 static void draw_texture(void *context, xui_texture texture, xui_rect source, xui_rect bounds)
 {
     xui_d3d11_renderer *renderer = context;
-    xui_d2d_draw_bitmap(renderer->context, texture, source, bounds);
+    _xui_d2d_draw_bitmap(renderer->context, texture, source, bounds);
 }
 
 static bool measure_text(void *context, const char *text, float size, xui_point *extent)
@@ -322,7 +322,7 @@ static void draw_text(void *context, xui_rect bounds, const char *utf8, float si
     IDWriteTextFormat *format;
     if (SUCCEEDED(renderer->result)) renderer->result = get_format(renderer, size, alignment, &format);
     if (SUCCEEDED(renderer->result))
-        xui_d2d_draw_text(renderer->context, renderer->brush, text.data, text.length, format, bounds, color);
+        _xui_d2d_draw_text(renderer->context, renderer->brush, text.data, text.length, format, bounds, color);
     release_wide(&text);
 }
 
@@ -335,13 +335,13 @@ HRESULT xui_d3d11_draw(xui_d3d11_renderer *renderer, const xui_ui *ui)
         renderer, set_clip, fill_rectangle, draw_text, measure_text, draw_texture, fill_rounded,
     };
     renderer->result = S_OK;
-    xui_d2d_begin(renderer->context);
+    _xui_d2d_begin(renderer->context);
     xui_draw(ui, &callbacks);
     if (renderer->clip_active) {
-        xui_d2d_pop_clip(renderer->context);
+        _xui_d2d_pop_clip(renderer->context);
         renderer->clip_active = false;
     }
-    const HRESULT status = xui_d2d_end(renderer->context);
+    const HRESULT status = _xui_d2d_end(renderer->context);
     return FAILED(status) ? status : renderer->result;
 }
 
@@ -354,7 +354,7 @@ static bool hit_text(void *context, const char *utf8, float size, xui_rect bound
     IDWriteTextLayout *layout;
     HRESULT status = make_text_layout(context, utf8, size, bounds.width, bounds.height, wrap, style, &layout, &units);
     size_t position;
-    if (SUCCEEDED(status)) status = xui_dwrite_hit(layout, (xui_point){point.x - bounds.x, point.y - bounds.y}, &position);
+    if (SUCCEEDED(status)) status = _xui_dwrite_hit(layout, (xui_point){point.x - bounds.x, point.y - bounds.y}, &position);
     release_interface(layout);
     return SUCCEEDED(status) && position <= units &&
         xui_utf8_offset_from_utf16(utf8, strlen(utf8), position, false, offset);
@@ -370,7 +370,7 @@ static bool text_range(void *context, const char *utf8, float size, xui_rect bou
     IDWriteTextLayout *layout;
     const HRESULT status = make_text_layout(context, utf8, size, bounds.width, bounds.height, wrap, style, &layout, NULL);
     const bool ok = SUCCEEDED(status) &&
-        xui_dwrite_range(layout, (UINT32)first, (UINT32)selected, bounds, emit, emit_context);
+        _xui_dwrite_range(layout, (UINT32)first, (UINT32)selected, bounds, emit, emit_context);
     release_interface(layout);
     return ok;
 }
@@ -419,7 +419,7 @@ static float styled_height(void *context, const char *text, float size, float wi
     IDWriteTextLayout *layout;
     HRESULT status = make_text_layout(context, text, size, width, FLT_MAX, true, style, &layout, NULL);
     xui_point extent;
-    if (SUCCEEDED(status)) status = xui_dwrite_metrics(layout, &extent);
+    if (SUCCEEDED(status)) status = _xui_dwrite_metrics(layout, &extent);
     release_interface(layout);
     return SUCCEEDED(status) ? ceilf(extent.y) : 0;
 }
@@ -431,7 +431,7 @@ static void draw_styled(void *context, const char *utf8, float size, xui_rect bo
     if (!*utf8 || FAILED(renderer->result)) return;
     IDWriteTextLayout *layout;
     renderer->result = make_text_layout(renderer, utf8, size, bounds.width, bounds.height, true, style, &layout, NULL);
-    if (SUCCEEDED(renderer->result)) xui_d2d_draw_layout(renderer->context, renderer->brush, layout, bounds, color);
+    if (SUCCEEDED(renderer->result)) _xui_d2d_draw_layout(renderer->context, renderer->brush, layout, bounds, color);
     release_interface(layout);
 }
 
@@ -465,7 +465,7 @@ HRESULT xui_d3d11_create_texture(xui_d3d11_renderer *renderer, const void *pixel
     if (!out) return E_INVALIDARG;
     *out = NULL;
     if (!renderer || !xui_valid_rgba8(pixels, byte_count, width, height, pitch)) return E_INVALIDARG;
-    return xui_d2d_upload(renderer->context, pixels, width, height, pitch, out);
+    return _xui_d2d_upload(renderer->context, pixels, width, height, pitch, out);
 }
 
 void xui_d3d11_destroy_texture(xui_texture texture) { release_interface(texture); }

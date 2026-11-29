@@ -183,7 +183,7 @@ static bool bind_event(xui_ui *ui, xui_widget_id widget, xui_layout_event event,
     event.widget = widget;
     binding->event = event;
     binding->router = *router;
-    xui_own_layout_event(ui, widget, binding);
+    _xui_own_layout_event(ui, widget, binding);
     if (event.type == XUI_ACTION_CLICK) return xui_set_button_callback(ui, widget, emit_click, binding);
     return xui_set_tree_callback(ui, widget, emit_selection, binding);
 }
@@ -249,9 +249,9 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
         return fail(error, name, "could not create widget");
     if (!bind_event(ui, widget, action, options->events))
         return fail(error, name, "could not bind widget event");
-    if (rules.edges) xui_apply_layout_rules(ui, widget, rules);
+    if (rules.edges) _xui_apply_layout_rules(ui, widget, rules);
     if (values[RADIUS]) xui_set_corner_radius(ui, widget, radius);
-    if (label && strcmp(align, "center") == 0) xui_set_label_alignment(ui, widget, XUI_TEXT_CENTER);
+    if (label && strcmp(align, "center") == 0) _xui_set_label_alignment(ui, widget, XUI_TEXT_CENTER);
     if (values[FOLDERS]) xui_tree_show_folders(ui, widget, yyjson_get_bool(values[FOLDERS]));
 
     if (values[CHILDREN]) {
@@ -299,7 +299,7 @@ xui_layout *xui_layout_load_events(xui_ui *ui, xui_widget_id parent, const char 
         return NULL;
     }
     layout->document = document;
-    const size_t checkpoint = xui_widget_checkpoint(ui);
+    const size_t checkpoint = _xui_widget_checkpoint(ui);
     const layout_load_options options = {events, error};
     if (load_widget(layout, ui, parent, yyjson_doc_get_root(document), 0, &options)) {
         qsort(layout->entries, layout->count, sizeof(*layout->entries), compare_entries);
@@ -313,7 +313,7 @@ xui_layout *xui_layout_load_events(xui_ui *ui, xui_widget_id parent, const char 
     }
 
 rollback:
-    xui_rollback_widgets(ui, checkpoint);
+    _xui_rollback_widgets(ui, checkpoint);
     xui_layout_free(layout);
     return NULL;
 }

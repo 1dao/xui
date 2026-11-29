@@ -117,13 +117,8 @@ typedef struct {
 
 xui_button_style xui_default_button_style(void);
 xui_tree_style xui_default_tree_style(void);
-xui_theme xui_default_theme(void);
 
 enum { XUI_SCROLLBAR_GUTTER = 12 };
-/* The content, viewport and offset use the same units. The gutter is in
- * logical window coordinates. Returns an empty thumb without overflow. */
-xui_rect xui_vertical_scrollbar_thumb(xui_rect gutter, float content, float viewport, float offset);
-
 typedef enum { XUI_SPLIT_X, XUI_SPLIT_Y } xui_split_axis;
 typedef struct {
     xui_split_axis axis;
@@ -177,7 +172,6 @@ bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color);
 /* Paints the panel fill only while the target has focus. Its children still draw.
  * Pass XUI_INVALID_WIDGET to restore an unconditional fill. */
 bool xui_set_panel_focus_target(xui_ui *ui, xui_widget_id panel, xui_widget_id target);
-bool xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment alignment);
 /* Sets the corner radius of a panel, button, or tree row highlight. */
 bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius);
 /* Explicit bounds override any layout rules on this widget. Rules on its
@@ -294,13 +288,6 @@ xui_widget_id xui_focused_widget(const xui_ui *ui);
  * forwarding pointer events until primary release, cancellation, or focus
  * loss. Dispatch POINTER_CANCEL if the host cannot acquire capture. */
 unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event);
-
-bool xui_pointer_move(xui_ui *ui, xui_point position);
-bool xui_pointer_leave(xui_ui *ui);
-bool xui_pointer_down(xui_ui *ui, xui_point position);
-bool xui_pointer_up(xui_ui *ui, xui_point position);
-bool xui_pointer_scroll(xui_ui *ui, xui_point position, float rows);
-bool xui_cancel_pointer(xui_ui *ui);
 
 #ifdef __cplusplus
 }

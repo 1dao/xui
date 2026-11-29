@@ -1,4 +1,4 @@
-#include "d3d11_sdk.h"
+#include "d3d11_sdk_internal.h"
 
 #include <initguid.h>
 #include <stdlib.h>
@@ -28,7 +28,7 @@ static D2D1_COLOR_F device_color(xui_color color)
     return (D2D1_COLOR_F){color.r * channel, color.g * channel, color.b * channel, color.a * channel};
 }
 
-HRESULT xui_d2d_initialize(IDXGIDevice *dxgi, ID2D1DeviceContext **context,
+HRESULT _xui_d2d_initialize(IDXGIDevice *dxgi, ID2D1DeviceContext **context,
     ID2D1SolidColorBrush **brush, IDWriteFactory **text_factory)
 {
     ID2D1Factory1 *factory = NULL;
@@ -49,7 +49,7 @@ HRESULT xui_d2d_initialize(IDXGIDevice *dxgi, ID2D1DeviceContext **context,
     return status;
 }
 
-HRESULT xui_d2d_bind(ID2D1DeviceContext *context, IDXGISurface *surface, float dpi)
+HRESULT _xui_d2d_bind(ID2D1DeviceContext *context, IDXGISurface *surface, float dpi)
 {
     D2D1_BITMAP_PROPERTIES1 properties = {0};
     properties.pixelFormat = (D2D1_PIXEL_FORMAT){DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_IGNORE};
@@ -65,18 +65,18 @@ HRESULT xui_d2d_bind(ID2D1DeviceContext *context, IDXGISurface *surface, float d
     return status;
 }
 
-void xui_d2d_unbind(ID2D1DeviceContext *context) { ID2D1DeviceContext_SetTarget(context, NULL); }
-void xui_d2d_begin(ID2D1DeviceContext *context) { ID2D1DeviceContext_BeginDraw(context); }
-HRESULT xui_d2d_end(ID2D1DeviceContext *context) { return ID2D1DeviceContext_EndDraw(context, NULL, NULL); }
-void xui_d2d_pop_clip(ID2D1DeviceContext *context) { ID2D1DeviceContext_PopAxisAlignedClip(context); }
+void _xui_d2d_unbind(ID2D1DeviceContext *context) { ID2D1DeviceContext_SetTarget(context, NULL); }
+void _xui_d2d_begin(ID2D1DeviceContext *context) { ID2D1DeviceContext_BeginDraw(context); }
+HRESULT _xui_d2d_end(ID2D1DeviceContext *context) { return ID2D1DeviceContext_EndDraw(context, NULL, NULL); }
+void _xui_d2d_pop_clip(ID2D1DeviceContext *context) { ID2D1DeviceContext_PopAxisAlignedClip(context); }
 
-void xui_d2d_push_clip(ID2D1DeviceContext *context, xui_rect bounds)
+void _xui_d2d_push_clip(ID2D1DeviceContext *context, xui_rect bounds)
 {
     const D2D_RECT_F rectangle = device_rect(bounds);
     ID2D1DeviceContext_PushAxisAlignedClip(context, &rectangle, D2D1_ANTIALIAS_MODE_ALIASED);
 }
 
-void xui_d2d_fill(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, xui_rect bounds,
+void _xui_d2d_fill(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, xui_rect bounds,
     float radius, xui_color color)
 {
     const D2D1_COLOR_F ink = device_color(color);
@@ -90,13 +90,13 @@ void xui_d2d_fill(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, xui_
     }
 }
 
-void xui_d2d_draw_bitmap(ID2D1DeviceContext *context, xui_texture texture, xui_rect source, xui_rect bounds)
+void _xui_d2d_draw_bitmap(ID2D1DeviceContext *context, xui_texture texture, xui_rect source, xui_rect bounds)
 {
     const D2D_RECT_F src = device_rect(source), dest = device_rect(bounds);
     ID2D1DeviceContext_DrawBitmap1(context, (ID2D1Bitmap *)texture, &dest, 1.0f, D2D1_INTERPOLATION_MODE_LINEAR, &src, NULL);
 }
 
-void xui_d2d_draw_text(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, const wchar_t *text,
+void _xui_d2d_draw_text(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, const wchar_t *text,
     UINT32 length, IDWriteTextFormat *format, xui_rect bounds, xui_color color)
 {
     const D2D1_COLOR_F ink = device_color(color);
@@ -106,7 +106,7 @@ void xui_d2d_draw_text(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush,
         DWRITE_MEASURING_MODE_NATURAL);
 }
 
-void xui_d2d_draw_layout(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, IDWriteTextLayout *layout,
+void _xui_d2d_draw_layout(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, IDWriteTextLayout *layout,
     xui_rect bounds, xui_color color)
 {
     const D2D1_COLOR_F ink = device_color(color);
@@ -115,7 +115,7 @@ void xui_d2d_draw_layout(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brus
     ID2D1DeviceContext_DrawTextLayout(context, origin, layout, (ID2D1Brush *)brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
-HRESULT xui_d2d_upload(ID2D1DeviceContext *context, const void *pixels, uint32_t width, uint32_t height,
+HRESULT _xui_d2d_upload(ID2D1DeviceContext *context, const void *pixels, uint32_t width, uint32_t height,
     uint32_t pitch, xui_texture *out)
 {
     D2D1_BITMAP_PROPERTIES1 properties = {0};
@@ -128,7 +128,7 @@ HRESULT xui_d2d_upload(ID2D1DeviceContext *context, const void *pixels, uint32_t
     return status;
 }
 
-HRESULT xui_dwrite_fallback(IDWriteFactory *text_factory, const wchar_t *family, IDWriteFontFallback **out)
+HRESULT _xui_dwrite_fallback(IDWriteFactory *text_factory, const wchar_t *family, IDWriteFontFallback **out)
 {
     IDWriteFactory2 *factory = NULL;
     if (FAILED(IDWriteFactory_QueryInterface(text_factory, &IID_IDWriteFactory2, (void **)&factory))) return S_FALSE;
@@ -159,7 +159,7 @@ done:
     return status;
 }
 
-HRESULT xui_dwrite_format(IDWriteFactory *factory, IDWriteFontFallback *fallback, float size,
+HRESULT _xui_dwrite_format(IDWriteFactory *factory, IDWriteFontFallback *fallback, float size,
     xui_text_alignment alignment, IDWriteTextFormat **out)
 {
     IDWriteTextFormat *format = NULL;
@@ -184,7 +184,7 @@ HRESULT xui_dwrite_format(IDWriteFactory *factory, IDWriteFontFallback *fallback
     return S_OK;
 }
 
-HRESULT xui_dwrite_layout(IDWriteFactory *factory, IDWriteTextFormat *format, const wchar_t *text,
+HRESULT _xui_dwrite_layout(IDWriteFactory *factory, IDWriteTextFormat *format, const wchar_t *text,
     UINT32 length, float width, float height, bool wrap, IDWriteTextLayout **out)
 {
     HRESULT status = IDWriteFactory_CreateTextLayout(factory, text, length, format, width, height, out);
@@ -203,18 +203,18 @@ HRESULT xui_dwrite_layout(IDWriteFactory *factory, IDWriteTextFormat *format, co
     return status;
 }
 
-HRESULT xui_dwrite_set_bold(IDWriteTextLayout *layout, UINT32 start, UINT32 length)
+HRESULT _xui_dwrite_set_bold(IDWriteTextLayout *layout, UINT32 start, UINT32 length)
 {
     return IDWriteTextLayout_SetFontWeight(layout, DWRITE_FONT_WEIGHT_BOLD, (DWRITE_TEXT_RANGE){start, length});
 }
 
-HRESULT xui_dwrite_set_code(IDWriteTextLayout *layout, UINT32 length, float size)
+HRESULT _xui_dwrite_set_code(IDWriteTextLayout *layout, UINT32 length, float size)
 {
     const HRESULT status = IDWriteTextLayout_SetFontFamilyName(layout, L"Consolas", (DWRITE_TEXT_RANGE){0, length});
     return FAILED(status) ? status : IDWriteTextLayout_SetIncrementalTabStop(layout, size * 2.4f);
 }
 
-HRESULT xui_dwrite_metrics(IDWriteTextLayout *layout, xui_point *extent)
+HRESULT _xui_dwrite_metrics(IDWriteTextLayout *layout, xui_point *extent)
 {
     DWRITE_TEXT_METRICS metrics;
     const HRESULT status = IDWriteTextLayout_GetMetrics(layout, &metrics);
@@ -222,7 +222,7 @@ HRESULT xui_dwrite_metrics(IDWriteTextLayout *layout, xui_point *extent)
     return status;
 }
 
-HRESULT xui_dwrite_hit(IDWriteTextLayout *layout, xui_point point, size_t *position)
+HRESULT _xui_dwrite_hit(IDWriteTextLayout *layout, xui_point point, size_t *position)
 {
     BOOL trailing = FALSE, inside = FALSE;
     DWRITE_HIT_TEST_METRICS hit;
@@ -231,7 +231,7 @@ HRESULT xui_dwrite_hit(IDWriteTextLayout *layout, xui_point point, size_t *posit
     return status;
 }
 
-bool xui_dwrite_range(IDWriteTextLayout *layout, UINT32 start, UINT32 length, xui_rect bounds,
+bool _xui_dwrite_range(IDWriteTextLayout *layout, UINT32 start, UINT32 length, xui_rect bounds,
     xui_text_rect_fn emit, void *emit_context)
 {
     DWRITE_HIT_TEST_METRICS local[8];

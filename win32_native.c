@@ -1,5 +1,6 @@
 #define COBJMACROS
 #include "win32.h"
+#include "ui_internal.h"
 
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -273,7 +274,7 @@ void xui_win32_paint_close_button(const DRAWITEMSTRUCT *item, xui_win32_close_bu
     if (item->itemState & ODS_FOCUS) DrawFocusRect(item->hDC, &item->rcItem);
 }
 
-void xui_win32_fit_dropdown(HWND popup, HWND anchor, HWND host, WINDOWPOS *position)
+static void _xui_win32_fit_dropdown(HWND popup, HWND anchor, HWND host, WINDOWPOS *position)
 {
     if (!position || !(position->flags & SWP_SHOWWINDOW)) return;
     RECT field = {0}, client = {0}, bounds = {0};
@@ -298,7 +299,7 @@ static HRGN popup_region(int width, int height, int inset, UINT dpi, int radius)
     return CreateRoundRectRgn(inset, inset, width - inset + 1, height - inset + 1, diameter, diameter);
 }
 
-bool xui_win32_round_popup(HWND popup, UINT dpi, int radius)
+static bool _xui_win32_round_popup(HWND popup, UINT dpi, int radius)
 {
     RECT bounds = {0};
     if (!GetWindowRect(popup, &bounds)) return false;
@@ -309,7 +310,7 @@ bool xui_win32_round_popup(HWND popup, UINT dpi, int radius)
     return false;
 }
 
-void xui_win32_clip_popup_client(HWND popup, HDC dc, UINT dpi, int radius)
+static void _xui_win32_clip_popup_client(HWND popup, HDC dc, UINT dpi, int radius)
 {
     RECT bounds = {0};
     POINT client = {0};
@@ -345,7 +346,7 @@ static void paint_popup_outline(HWND popup, HDC dc, UINT dpi, xui_win32_popup_st
     if (brush) DeleteObject(brush);
 }
 
-void xui_win32_repaint_popup_outline(HWND popup, UINT message, WPARAM wparam, LPARAM lparam, UINT dpi,
+static void _xui_win32_repaint_popup_outline(HWND popup, UINT message, WPARAM wparam, LPARAM lparam, UINT dpi,
                                      xui_win32_popup_style style)
 {
     if (message == WM_NCPAINT || message == WM_PAINT) {
@@ -415,14 +416,14 @@ static LRESULT CALLBACK combo_list_proc(HWND list, UINT message, WPARAM wparam, 
         return 1;
     }
     if (message == WM_WINDOWPOSCHANGING)
-        xui_win32_fit_dropdown(list, combo, GetParent(combo), (WINDOWPOS*)lparam);
+        _xui_win32_fit_dropdown(list, combo, GetParent(combo), (WINDOWPOS*)lparam);
     const LRESULT result = DefSubclassProc(list, message, wparam, lparam);
     if (message == WM_WINDOWPOSCHANGED && IsWindow(list)) {
         const WINDOWPOS *position = (const WINDOWPOS *)lparam;
-        if (position->flags & SWP_SHOWWINDOW) xui_win32_round_popup(list, dpi, style.radius);
+        if (position->flags & SWP_SHOWWINDOW) _xui_win32_round_popup(list, dpi, style.radius);
         else if (position->flags & SWP_HIDEWINDOW) SetWindowRgn(list, NULL, FALSE);
     }
-    xui_win32_repaint_popup_outline(list, message, wparam, lparam, dpi,
+    _xui_win32_repaint_popup_outline(list, message, wparam, lparam, dpi,
         (xui_win32_popup_style){style.radius, style.background, style.outline});
     return result;
 }
@@ -470,7 +471,7 @@ bool xui_win32_attach_combo(HWND combo, xui_win32_combo_style style)
         InvalidateRect(combo, NULL, FALSE);
         const HWND list = state->list;
         if (IsWindowVisible(list)) {
-            xui_win32_round_popup(list, GetDpiForWindow(combo), style.radius);
+            _xui_win32_round_popup(list, GetDpiForWindow(combo), style.radius);
             RedrawWindow(list, NULL, NULL, RDW_INVALIDATE | RDW_FRAME);
         }
         return true;
@@ -515,7 +516,7 @@ bool xui_win32_paint_combo_item(const DRAWITEMSTRUCT *item)
     const xui_color outline = !field && (item->itemState & ODS_FOCUS) ? style.focus : fill;
     const UINT dpi = GetDpiForWindow(state.combo);
     const int saved = SaveDC(item->hDC);
-    if (saved && !field) xui_win32_clip_popup_client(state.list, item->hDC, dpi, style.radius);
+    if (saved && !field) _xui_win32_clip_popup_client(state.list, item->hDC, dpi, style.radius);
     if (selected) {
         xui_win32_paint_rect(item->hDC, item->rcItem, style.background, style.background);
         RECT highlight = item->rcItem;
@@ -559,7 +560,7 @@ static LRESULT CALLBACK popup_menu_proc(HWND popup, UINT message, WPARAM wparam,
         return DefSubclassProc(popup, message, wparam, lparam);
     }
     const LRESULT result = DefSubclassProc(popup, message, wparam, lparam);
-    xui_win32_repaint_popup_outline(popup, message, wparam, lparam, GetDpiForWindow(popup), menu->style.frame);
+    _xui_win32_repaint_popup_outline(popup, message, wparam, lparam, GetDpiForWindow(popup), menu->style.frame);
     return result;
 }
 
@@ -624,7 +625,7 @@ static LRESULT CALLBACK popup_menu_owner_proc(HWND owner, UINT message, WPARAM w
         if (GetWindowThreadProcessId(popup, NULL) == GetCurrentThreadId() &&
             GetClassNameW(popup, name, 12) && lstrcmpW(name, L"#32768") == 0 &&
             SetWindowSubclass(popup, popup_menu_proc, id, context)) {
-            if (xui_win32_round_popup(popup, GetDpiForWindow(popup), menu->style.frame.radius)) {
+            if (_xui_win32_round_popup(popup, GetDpiForWindow(popup), menu->style.frame.radius)) {
                 menu->popup = popup;
                 const COLORREF border = DWMWA_COLOR_NONE;
                 DwmSetWindowAttribute(popup, DWMWA_BORDER_COLOR, &border, sizeof(border));
@@ -756,7 +757,7 @@ static int scrollbar_limit(const xui_win32_edit_scrollbar *scrollbar) { return l
 static xui_rect scrollbar_thumb(const xui_win32_edit_scrollbar *scrollbar, RECT area)
 {
     const float factor = scrollbar_scale(scrollbar);
-    return xui_vertical_scrollbar_thumb((xui_rect){0, 0, area.right / factor, area.bottom / factor},
+    return _xui_vertical_scrollbar_thumb((xui_rect){0, 0, area.right / factor, area.bottom / factor},
         (float)scrollbar->count, (float)scrollbar->page, (float)scrollbar->first);
 }
 

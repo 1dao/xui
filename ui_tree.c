@@ -55,10 +55,10 @@ xui_tree_style xui_default_tree_style(void)
         {225, 235, 248, 255}, {142, 165, 193, 255}, 24.0f, 16.0f, 15.0f};
 }
 
-bool xui_valid_tree_style(xui_tree_style style)
+bool _xui_valid_tree_style(xui_tree_style style)
 {
     return isfinite(style.row_height) && style.row_height >= 1 &&
-        isfinite(style.indent) && style.indent >= 0 && xui_valid_font_size(style.text_size);
+        isfinite(style.indent) && style.indent >= 0 && _xui_valid_font_size(style.text_size);
 }
 
 static const xui_tree_style *tree_style(const xui_ui *ui, const widget *value)
@@ -66,7 +66,7 @@ static const xui_tree_style *tree_style(const xui_ui *ui, const widget *value)
     return value->use_theme ? &ui->theme.tree : &value->tree_style;
 }
 
-void xui_release_tree(tree_data *tree)
+void _xui_release_tree(tree_data *tree)
 {
     if (!tree || --tree->references) return;
     for (size_t index = 0; index < tree->count; ++index) {
@@ -206,7 +206,7 @@ static tree_data *create_tree(const xui_tree_node *source, size_t count, const x
     return tree;
 
 failed:
-    xui_release_tree(tree);
+    _xui_release_tree(tree);
     return NULL;
 }
 
@@ -215,12 +215,12 @@ xui_widget_id xui_add_tree(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
                            const xui_tree_style *style)
 {
     const xui_tree_style resolved = style ? *style : xui_default_tree_style();
-    if (parent == NONE || !xui_valid_tree_style(resolved)) return NONE;
+    if (parent == NONE || !_xui_valid_tree_style(resolved)) return NONE;
     tree_data *tree = create_tree(nodes, count, NULL);
     if (!tree) return NONE;
-    const xui_widget_id id = xui_append_widget(ui, parent, (widget){.kind = TREE, .bounds = bounds,
+    const xui_widget_id id = _xui_append_widget(ui, parent, (widget){.kind = TREE, .bounds = bounds,
         .tree_style = resolved, .use_theme = !style, .select = select, .context = context, .tree = tree});
-    if (id == NONE) xui_release_tree(tree);
+    if (id == NONE) _xui_release_tree(tree);
     return id;
 }
 
@@ -296,10 +296,10 @@ static void replace_tree(xui_ui *ui, xui_widget_id id, tree_data *replacement)
         }
     }
     ui->widgets[id].tree = replacement;
-    if (ui->hovered.widget == id) ui->hovered = xui_no_hit;
+    if (ui->hovered.widget == id) ui->hovered = _xui_no_hit;
     if (ui->pressed.widget == id && !ui->pressed.scrollbar &&
-        (!ui->pressed.text || replacement->selection.anchor.row == NONE)) ui->pressed = xui_no_hit;
-    xui_release_tree(previous);
+        (!ui->pressed.text || replacement->selection.anchor.row == NONE)) ui->pressed = _xui_no_hit;
+    _xui_release_tree(previous);
 }
 
 static bool set_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
@@ -366,7 +366,7 @@ void xui_tree_clear_text_selection(xui_ui *ui, xui_widget_id id)
     if (!ui || id >= ui->count || !ui->widgets[id].tree) return;
     tree_data *tree = ui->widgets[id].tree;
     tree->selection.anchor.row = tree->selection.caret.row = NONE;
-    if (ui->pressed.widget == id && ui->pressed.text) ui->pressed = xui_no_hit;
+    if (ui->pressed.widget == id && ui->pressed.text) ui->pressed = _xui_no_hit;
 }
 
 bool xui_tree_set_text_geometry(xui_ui *ui, xui_widget_id id, const xui_text_geometry *geometry)
@@ -563,7 +563,7 @@ bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id)
     const widget *value = &ui->widgets[id];
     if (!value->tree->visible_count || value->tree->scroll == FLT_MAX) return true;
     xui_rect bounds, clip;
-    if (!xui_widget_rect(ui, id, &bounds, &clip)) return false;
+    if (!_xui_widget_rect(ui, id, &bounds, &clip)) return false;
     const xui_tree_style *style = tree_style(ui, value);
     update_tree_layout(value, style, bounds.width);
     const float viewport = clip.y + clip.height - bounds.y;
@@ -582,7 +582,7 @@ static scroll_metrics tree_scroll_metrics(const widget *value, const xui_tree_st
     if (limit == 0) return (scroll_metrics){0};
     const float scroll = fminf(tree->scroll, limit);
     const xui_rect gutter = {bounds.x + bounds.width - XUI_SCROLLBAR_GUTTER, clip.y, XUI_SCROLLBAR_GUTTER, clip.height};
-    const xui_rect thumb = xui_vertical_scrollbar_thumb(gutter, viewport + limit, viewport, scroll);
+    const xui_rect thumb = _xui_vertical_scrollbar_thumb(gutter, viewport + limit, viewport, scroll);
     return (scroll_metrics){limit, scroll, clip.height - thumb.height, thumb};
 }
 
@@ -607,13 +607,13 @@ typedef struct { const xui_renderer *renderer; xui_rect clip; xui_color color; }
 static void highlight_text(void *context, xui_rect bounds)
 {
     const text_highlight *highlight = context;
-    const xui_rect clipped = xui_intersect(bounds, highlight->clip);
+    const xui_rect clipped = _xui_intersect(bounds, highlight->clip);
     if (clipped.width > 0 && clipped.height > 0) {
         highlight->renderer->fill_rectangle(highlight->renderer->context, clipped, highlight->color);
     }
 }
 
-void xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer,
+void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer,
                       xui_rect bounds, xui_rect clip)
 {
     const widget *value = &ui->widgets[id];
@@ -649,12 +649,12 @@ void xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rende
         if (bubble) {
             const float width = (node->bubble_width > 0 ? node->bubble_width : bubble_text_width(bounds.width)) +
                 2 * bubble_padding_x;
-            xui_fill_widget(renderer, (xui_rect){right - tree_padding - width, top + bubble_gap / 2,
+            _xui_fill_widget(renderer, (xui_rect){right - tree_padding - width, top + bubble_gap / 2,
                 width, fmaxf(0, height - bubble_gap)}, 15, value->bubbles.background);
         } else if (show_row_highlight && index == tree->selected) {
-            xui_fill_widget(renderer, row_bounds, value->corner_radius, style->selected);
+            _xui_fill_widget(renderer, row_bounds, value->corner_radius, style->selected);
         } else if (show_row_highlight && id == ui->hovered.widget && index == ui->hovered.node) {
-            xui_fill_widget(renderer, row_bounds, value->corner_radius, style->hover);
+            _xui_fill_widget(renderer, row_bounds, value->corner_radius, style->hover);
         }
 
         xui_rect text_bounds = tree_text_bounds(bounds, style, node, top, height, bubble);
@@ -689,7 +689,7 @@ void xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rende
                 accent.a = 36;
                 const xui_color background = value->code_background.a ? value->code_background : accent;
                 const float inset = block_inset(node);
-                xui_fill_widget(renderer, (xui_rect){text_bounds.x - inset, top,
+                _xui_fill_widget(renderer, (xui_rect){text_bounds.x - inset, top,
                     text_bounds.width + 2 * inset, height}, 8, background);
                 renderer->draw_text(context, (xui_rect){text_bounds.x, top, text_bounds.width,
                     block_header(node, style)}, node->style.language ? node->style.language : "",
@@ -728,22 +728,22 @@ void xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rende
         }
         if (id == ui->focused && index == focus_row) {
             if (rounded_rows) {
-                xui_fill_widget(renderer, (xui_rect){row_bounds.x + 2, top + height / 4, 2, height / 2},
+                _xui_fill_widget(renderer, (xui_rect){row_bounds.x + 2, top + height / 4, 2, height / 2},
                     1, style->indicator);
             } else {
-                xui_draw_focus(renderer, row_bounds, style->indicator);
+                _xui_draw_focus(renderer, row_bounds, style->indicator);
             }
         }
     }
     if (metrics.limit > 0) {
         renderer->fill_rectangle(context, metrics.thumb, style->indicator);
     }
-    if (id == ui->focused && tree->keyboard == NONE && !rounded_rows) xui_draw_focus(renderer, clip, style->indicator);
+    if (id == ui->focused && tree->keyboard == NONE && !rounded_rows) _xui_draw_focus(renderer, clip, style->indicator);
 }
 
 /* Tree hit testing and interaction */
 
-hit xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
+hit _xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
                          xui_point position, xui_rect bounds, xui_rect clip)
 {
     const tree_data *tree = value->tree;
@@ -774,7 +774,7 @@ static bool text_position(xui_ui *ui, xui_widget_id id, xui_point point, bool dr
     const widget *value = &ui->widgets[id];
     tree_data *tree = value->tree;
     xui_rect bounds, clip;
-    if (!tree->count || tree->visible_count != tree->count || !xui_widget_rect(ui, id, &bounds, &clip)) return false;
+    if (!tree->count || tree->visible_count != tree->count || !_xui_widget_rect(ui, id, &bounds, &clip)) return false;
     const xui_tree_style *style = tree_style(ui, value);
     const xui_text_geometry *geometry = &value->text_layout.geometry;
     const scroll_metrics metrics = tree_scroll_metrics(value, style, bounds, clip);
@@ -811,7 +811,7 @@ static bool text_position(xui_ui *ui, xui_widget_id id, xui_point point, bool dr
     return true;
 }
 
-bool xui_drag_text(xui_ui *ui, xui_point position)
+bool _xui_drag_text(xui_ui *ui, xui_point position)
 {
     if (!ui->pressed.text) return false;
     tree_data *tree = ui->widgets[ui->pressed.widget].tree;
@@ -822,11 +822,11 @@ bool xui_drag_text(xui_ui *ui, xui_point position)
             old_scroll != tree->scroll);
 }
 
-bool xui_drag_scrollbar(xui_ui *ui, float y)
+bool _xui_drag_scrollbar(xui_ui *ui, float y)
 {
     if (!ui->pressed.scrollbar || !isfinite(y)) return false;
     xui_rect bounds, clip;
-    if (!xui_widget_rect(ui, ui->pressed.widget, &bounds, &clip)) return false;
+    if (!_xui_widget_rect(ui, ui->pressed.widget, &bounds, &clip)) return false;
     const widget *value = &ui->widgets[ui->pressed.widget];
     const scroll_metrics metrics = tree_scroll_metrics(value, tree_style(ui, value), bounds, clip);
     if (metrics.travel <= 0) return false;
@@ -836,12 +836,12 @@ bool xui_drag_scrollbar(xui_ui *ui, float y)
     return scroll != metrics.scroll;
 }
 
-void xui_tree_press_row(xui_ui *ui, xui_point position)
+void _xui_tree_press_row(xui_ui *ui, xui_point position)
 {
     if (ui->pressed.text) {
         text_mark hit;
         if (!text_position(ui, ui->pressed.widget, position, false, &hit)) {
-            ui->pressed = xui_no_hit;
+            ui->pressed = _xui_no_hit;
         } else {
             tree_data *tree = ui->widgets[ui->pressed.widget].tree;
             tree->selection = (text_selection){hit, hit};
@@ -852,11 +852,11 @@ void xui_tree_press_row(xui_ui *ui, xui_point position)
     }
 }
 
-void xui_tree_press_scrollbar(xui_ui *ui, xui_point position)
+void _xui_tree_press_scrollbar(xui_ui *ui, xui_point position)
 {
     if (ui->pressed.scrollbar) {
         xui_rect bounds, clip;
-        if (xui_widget_rect(ui, ui->pressed.widget, &bounds, &clip)) {
+        if (_xui_widget_rect(ui, ui->pressed.widget, &bounds, &clip)) {
             const widget *value = &ui->widgets[ui->pressed.widget];
             const scroll_metrics metrics = tree_scroll_metrics(value, tree_style(ui, value), bounds, clip);
             if (position.y >= metrics.thumb.y && position.y < metrics.thumb.y + metrics.thumb.height) {
@@ -865,7 +865,7 @@ void xui_tree_press_scrollbar(xui_ui *ui, xui_point position)
             } else {
                 const float page = position.y < metrics.thumb.y ? -clip.height : clip.height;
                 value->tree->scroll = fminf(metrics.limit, fmaxf(0, metrics.scroll + page));
-                ui->pressed = xui_no_hit;
+                ui->pressed = _xui_no_hit;
             }
         }
     }
@@ -880,7 +880,7 @@ static void select_row(widget *value, size_t index)
         // Callbacks can replace the nodes. Keep the active strings alive through the call.
         ++tree->references;
         value->select(value->context, node->id, node->label);
-        xui_release_tree(tree);
+        _xui_release_tree(tree);
     }
 }
 
@@ -895,10 +895,10 @@ static void expand_node(xui_ui *ui, hit target, xui_point position, bool expande
     const xui_tree_style *style = tree_style(ui, value);
     update_tree_layout(value, style, value->bounds.width);
     tree->scroll = fminf(tree->scroll, max_scroll(tree, style->row_height, target.viewport_height));
-    xui_pointer_move(ui, position);
+    _xui_pointer_move(ui, position);
 }
 
-void xui_activate_tree(xui_ui *ui, widget *value, hit target, xui_point position)
+void _xui_activate_tree(xui_ui *ui, widget *value, hit target, xui_point position)
 {
     if (target.disclosure) {
         expand_node(ui, target, position, !value->tree->nodes[target.node].expanded);
@@ -907,7 +907,7 @@ void xui_activate_tree(xui_ui *ui, widget *value, hit target, xui_point position
     }
 }
 
-bool xui_tree_double_click(xui_ui *ui, hit target, xui_point position)
+bool _xui_tree_double_click(xui_ui *ui, hit target, xui_point position)
 {
     if (target.widget == NONE || target.node == NONE) return false;
     const tree_data *tree = ui->widgets[target.widget].tree;
@@ -916,7 +916,7 @@ bool xui_tree_double_click(xui_ui *ui, hit target, xui_point position)
     return true;
 }
 
-bool xui_tree_scroll(xui_ui *ui, hit target, xui_point position, float rows)
+bool _xui_tree_scroll(xui_ui *ui, hit target, xui_point position, float rows)
 {
     const widget *value = &ui->widgets[target.widget];
     if (!value->tree) return false;
@@ -924,7 +924,7 @@ bool xui_tree_scroll(xui_ui *ui, hit target, xui_point position, float rows)
     const float limit = max_scroll(value->tree, row_height, target.viewport_height);
     const float previous = fminf(value->tree->scroll, limit);
     value->tree->scroll = fminf(limit, fmaxf(0, previous + rows * row_height));
-    return xui_pointer_move(ui, position) || value->tree->scroll != previous;
+    return _xui_pointer_move(ui, position) || value->tree->scroll != previous;
 }
 
 /* Visible nodes retain their preorder indices, so they can be searched by index. */
@@ -953,13 +953,13 @@ static void reveal_row(tree_data *tree, float row_height, size_t row, xui_rect b
     tree->scroll = fmaxf(0, fminf(limit, scroll));
 }
 
-unsigned xui_tree_key(xui_ui *ui, xui_widget_id id, xui_key key, bool repeat)
+unsigned _xui_tree_key(xui_ui *ui, xui_widget_id id, xui_key key, bool repeat)
 {
     widget *value = &ui->widgets[id];
     tree_data *tree = value->tree;
     if (!tree->visible_count) return 0;
     xui_rect bounds, clip;
-    if (!xui_widget_rect(ui, id, &bounds, &clip)) return 0;
+    if (!_xui_widget_rect(ui, id, &bounds, &clip)) return 0;
     const xui_tree_style *style = tree_style(ui, value);
     const float row_height = style->row_height;
     update_tree_layout(value, style, bounds.width);

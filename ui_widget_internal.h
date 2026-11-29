@@ -47,7 +47,7 @@ typedef struct {
     float viewport_height;
 } hit;
 
-extern const hit xui_no_hit;
+extern const hit _xui_no_hit;
 
 struct xui_ui {
     widget *widgets;
@@ -59,25 +59,26 @@ struct xui_ui {
 };
 
 /* Shared by the core widget dispatcher and the tree implementation. */
-bool xui_valid_font_size(float size);
-xui_widget_id xui_append_widget(xui_ui *ui, xui_widget_id parent, widget value);
-xui_rect xui_intersect(xui_rect a, xui_rect b);
-bool xui_widget_rect(const xui_ui *ui, xui_widget_id id, xui_rect *bounds, xui_rect *clip);
-void xui_draw_focus(const xui_renderer *renderer, xui_rect bounds, xui_color color);
-void xui_fill_widget(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color);
+bool _xui_pointer_move(xui_ui *ui, xui_point position);
+bool _xui_valid_font_size(float size);
+xui_widget_id _xui_append_widget(xui_ui *ui, xui_widget_id parent, widget value);
+xui_rect _xui_intersect(xui_rect a, xui_rect b);
+bool _xui_widget_rect(const xui_ui *ui, xui_widget_id id, xui_rect *bounds, xui_rect *clip);
+void _xui_draw_focus(const xui_renderer *renderer, xui_rect bounds, xui_color color);
+void _xui_fill_widget(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color);
 
-bool xui_valid_tree_style(xui_tree_style style);
-void xui_release_tree(tree_data *tree);
-void xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer, xui_rect bounds, xui_rect clip);
-hit xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
+bool _xui_valid_tree_style(xui_tree_style style);
+void _xui_release_tree(tree_data *tree);
+void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer, xui_rect bounds, xui_rect clip);
+hit _xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
                      xui_point position, xui_rect bounds, xui_rect clip);
-bool xui_drag_text(xui_ui *ui, xui_point position);
-bool xui_drag_scrollbar(xui_ui *ui, float y);
-void xui_tree_press_row(xui_ui *ui, xui_point position);
-void xui_tree_press_scrollbar(xui_ui *ui, xui_point position);
-void xui_activate_tree(xui_ui *ui, widget *value, hit target, xui_point position);
-bool xui_tree_double_click(xui_ui *ui, hit target, xui_point position);
-bool xui_tree_scroll(xui_ui *ui, hit target, xui_point position, float rows);
-unsigned xui_tree_key(xui_ui *ui, xui_widget_id id, xui_key key, bool repeat);
+bool _xui_drag_text(xui_ui *ui, xui_point position);
+bool _xui_drag_scrollbar(xui_ui *ui, float y);
+void _xui_tree_press_row(xui_ui *ui, xui_point position);
+void _xui_tree_press_scrollbar(xui_ui *ui, xui_point position);
+void _xui_activate_tree(xui_ui *ui, widget *value, hit target, xui_point position);
+bool _xui_tree_double_click(xui_ui *ui, hit target, xui_point position);
+bool _xui_tree_scroll(xui_ui *ui, hit target, xui_point position, float rows);
+unsigned _xui_tree_key(xui_ui *ui, xui_widget_id id, xui_key key, bool repeat);
 
 #endif

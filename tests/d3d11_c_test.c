@@ -57,9 +57,12 @@ static void test_wrapped_text(xui_d3d11_renderer *renderer)
     const xui_rect second = {24, first.height, width, row_height};
     xui_rect final = {0};
     CHECK(geometry.range(geometry.context, next_line, 16, second, 6, 9, record_rect, &final));
-    CHECK(xui_pointer_down(ui, (xui_point){first_letter.x + first_letter.width / 4,
-        first_letter.y + first_letter.height / 2}));
-    CHECK(xui_pointer_up(ui, (xui_point){final.x + final.width * 0.75f, final.y + final.height / 2}));
+    const xui_point start = {first_letter.x + first_letter.width / 4, first_letter.y + first_letter.height / 2};
+    const xui_point end = {final.x + final.width * 0.75f, final.y + final.height / 2};
+    const xui_input_event down = {.type = XUI_INPUT_POINTER_DOWN, .data.pointer = {start, XUI_POINTER_PRIMARY}};
+    const xui_input_event up = {.type = XUI_INPUT_POINTER_UP, .data.pointer = {end, XUI_POINTER_PRIMARY}};
+    CHECK(xui_dispatch_input(ui, &down) & XUI_INPUT_CAPTURE);
+    CHECK(xui_dispatch_input(ui, &up) & XUI_INPUT_HANDLED);
     char copied[128];
     const char expected[] = "Start testing widths. 中文🙂\n第二行";
     CHECK(xui_tree_copy_text(ui, tree, copied, sizeof(copied)) == sizeof(expected));

@@ -89,20 +89,10 @@ typedef struct {
 bool xui_win32_attach_close_button(HWND button);
 void xui_win32_paint_close_button(const DRAWITEMSTRUCT *item, xui_win32_close_button_style style);
 
-/* Call before the default window procedure handles WM_WINDOWPOSCHANGING. */
-void xui_win32_fit_dropdown(HWND popup, HWND anchor, HWND host, WINDOWPOS *position);
-
 typedef struct {
     int radius; /* Logical pixels at 96 DPI. */
     xui_color background, outline;
 } xui_win32_popup_style;
-
-bool xui_win32_round_popup(HWND popup, UINT dpi, int radius);
-/* Intersects a client DC with the inside of the rounded frame. The caller owns the DC state. */
-void xui_win32_clip_popup_client(HWND popup, HDC dc, UINT dpi, int radius);
-/* Call after native handling of WM_PAINT, WM_NCPAINT or WM_PRINT. */
-void xui_win32_repaint_popup_outline(HWND popup, UINT message, WPARAM wparam, LPARAM lparam, UINT dpi,
-                                     xui_win32_popup_style style);
 
 typedef struct {
     xui_color background, disabled_background, outline, text, disabled_text, selection, focus;
