@@ -19,6 +19,23 @@ HRESULT xui_d3d11_set_han_fallback(xui_d3d11_renderer *renderer, const wchar_t *
 HRESULT xui_d3d11_bind_target(xui_d3d11_renderer *renderer, IDXGISurface *surface, float dpi);
 void xui_d3d11_unbind_target(xui_d3d11_renderer *renderer);
 HRESULT xui_d3d11_draw(xui_d3d11_renderer *renderer, const xui_ui *ui);
+
+typedef struct {
+    UINT pixel_width, pixel_height, dpi;
+    float logical_width, logical_height;
+} xui_d3d11_viewport;
+
+/* Reads the client viewport. Returns false for minimized or empty windows. */
+bool xui_d3d11_window_viewport(HWND window, xui_d3d11_viewport *out);
+/* Prepares buffer zero for drawing. S_FALSE means the existing target matches.
+ * Release any host-owned references to the back buffers before resizing.
+ * The renderer retains the swap chain until its target is unbound. */
+HRESULT xui_d3d11_prepare_swap_target(xui_d3d11_renderer *renderer, IDXGISwapChain *swap_chain,
+    UINT pixel_width, UINT pixel_height, UINT dpi);
+/* Draws to a prepared swap chain and retries once on D2DERR_RECREATE_TARGET.
+ * The host still controls when and how to present. */
+HRESULT xui_d3d11_draw_swap_target(xui_d3d11_renderer *renderer, const xui_ui *ui);
+
 HRESULT xui_d3d11_measure_text(xui_d3d11_renderer *renderer, const char *text, float size, xui_point *extent);
 /* The geometry callbacks borrow the renderer, even when no surface is bound. */
 xui_text_geometry xui_d3d11_text_geometry(xui_d3d11_renderer *renderer);

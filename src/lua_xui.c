@@ -1,6 +1,7 @@
 #define LUA_BUILD_AS_DLL
 #include "minilua.h"
 
+#include "d3d11_renderer.h"
 #include "layout.h"
 #include "win32_input.h"
 #include "win32_surface.h"
@@ -49,10 +50,9 @@ static unsigned dispatch_input(void *context, const xui_input_event *event)
 
 static void resize_layout(lua_window *window)
 {
-    RECT bounds;
-    const UINT dpi = GetDpiForWindow(window->hwnd);
-    if (dpi && GetClientRect(window->hwnd, &bounds))
-        xui_resize(window->ui, bounds.right * 96.0f / dpi, bounds.bottom * 96.0f / dpi);
+    xui_d3d11_viewport viewport;
+    if (xui_d3d11_window_viewport(window->hwnd, &viewport))
+        xui_resize(window->ui, viewport.logical_width, viewport.logical_height);
 }
 
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)

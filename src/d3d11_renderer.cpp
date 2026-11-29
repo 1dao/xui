@@ -54,6 +54,8 @@ struct xui_d3d11_renderer {
     ComPtr<IDWriteFactory> text_factory;
     ComPtr<IDWriteFontFallback> han_fallback;
     std::map<std::pair<float, xui_text_alignment>, ComPtr<IDWriteTextFormat>> formats;
+    ComPtr<IDXGISwapChain> swap_chain;
+    UINT swap_width = 0, swap_height = 0, swap_dpi = 0;
     bool has_target = false;
     bool clip_active = false;
     HRESULT result = S_OK;
@@ -171,6 +173,7 @@ HRESULT xui_d3d11_bind_target(xui_d3d11_renderer* renderer, IDXGISurface* surfac
     if (SUCCEEDED(result)) {
         renderer->context->SetTarget(target.Get());
         renderer->context->SetDpi(dpi, dpi);
+        renderer->swap_chain.Reset();
         renderer->has_target = true;
     }
     return result;
@@ -181,7 +184,65 @@ void xui_d3d11_unbind_target(xui_d3d11_renderer* renderer)
     if (renderer && renderer->has_target) {
         renderer->context->SetTarget(nullptr);
         renderer->has_target = false;
+        renderer->swap_chain.Reset();
     }
+}
+
+bool xui_d3d11_window_viewport(HWND window, xui_d3d11_viewport* out)
+{
+    if (!out) return false;
+    *out = {};
+    RECT client{};
+    if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0 || IsIconic(window))
+        return false;
+    const UINT dpi = GetDpiForWindow(window);
+    if (!dpi) return false;
+    *out = {static_cast<UINT>(client.right), static_cast<UINT>(client.bottom), dpi,
+            client.right * 96.0f / dpi, client.bottom * 96.0f / dpi};
+    return true;
+}
+
+HRESULT xui_d3d11_prepare_swap_target(xui_d3d11_renderer* renderer, IDXGISwapChain* swap_chain,
+    UINT pixel_width, UINT pixel_height, UINT dpi)
+{
+    if (!renderer || !swap_chain || !pixel_width || !pixel_height || !dpi) return E_INVALIDARG;
+    if (renderer->swap_chain.Get() == swap_chain && renderer->swap_width == pixel_width &&
+        renderer->swap_height == pixel_height && renderer->swap_dpi == dpi) return S_FALSE;
+
+    const ComPtr<IDXGISwapChain> chain(swap_chain);
+    DXGI_SWAP_CHAIN_DESC desc{};
+    HRESULT result = chain->GetDesc(&desc);
+    if (FAILED(result)) return result;
+    xui_d3d11_unbind_target(renderer);
+    if (desc.BufferDesc.Width != pixel_width || desc.BufferDesc.Height != pixel_height) {
+        result = chain->ResizeBuffers(0, pixel_width, pixel_height, DXGI_FORMAT_UNKNOWN, desc.Flags);
+        if (FAILED(result)) return result;
+    }
+    ComPtr<IDXGISurface> surface;
+    result = chain->GetBuffer(0, IID_PPV_ARGS(surface.GetAddressOf()));
+    if (FAILED(result)) return result;
+    result = xui_d3d11_bind_target(renderer, surface.Get(), static_cast<float>(dpi));
+    if (FAILED(result)) return result;
+    renderer->swap_chain = chain;
+    renderer->swap_width = pixel_width;
+    renderer->swap_height = pixel_height;
+    renderer->swap_dpi = dpi;
+    return S_OK;
+}
+
+HRESULT xui_d3d11_draw_swap_target(xui_d3d11_renderer* renderer, const xui_ui* ui)
+{
+    if (!renderer || !ui) return E_INVALIDARG;
+    if (!renderer->swap_chain) return E_UNEXPECTED;
+    const HRESULT result = xui_d3d11_draw(renderer, ui);
+    if (result == D2DERR_RECREATE_TARGET) {
+        const auto chain = renderer->swap_chain;
+        xui_d3d11_unbind_target(renderer);
+        const HRESULT rebound = xui_d3d11_prepare_swap_target(renderer, chain.Get(),
+            renderer->swap_width, renderer->swap_height, renderer->swap_dpi);
+        return FAILED(rebound) ? rebound : xui_d3d11_draw(renderer, ui);
+    }
+    return result;
 }
 
 HRESULT xui_d3d11_draw(xui_d3d11_renderer* renderer, const xui_ui* ui)

@@ -115,7 +115,7 @@ if "%RUN_TEST%"=="1" (
     link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_chat_test.exe" "%OBJDIR%\chat_session_test.obj" %CHAT_OBJECTS% "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
     "%OBJDIR%\xui_chat_test.exe" || goto failed
     cl /nologo /std:c11 /utf-8 /W3 /Isrc %FLAGS% /c tests\d3d11_c_test.c /Fo"%OBJDIR%\d3d11_c_test.obj" || goto failed
-    link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_d3d11_c_test.exe" "%OBJDIR%\d3d11_c_test.obj" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib || goto failed
+    link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_d3d11_c_test.exe" "%OBJDIR%\d3d11_c_test.obj" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib || goto failed
     "%OBJDIR%\xui_d3d11_c_test.exe" || goto failed
     "bin\xui_demo%SUFFIX%.exe" --self-test
     if errorlevel 1 goto failed
