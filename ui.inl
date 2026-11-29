@@ -3,6 +3,8 @@
 
 #include "ui.h"
 
+
+
 /* Layout rules and loader operations */
 
 enum {
@@ -23,6 +25,8 @@ void _xui_apply_layout_rules(xui_ui *ui, xui_widget_id id, xui_layout_rules rule
 void _xui_own_layout_event(xui_ui *ui, xui_widget_id id, void *binding);
 
 bool _xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment alignment);
+
+
 
 /* Widget and UI state */
 
@@ -81,6 +85,8 @@ struct xui_ui {
     xui_theme theme;
 };
 
+
+
 /* Core helpers shared by widget implementations */
 
 bool _xui_pointer_move(xui_ui *ui, xui_point position);
@@ -93,6 +99,8 @@ void _xui_fill_widget(const xui_renderer *renderer, xui_rect bounds, float radiu
 
 /* The gutter is in logical coordinates. The thumb is empty without overflow. */
 xui_rect _xui_vertical_scrollbar_thumb(xui_rect gutter, float content, float viewport, float offset);
+
+
 
 /* Tree widget lifecycle, drawing and input */
 
