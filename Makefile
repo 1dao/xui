@@ -60,7 +60,7 @@ OBJECTS += $(CHAT_OBJECTS)
 ifeq ($(OS),Windows_NT)
     RENDER_LIB := $(BIN_DIR)/libxui_d3d11$(SUFFIX).a
     WIN32_LIB := $(BIN_DIR)/libxui_win32$(SUFFIX).a
-    WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_native.o
+    WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32.o
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX).exe
     TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     DEMO_WIN32_OBJECTS := $(OBJ_DIR)/win32_tests.o $(OBJ_DIR)/win32_host.o $(OBJ_DIR)/win32_controls.o $(OBJ_DIR)/win32_inspector.o $(OBJ_DIR)/win32_settings.o $(OBJ_DIR)/win32_workspace.o
@@ -135,7 +135,7 @@ $(DEMO_WIN32_RESOURCE): examples/win32_manifest.rc examples/win32.manifest Makef
 $(OBJ_DIR)/win32_input.o: win32_input.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/win32_native.o: win32_native.c Makefile | $(OBJ_DIR)
+$(OBJ_DIR)/win32.o: win32.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/d3d11_renderer.o: d3d11_renderer.c Makefile | $(OBJ_DIR)
