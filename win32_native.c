@@ -1,6 +1,7 @@
 #define COBJMACROS
 #include "win32.h"
 #include "ui.inl"
+#include "utils.h"
 
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -1057,6 +1058,20 @@ bool xui_win32_write_clipboard(HWND owner, const wchar_t *text)
     CloseClipboard();
     if (!copied) GlobalFree(memory);
     return copied;
+}
+
+HRESULT xui_win32_copy_tree_selection(HWND owner, const xui_ui *ui, xui_widget_id tree)
+{
+    if (!owner) return E_INVALIDARG;
+    char *selected = NULL;
+    if (!xui_tree_read_selection(ui, tree, &selected)) return E_OUTOFMEMORY;
+    if (!selected) return S_FALSE;
+    wchar_t *text = xui_utf8_to_utf16_alloc(selected, strlen(selected));
+    free(selected);
+    if (!text) return E_UNEXPECTED;
+    const bool copied = xui_win32_write_clipboard(owner, text);
+    free(text);
+    return copied ? S_OK : E_FAIL;
 }
 
 wchar_t *xui_win32_read_control_text(HWND control)

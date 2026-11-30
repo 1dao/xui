@@ -213,6 +213,9 @@ bool xui_tree_show_folders(xui_ui *ui, xui_widget_id id, bool show);
 /* Returns the required buffer size including NUL, or zero without a selection.
  * A NULL or undersized buffer is left untouched. */
 size_t xui_tree_copy_text(const xui_ui *ui, xui_widget_id id, char *buffer, size_t capacity);
+/* Read selected UTF-8 text. An empty selection succeeds with *text set to
+ * NULL. The caller frees a non-NULL result with free(). */
+bool xui_tree_read_selection(const xui_ui *ui, xui_widget_id id, char **text);
 void xui_resize(xui_ui *ui, float width, float height);
 void xui_draw(const xui_ui *ui, const xui_renderer *renderer);
 bool xui_measure_text(const xui_renderer *renderer, const char *text, float size, xui_point *extent);

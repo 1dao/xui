@@ -58,6 +58,9 @@ void xui_appkit_pick_paths(NSWindow *owner, NSString *title, NSURL *initial_dire
     BOOL directories, BOOL multiple, void (^completion)(NSModalResponse, NSArray<NSURL *> *));
 
 BOOL xui_appkit_write_clipboard(NSString *text);
+/* Copy selected tree text to the general pasteboard on the main thread.
+ * Returns NO for an empty selection or a failed copy. */
+BOOL xui_appkit_copy_tree_selection(const xui_ui *ui, xui_widget_id tree);
 
 #ifdef __cplusplus
 }

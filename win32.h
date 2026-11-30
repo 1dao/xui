@@ -164,6 +164,9 @@ HRESULT xui_win32_pick_path(HWND owner, const wchar_t *title, const wchar_t *ini
 
 /* Write NUL-terminated UTF-16 as CF_UNICODETEXT, normalizing LF to CRLF. */
 bool xui_win32_write_clipboard(HWND owner, const wchar_t *text);
+/* Copy selected tree text to CF_UNICODETEXT. S_FALSE means no selection.
+ * E_FAIL means the clipboard write failed. Call on the owning UI thread. */
+HRESULT xui_win32_copy_tree_selection(HWND owner, const xui_ui *ui, xui_widget_id tree);
 
 /* The caller frees returned strings with free(). Empty text is allocated. */
 wchar_t *xui_win32_read_control_text(HWND control);

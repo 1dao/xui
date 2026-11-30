@@ -406,6 +406,9 @@ static bool run_self_test(test_run *tests)
         "Native text must preserve Unicode and existing CRLF while expanding bare LF");
     VERIFY(xui_win32_pick_path(demo->host.window, NULL, NULL, false, NULL) == E_POINTER &&
         !xui_win32_write_clipboard(demo->host.window, NULL), "Native services must reject missing arguments");
+    VERIFY(xui_win32_copy_tree_selection(demo->host.window, demo->ui, XUI_ROOT) == S_FALSE &&
+        xui_win32_copy_tree_selection(NULL, demo->ui, XUI_ROOT) == E_INVALIDARG,
+        "Tree copy must handle an empty selection and reject a missing owner");
     const xui_point button = {48, 136};
     const xui_point outside = {16, 12};
     const xui_widget_id clip = checked_widget(tests, xui_add_panel(demo->ui, XUI_ROOT, (xui_rect){30, 218, 24, 24}, (xui_color){24, 64, 31, 255}));

@@ -445,6 +445,22 @@ size_t xui_tree_copy_text(const xui_ui *ui, xui_widget_id id, char *buffer, size
     return required;
 }
 
+bool xui_tree_read_selection(const xui_ui *ui, xui_widget_id id, char **text)
+{
+    if (!text) return false;
+    *text = NULL;
+    const size_t length = xui_tree_copy_text(ui, id, NULL, 0);
+    if (!length) return true;
+    char *selected = malloc(length);
+    if (!selected) return false;
+    if (xui_tree_copy_text(ui, id, selected, length) != length) {
+        free(selected);
+        return false;
+    }
+    *text = selected;
+    return true;
+}
+
 /* Tree layout and drawing */
 
 static float tree_row_top(const tree_data *tree, float row_height, size_t row)

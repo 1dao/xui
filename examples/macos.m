@@ -34,13 +34,7 @@ static void codua_settings_message(NSString *title, NSString *detail)
 @implementation CoduaCanvas
 - (BOOL)copyTranscript
 {
-    size_t bytes = xui_tree_copy_text(self.ui, self.transcript, NULL, 0);
-    if (bytes <= 1) return NO;
-    NSMutableData *buffer = [NSMutableData dataWithLength:bytes];
-    if (xui_tree_copy_text(self.ui, self.transcript, buffer.mutableBytes, bytes) != bytes) return NO;
-    NSString *text = [[NSString alloc] initWithBytes:buffer.bytes length:bytes - 1 encoding:NSUTF8StringEncoding];
-    if (!text.length) return NO;
-    return xui_appkit_write_clipboard(text);
+    return xui_appkit_copy_tree_selection(self.ui, self.transcript);
 }
 - (void)copySelectedTranscript:(id)sender
 {

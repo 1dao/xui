@@ -397,6 +397,9 @@ static void test_text_selection(void)
     CHECK(xui_tree_copy_text(ui, tree, copied, sizeof(expected) - 1) == sizeof(expected) && !*copied);
     CHECK(xui_tree_copy_text(ui, tree, copied, sizeof(copied)) == sizeof(expected));
     CHECK(strcmp(copied, expected) == 0);
+    char *selection = NULL;
+    CHECK(xui_tree_read_selection(ui, tree, &selection));
+    CHECK(selection && strcmp(selection, expected) == 0);
     const xui_renderer renderer = {NULL, selection_clip, selection_fill, selection_text, NULL, NULL, NULL};
     xui_draw(ui, &renderer);
     CHECK(probe.ranges == 3);
@@ -408,6 +411,9 @@ static void test_text_selection(void)
     rows[1].label = "替换";
     CHECK(xui_refresh_tree_nodes(ui, tree, rows, 4, NULL));
     CHECK(!xui_tree_copy_text(ui, tree, NULL, 0));
+    CHECK(strcmp(selection, expected) == 0);
+    free(selection);
+    CHECK(xui_tree_read_selection(ui, tree, &selection) && !selection);
     xui_destroy(ui);
 }
 

@@ -1,6 +1,7 @@
 #import "appkit.h"
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
+#include <stdlib.h>
 
 static unsigned input_modifiers(NSEvent *event)
 {
@@ -332,4 +333,13 @@ BOOL xui_appkit_write_clipboard(NSString *text)
     NSPasteboard *clipboard = NSPasteboard.generalPasteboard;
     [clipboard clearContents];
     return [clipboard setString:text forType:NSPasteboardTypeString];
+}
+
+BOOL xui_appkit_copy_tree_selection(const xui_ui *ui, xui_widget_id tree)
+{
+    char *selected = NULL;
+    if (!xui_tree_read_selection(ui, tree, &selected) || !selected) return NO;
+    NSString *text = [[NSString alloc] initWithUTF8String:selected];
+    free(selected);
+    return xui_appkit_write_clipboard(text);
 }

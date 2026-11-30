@@ -853,29 +853,25 @@ static bool copy_transcript(xui_win32_demo_state *state, bool *copied, xui_chat_
 {
     *copied = false;
     const xui_widget_id transcript = state->view.transcript;
-    const size_t length = xui_tree_copy_text(state->ui, transcript, NULL, 0);
-    if (!length) return true;
-    char *text = malloc(length);
-    if (!text) {
-        set_error(error, "Could not allocate selected transcript text");
-        return false;
-    }
-    if (xui_tree_copy_text(state->ui, transcript, text, length) != length) {
-        free(text);
-        return true;
-    }
     if (state->conversation_test) {
+        char *text = NULL;
+        if (!xui_tree_read_selection(state->ui, transcript, &text)) {
+            set_error(error, "Could not allocate selected transcript text");
+            return false;
+        }
+        if (!text) return true;
         free(state->test_copied_text);
         state->test_copied_text = text;
     } else {
-        wchar_t *wide = xui_utf8_to_utf16_alloc(text, length - 1);
-        free(text);
-        if (!wide) {
-            set_error(error, "Could not decode selected transcript text");
+        const HRESULT status = xui_win32_copy_tree_selection(state->host.window, state->ui, transcript);
+        if (status == S_FALSE) return true;
+        if (status == E_FAIL) {
+            MessageBeep(MB_ICONWARNING);
+        } else if (FAILED(status)) {
+            set_error(error, status == E_OUTOFMEMORY ?
+                "Could not allocate selected transcript text" : "Could not decode selected transcript text");
             return false;
         }
-        if (!xui_win32_write_clipboard(state->host.window, wide)) MessageBeep(MB_ICONWARNING);
-        free(wide);
     }
     *copied = true;
     return true;
