@@ -65,7 +65,10 @@ ifeq ($(OS),Windows_NT)
     TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     DEMO_WIN32_OBJECTS := $(OBJ_DIR)/win32_tests.o $(OBJ_DIR)/win32_host.o $(OBJ_DIR)/win32_controls.o $(OBJ_DIR)/win32_inspector.o $(OBJ_DIR)/win32_settings.o $(OBJ_DIR)/win32_workspace.o
     DEMO_WIN32_RESOURCE := $(OBJ_DIR)/win32_manifest.o
+    EMBED_LIB := $(BIN_DIR)/libxui_embed$(SUFFIX).a
+    EMBED_OBJECTS := $(OBJ_DIR)/lua_xui.o $(OBJ_DIR)/lua_xui_win32.o $(OBJ_DIR)/lua_chat.o
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(WIN32_OBJECTS)
+    OBJECTS += $(EMBED_OBJECTS)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
@@ -127,6 +130,22 @@ $(CHAT_LAYOUT_ASSET): examples/chat.layout.json | $(BIN_DIR)
 	$(call copy_file,$<,$@)
 
 ifeq ($(OS),Windows_NT)
+.PHONY: embed
+embed: $(EMBED_LIB) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(CHAT_LAYOUT_ASSET)
+
+$(OBJ_DIR)/lua_xui.o: lua_xui.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/lua_xui_win32.o: lua_xui_win32.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/lua_chat.o: examples/lua_chat.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
+
+$(EMBED_LIB): $(EMBED_OBJECTS) $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) | $(BIN_DIR)
+	$(call remove_files,$@)
+	$(AR) rcs $@ $^
+
 $(DEMO_WIN32_OBJECTS): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
@@ -222,7 +241,7 @@ $(METAL_TEST): $(OBJ_DIR)/metal_renderer_test.o $(METAL_LIB) $(CORE_LIB)
 endif
 
 clean:
-	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(LUA_MODULE) $(OBJECTS) $(OBJECTS:.o=.d))
+	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(LUA_MODULE) $(EMBED_LIB) $(OBJECTS) $(OBJECTS:.o=.d))
 ifneq ($(LUA_MODULE),)
 	@$(call remove_empty_dir,$(dir $(LUA_MODULE)))
 endif

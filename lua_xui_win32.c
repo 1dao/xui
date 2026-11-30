@@ -152,18 +152,45 @@ bool xui_lua_host_step(xui_lua_host *window, char *error, size_t capacity)
     return false;
 }
 
-bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const char *text)
+static wchar_t *native_edit_text(const char *text, bool multiline)
+{
+    if (!multiline)
+        return strpbrk(text, "\r\n") ? NULL : xui_utf8_to_utf16_alloc(text, strlen(text));
+    const size_t size = strlen(text);
+    if (size > (SIZE_MAX - 1) / 2) return NULL;
+    char *normalized = malloc(size * 2 + 1);
+    if (!normalized) return NULL;
+    size_t length = 0;
+    for (size_t i = 0; i < size; ++i) {
+        if (text[i] == '\r' || text[i] == '\n') {
+            normalized[length++] = '\r';
+            normalized[length++] = '\n';
+            if (text[i] == '\r' && text[i + 1] == '\n') ++i;
+        } else {
+            normalized[length++] = text[i];
+        }
+    }
+    wchar_t *wide = xui_utf8_to_utf16_alloc(normalized, length);
+    free(normalized);
+    return wide;
+}
+
+bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const char *text, xui_lua_edit_mode mode)
 {
     if (GetDlgItem(window->hwnd, (int)slot)) return false;
-    wchar_t *wide = xui_utf8_to_utf16_alloc(text, strlen(text));
+    wchar_t *wide = native_edit_text(text, mode != XUI_EDIT_SINGLE_LINE);
     if (!wide) return false;
     const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    HWND edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", wide, WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL,
+    DWORD style = WS_CHILD | WS_TABSTOP;
+    style |= mode == XUI_EDIT_SINGLE_LINE ? ES_AUTOHSCROLL : ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
+    if (mode == XUI_EDIT_READ_ONLY) style |= ES_READONLY;
+    HWND edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", wide, style,
         0, 0, 0, 0, window->hwnd, (HMENU)(INT_PTR)slot, window->instance, NULL);
     if (previous) SetThreadDpiAwarenessContext(previous);
     free(wide);
     if (!edit) return false;
     SendMessageW(edit, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), FALSE);
+    if (mode != XUI_EDIT_SINGLE_LINE) SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
     if (!xui_win32_sync_slot(edit, window->ui, slot, GetDpiForWindow(window->hwnd))) {
         DestroyWindow(edit);
         return false;
@@ -179,6 +206,13 @@ char *xui_lua_host_get_edit_text(xui_lua_host *window, xui_widget_id slot)
     if (!wide) return NULL;
     char *text = xui_utf16_to_utf8_alloc(wide, wcslen(wide));
     free(wide);
+    if (text) {
+        char *out = text;
+        for (const char *in = text; *in; ++in) {
+            if (*in != '\r' || in[1] != '\n') *out++ = *in;
+        }
+        *out = '\0';
+    }
     return text;
 }
 
@@ -186,9 +220,15 @@ bool xui_lua_host_set_edit_text(xui_lua_host *window, xui_widget_id slot, const 
 {
     const HWND edit = GetDlgItem(window->hwnd, (int)slot);
     if (!edit) return false;
-    wchar_t *wide = xui_utf8_to_utf16_alloc(text, strlen(text));
+    const LONG style = GetWindowLongW(edit, GWL_STYLE);
+    wchar_t *wide = native_edit_text(text, (style & ES_MULTILINE) != 0);
     if (!wide) return false;
     const bool changed = SetWindowTextW(edit, wide) != FALSE;
     free(wide);
+    if (changed && (style & ES_MULTILINE) && (style & ES_READONLY)) {
+        const int end = GetWindowTextLengthW(edit);
+        SendMessageW(edit, EM_SETSEL, (WPARAM)end, (LPARAM)end);
+        SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+    }
     return changed;
 }

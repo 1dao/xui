@@ -125,13 +125,20 @@ in preorder. Each row has string `id` and `label` fields, an optional
 integer `depth` (default 0) and an optional boolean `expanded` (default
 false).
 
-`window:attach_edit(slot_id, initial_text)` attaches a native single-line
-edit to a JSON `slot`. The control follows the slot on resize.
+`window:attach_edit(slot_id, initial_text, mode)` attaches a native edit
+to a JSON `slot`. The default mode is `single_line`. Use `multiline` for
+editable text or `read_only` for a selectable, scrollable text display.
+The control follows the slot on resize.
 `window:get_edit_text(slot_id)` reads its current UTF-8 text and
 `window:set_edit_text(slot_id, text)` replaces it. A slot can have one edit.
 These methods and `set_tree_nodes` return `nil` and an error string when an
 operation fails. Invalid argument types raise Lua errors.
 `xui.open_chat()` is specific to the Win32 chat host.
+
+On Windows, `mingw32-make embed XNET_ROOT=../core` builds the static
+embedding libraries. A host using the same minilua version can register
+`luaopen_xui` in its main Lua state's `package.preload`. The module
+provides the same Lua window API when loaded this way.
 
 ```text
 ┌──────────────── Title bar and tabs ────────────────┐

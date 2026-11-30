@@ -1,4 +1,6 @@
+#ifndef XUI_LUA_STATIC
 #define LUA_BUILD_AS_DLL
+#endif
 #include "minilua.h"
 #include "win32_chat.h"
 

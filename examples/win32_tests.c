@@ -1572,10 +1572,16 @@ static bool verify_history_preview(test_run *tests, const codua_chat_reply reply
             "The new conversation did not enter the live history catalog");
     } else {
         const test_pixels pixels = capture(tests);
+        xui_rect bounds;
+        VERIFY(xui_get_visible_bounds(demo->ui, demo->view.transcript, &bounds),
+            "Read the visible conversation viewport");
+        const uint32_t user_text = rgb(demo->controls.colors.user_text);
+        const uint32_t assistant_text = rgb(demo->controls.colors.theme.tree.text);
         unsigned text_pixels = 0;
-        for (float y = CODUA_TRANSCRIPT_TOP + 24; y < CODUA_TRANSCRIPT_TOP + 48; ++y) {
-            for (float x = CODUA_CONVERSATION_X + 24; x < CODUA_CONVERSATION_X + 260; ++x) {
-                text_pixels += (pixel_at(tests, pixels, (xui_point){x, y}) & 0x00FF0000) >= 0x00900000;
+        for (float y = bounds.y; y < bounds.y + fminf(bounds.height, 96) && text_pixels <= 20; ++y) {
+            for (float x = bounds.x; x < bounds.x + bounds.width; ++x) {
+                const uint32_t color = pixel_at(tests, pixels, (xui_point){x, y});
+                text_pixels += color == user_text || color == assistant_text;
             }
         }
         VERIFY(text_pixels > 20, "Conversation text was not rendered");

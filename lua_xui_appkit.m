@@ -4,6 +4,13 @@
 #include <stdio.h>
 #include <string.h>
 
+@interface XUILuaTextArea : NSScrollView
+@property(nonatomic, assign) NSInteger tag;
+@end
+
+@implementation XUILuaTextArea
+@end
+
 @interface XUILuaWindow : NSObject <NSWindowDelegate, MTKViewDelegate>
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) XUIAppKitMetalView *canvas;
@@ -31,7 +38,7 @@
     const NSSize size = self.canvas.bounds.size;
     xui_resize(self.canvas.ui, size.width, size.height);
     for (NSView *view in self.canvas.subviews) {
-        if ([view isKindOfClass:NSTextField.class])
+        if ([view isKindOfClass:NSTextField.class] || [view isKindOfClass:XUILuaTextArea.class])
             xui_appkit_sync_slot(view, self.canvas.ui, (xui_widget_id)view.tag);
     }
 }
@@ -153,18 +160,37 @@ void xui_lua_host_redraw(xui_lua_host *host)
     [native_window(host).canvas setNeedsDisplay:YES];
 }
 
-bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char *text)
+bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char *text, xui_lua_edit_mode mode)
 {
     @autoreleasepool {
         XUILuaWindow *window = native_window(host);
         if ([window.canvas viewWithTag:(NSInteger)slot]) return false;
         NSString *value = [NSString stringWithUTF8String:text];
         if (!value) return false;
-        NSTextField *edit = [NSTextField textFieldWithString:value];
-        edit.tag = (NSInteger)slot;
-        edit.usesSingleLineMode = YES;
-        [window.canvas addSubview:edit];
-        xui_appkit_sync_slot(edit, window.canvas.ui, slot);
+        NSView *control;
+        if (mode == XUI_EDIT_SINGLE_LINE) {
+            NSTextField *edit = [NSTextField textFieldWithString:value];
+            edit.tag = (NSInteger)slot;
+            edit.usesSingleLineMode = YES;
+            control = edit;
+        } else {
+            XUILuaTextArea *scroll = [[XUILuaTextArea alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
+            scroll.tag = (NSInteger)slot;
+            scroll.hasVerticalScroller = YES;
+            scroll.borderType = NSBezelBorder;
+            NSTextView *edit = [[NSTextView alloc] initWithFrame:scroll.contentView.bounds];
+            edit.richText = NO;
+            edit.editable = mode != XUI_EDIT_READ_ONLY;
+            edit.verticallyResizable = YES;
+            edit.autoresizingMask = NSViewWidthSizable;
+            edit.textContainer.widthTracksTextView = YES;
+            edit.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];
+            edit.string = value;
+            scroll.documentView = edit;
+            control = scroll;
+        }
+        [window.canvas addSubview:control];
+        xui_appkit_sync_slot(control, window.canvas.ui, slot);
         return true;
     }
 }
@@ -172,9 +198,14 @@ bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char
 char *xui_lua_host_get_edit_text(xui_lua_host *host, xui_widget_id slot)
 {
     @autoreleasepool {
-        NSTextField *edit = (NSTextField *)[native_window(host).canvas viewWithTag:(NSInteger)slot];
-        if (!edit) return NULL;
-        NSString *value = edit.currentEditor.string ?: edit.stringValue;
+        NSView *control = [native_window(host).canvas viewWithTag:(NSInteger)slot];
+        NSString *value;
+        if ([control isKindOfClass:XUILuaTextArea.class]) {
+            value = ((NSTextView *)((XUILuaTextArea *)control).documentView).string;
+        } else {
+            NSTextField *edit = (NSTextField *)control;
+            value = edit.currentEditor.string ?: edit.stringValue;
+        }
         const char *text = value.UTF8String;
         return text ? strdup(text) : NULL;
     }
@@ -183,11 +214,19 @@ char *xui_lua_host_get_edit_text(xui_lua_host *host, xui_widget_id slot)
 bool xui_lua_host_set_edit_text(xui_lua_host *host, xui_widget_id slot, const char *text)
 {
     @autoreleasepool {
-        NSTextField *edit = (NSTextField *)[native_window(host).canvas viewWithTag:(NSInteger)slot];
+        NSView *control = [native_window(host).canvas viewWithTag:(NSInteger)slot];
         NSString *value = [NSString stringWithUTF8String:text];
-        if (!edit || !value) return false;
-        edit.stringValue = value;
-        edit.currentEditor.string = value;
+        if (!control || !value) return false;
+        if ([control isKindOfClass:XUILuaTextArea.class]) {
+            NSTextView *edit = (NSTextView *)((XUILuaTextArea *)control).documentView;
+            edit.string = value;
+            if (!edit.editable) [edit scrollRangeToVisible:NSMakeRange(value.length, 0)];
+        } else {
+            if (strpbrk(text, "\r\n")) return false;
+            NSTextField *edit = (NSTextField *)control;
+            edit.stringValue = value;
+            edit.currentEditor.string = value;
+        }
         return true;
     }
 }

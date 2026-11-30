@@ -1,4 +1,4 @@
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(XUI_LUA_STATIC)
 #define LUA_BUILD_AS_DLL
 #endif
 #include "minilua.h"
@@ -181,21 +181,17 @@ static int set_tree_nodes(lua_State *L)
     return 1;
 }
 
-static const char *edit_text(lua_State *L, int index)
-{
-    const char *text = c_string(L, index);
-    luaL_argcheck(L, !strpbrk(text, "\r\n"), index, "expected single-line text");
-    return text;
-}
-
 static int attach_edit(lua_State *L)
 {
+    static const char *const modes[] = {"single_line", "multiline", "read_only", NULL};
     lua_window *window = get_window(L);
     const char *id = c_string(L, 2);
-    const char *text = lua_isnoneornil(L, 3) ? "" : edit_text(L, 3);
+    const char *text = lua_isnoneornil(L, 3) ? "" : c_string(L, 3);
+    const xui_lua_edit_mode mode = (xui_lua_edit_mode)luaL_checkoption(L, 4, "single_line", modes);
+    luaL_argcheck(L, mode != XUI_EDIT_SINGLE_LINE || !strpbrk(text, "\r\n"), 3, "expected single-line text");
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
     const xui_widget_id slot = xui_layout_find_slot(window->layout, id);
-    if (slot == XUI_INVALID_WIDGET || !xui_lua_host_attach_edit(window->host, slot, text))
+    if (slot == XUI_INVALID_WIDGET || !xui_lua_host_attach_edit(window->host, slot, text, mode))
         return fail(L, "Could not attach an edit to the xui slot");
     lua_pushboolean(L, true);
     return 1;
@@ -218,7 +214,7 @@ static int set_edit_text(lua_State *L)
 {
     lua_window *window = get_window(L);
     const char *id = c_string(L, 2);
-    const char *text = edit_text(L, 3);
+    const char *text = c_string(L, 3);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
     const xui_widget_id slot = xui_layout_find_slot(window->layout, id);
     if (slot == XUI_INVALID_WIDGET || !xui_lua_host_set_edit_text(window->host, slot, text))
@@ -277,7 +273,9 @@ static int close_window(lua_State *L)
 
 #ifdef _WIN32
 void xui_lua_register_chat(lua_State *L);
+#if !defined(XUI_LUA_STATIC)
 __declspec(dllexport)
+#endif
 #endif
 int luaopen_xui(lua_State *L)
 {
