@@ -1,5 +1,6 @@
 #import "appkit.h"
 #import <QuartzCore/QuartzCore.h>
+#include <math.h>
 
 static unsigned input_modifiers(NSEvent *event)
 {
@@ -83,6 +84,143 @@ static unsigned input_modifiers(NSEvent *event)
     const xui_input_event input = {.type = XUI_INPUT_SCROLL, .modifiers = input_modifiers(event),
         .data.scroll = {[self xuiPositionForEvent:event], -event.scrollingDeltaX / scale, -event.scrollingDeltaY / scale}};
     [self dispatchXuiInput:input];
+}
+
+@end
+
+@implementation XUIAppKitSplitterView
+
+- (void)resetCursorRects
+{
+    [super resetCursorRects];
+    if (self.splitter) {
+        NSCursor *cursor = self.splitter->axis == XUI_SPLIT_Y ? NSCursor.resizeUpDownCursor : NSCursor.resizeLeftRightCursor;
+        [self addCursorRect:self.bounds cursor:cursor];
+    }
+}
+
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+
+- (xui_point)logicalPoint:(NSPoint)point
+{
+    NSView *parent = self.superview;
+    const NSRect bounds = parent.bounds;
+    return (xui_point){point.x - NSMinX(bounds),
+        parent.isFlipped ? point.y - NSMinY(bounds) : NSMaxY(bounds) - point.y};
+}
+
+- (void)mouseDown:(NSEvent *)event
+{
+    NSView *parent = self.superview;
+    if (!self.splitter || !parent) return;
+    const NSRect frame = self.frame;
+    const xui_point origin = [self logicalPoint:NSMakePoint(NSMinX(frame),
+        parent.isFlipped ? NSMinY(frame) : NSMaxY(frame))];
+    const xui_rect bounds = {origin.x, origin.y, frame.size.width, frame.size.height};
+    xui_splitter_begin(self.splitter, bounds, [self logicalPoint:[parent convertPoint:event.locationInWindow fromView:nil]]);
+}
+
+- (void)mouseDragged:(NSEvent *)event
+{
+    NSView *parent = self.superview;
+    if (parent && self.splitter && self.splitter->dragging && self.onDrag) {
+        self.onDrag([self logicalPoint:[parent convertPoint:event.locationInWindow fromView:nil]]);
+    }
+}
+
+- (void)cancelDrag
+{
+    if (self.splitter) xui_splitter_cancel(self.splitter);
+}
+
+- (void)mouseUp:(NSEvent *)event
+{
+    (void)event;
+    [self cancelDrag];
+}
+
+- (void)setHidden:(BOOL)hidden
+{
+    if (hidden) [self cancelDrag];
+    [super setHidden:hidden];
+}
+
+- (void)windowResignedKey:(NSNotification *)notification
+{
+    (void)notification;
+    [self cancelDrag];
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)window
+{
+    NSWindow *previous = self.window;
+    if (previous != window) {
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        if (previous) {
+            [center removeObserver:self name:NSWindowDidResignKeyNotification object:previous];
+            [self cancelDrag];
+        }
+        if (window) {
+            [center addObserver:self selector:@selector(windowResignedKey:)
+                name:NSWindowDidResignKeyNotification object:window];
+        }
+    }
+    [super viewWillMoveToWindow:window];
+}
+
+@end
+
+static void submit_text_view(void *context)
+{
+    void (^submit)(void) = (__bridge void (^)(void))context;
+    submit();
+}
+
+@implementation XUIAppKitTextView
+
+- (void)setPlaceholder:(NSString *)placeholder
+{
+    _placeholder = [placeholder copy];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+    [super drawRect:dirtyRect];
+    if (!self.placeholder.length || self.string.length || self.hasMarkedText) return;
+    NSPoint origin = self.textContainerOrigin;
+    origin.x += self.textContainer.lineFragmentPadding;
+    [self.placeholder drawAtPoint:origin withAttributes:@{
+        NSForegroundColorAttributeName: NSColor.placeholderTextColor,
+        NSFontAttributeName: self.font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]
+    }];
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event
+{
+    void (^submit)(void) = self.onSubmit;
+    if (submit && event.type == NSEventTypeKeyDown && !self.hasMarkedText) {
+        NSString *key = event.charactersIgnoringModifiers;
+        if ([key isEqualToString:@"\r"] || [key isEqualToString:@"\003"]) {
+            const xui_input_event input = {.type = XUI_INPUT_KEY_DOWN, .modifiers = input_modifiers(event),
+                .data.key = {XUI_KEY_ENTER, event.isARepeat}};
+            const xui_button_action action = {XUI_KEY_ENTER, self.submitModifiers, submit_text_view, (__bridge void *)submit};
+            if (xui_dispatch_button_shortcut(&action, &input, true)) return YES;
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+
+- (void)syncScrollSize
+{
+    NSScrollView *scroll = self.enclosingScrollView;
+    if (!scroll) return;
+    const NSSize area = scroll.contentSize;
+    if (area.width <= 0 || area.height <= 0) return;
+    self.minSize = NSMakeSize(0, area.height);
+    const NSSize current = self.frame.size;
+    if (current.width != area.width || current.height < area.height)
+        [self setFrameSize:NSMakeSize(area.width, fmax(current.height, area.height))];
 }
 
 @end

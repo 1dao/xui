@@ -461,8 +461,8 @@ void xui_win32_demo_layout(xui_win32_demo_state *state, float width, float heigh
     state->welcome_visible = welcome_visible(state);
     const bool was_dragging = state->view.history_splitter.dragging;
     codua_chat_layout(&state->view, state->ui, width, height, state->welcome_visible, sidebar, inspector);
-    if (was_dragging && !state->view.history_splitter.dragging && GetCapture() == state->host.window) {
-        ReleaseCapture();
+    if (was_dragging && !state->view.history_splitter.dragging) {
+        xui_win32_splitter_cancel(state->host.window, &state->view.history_splitter);
     }
     xui_win32_chat_controls_layout(&state->controls, state->ui, &state->view, dpi, state->inspector);
 }
@@ -913,12 +913,24 @@ bool xui_win32_demo_transcript_menu(xui_win32_demo_state *state, POINT screen, b
     return show_chat_menu(state, screen, TPM_LEFTALIGN, &item, 1) != 1 || copy_transcript(state, &copied, error);
 }
 
+typedef struct {
+    xui_win32_demo_state *state;
+    xui_chat_error *error;
+    bool success;
+} send_shortcut;
+
+static void send_from_shortcut(void *context)
+{
+    send_shortcut *send = context;
+    send->success = xui_win32_demo_editor_action(send->state, CODUA_CHAT_SEND, send->error);
+}
+
 bool xui_win32_demo_shortcut(xui_win32_demo_state *state, const MSG *message, bool *handled, xui_chat_error *error)
 {
     *handled = false;
     const HWND window = state->host.window;
     const HWND source = message->hwnd;
-    if (!state->session || message->message != WM_KEYDOWN || !source || source == state->controls.ime_editor ||
+    if (!state->session || message->message != WM_KEYDOWN || !source || xui_win32_edit_is_composing(source) ||
         (source != window && !IsChild(window, source))) return true;
     if (message->wParam == VK_F5 && state->inspector == XUI_INSPECTOR_WORKSPACE) {
         *handled = true;
@@ -935,13 +947,12 @@ bool xui_win32_demo_shortcut(xui_win32_demo_state *state, const MSG *message, bo
         xui_tree_copy_text(state->ui, state->view.transcript, NULL, 0)) {
         if (!event.data.key.repeat) return copy_transcript(state, handled, error);
         *handled = true;
-    } else if (event.type == XUI_INPUT_KEY_DOWN && event.data.key.code == XUI_KEY_ENTER &&
-        event.modifiers == XUI_MOD_CONTROL) {
-        *handled = true;
-        if (!event.data.key.repeat && codua_chat_get_state(state->session).send == CODUA_CHAT_SEND_READY)
-            return xui_win32_demo_editor_action(state, CODUA_CHAT_SEND, error);
+        return true;
     }
-    return true;
+    send_shortcut send = {state, error, true};
+    const xui_button_action action = {XUI_KEY_ENTER, XUI_MOD_CONTROL, send_from_shortcut, &send};
+    *handled = xui_dispatch_button_shortcut(&action, &event, codua_chat_get_state(state->session).send == CODUA_CHAT_SEND_READY);
+    return send.success;
 }
 
 static bool apply_palette(void *context, codua_chat_theme theme, const xui_win32_palette *palette)
@@ -1344,22 +1355,33 @@ static bool demo_timer(xui_win32_demo_state *state, WPARAM timer, xui_chat_error
     return true;
 }
 
+static void drag_history(void *context, xui_point point)
+{
+    xui_win32_demo_state *state = context;
+    if (codua_chat_drag_history(&state->view, state->ui, point)) {
+        xui_win32_demo_layout_window(state);
+        InvalidateRect(state->host.window, NULL, FALSE);
+    }
+}
+
 static bool demo_window_message(void *context, UINT message, WPARAM wparam, LPARAM lparam,
     LRESULT *result, xui_chat_error *error)
 {
     xui_win32_demo_state *state = context;
     xui_win32_chat_controls *controls = &state->controls;
     const HWND window = state->host.window;
-    bool layout_changed;
     *result = 0;
-    if (state->session && xui_win32_chat_splitter_message(window, state->ui, &state->view,
-            message, wparam, lparam, &layout_changed)) {
-        if (layout_changed) {
-            xui_win32_demo_layout_window(state);
-            InvalidateRect(window, NULL, FALSE);
+    if (state->session) {
+        xui_splitter *splitter = &state->view.history_splitter;
+        xui_rect bounds = {0};
+        if (!splitter->dragging &&
+            (message == WM_SETCURSOR || message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK)) {
+            codua_chat_history_splitter(&state->view, state->ui, &bounds);
         }
-        *result = message == WM_SETCURSOR ? TRUE : 0;
-        return true;
+        if (xui_win32_splitter_message(window, splitter, bounds, message, wparam, lparam, drag_history, state)) {
+            *result = message == WM_SETCURSOR ? TRUE : 0;
+            return true;
+        }
     }
     const bool primary_down = message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK;
     const bool preserve_focus = primary_down &&

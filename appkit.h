@@ -12,6 +12,22 @@
 - (xui_point)xuiPositionForEvent:(NSEvent *)event;
 @end
 
+/* Add to the host view and place with xui_appkit_place_control. The splitter
+ * state is borrowed. Drag points use the parent's logical coordinates. */
+@interface XUIAppKitSplitterView : NSView
+@property(nonatomic, assign) xui_splitter *splitter;
+@property(nonatomic, copy) void (^onDrag)(xui_point point);
+@end
+
+/* An NSTextView with an optional placeholder and an Enter shortcut. The
+ * shortcut uses xui's modifier flags and leaves marked text to AppKit. */
+@interface XUIAppKitTextView : NSTextView
+@property(nonatomic, copy) NSString *placeholder;
+@property(nonatomic) unsigned submitModifiers;
+@property(nonatomic, copy) void (^onSubmit)(void);
+- (void)syncScrollSize;
+@end
+
 #ifdef __cplusplus
 extern "C" {
 #endif

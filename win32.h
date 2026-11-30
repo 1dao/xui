@@ -48,6 +48,14 @@ bool xui_win32_place_control(HWND control, xui_rect bounds, UINT dpi, bool sync_
  * it after layout changes. The control must be a child of the xui host. */
 bool xui_win32_sync_slot(HWND control, const xui_ui *ui, xui_widget_id slot, UINT dpi);
 
+typedef void (*xui_win32_splitter_drag_fn)(void *context, xui_point point);
+/* Bounds and drag points use logical client coordinates. Forward messages before
+ * normal pointer dispatch. A handled WM_SETCURSOR requires a TRUE result. */
+bool xui_win32_splitter_message(HWND window, xui_splitter *splitter, xui_rect bounds,
+    UINT message, WPARAM wparam, LPARAM lparam, xui_win32_splitter_drag_fn on_drag, void *context);
+/* Call when layout hides the divider during a drag, to release native capture. */
+void xui_win32_splitter_cancel(HWND window, xui_splitter *splitter);
+
 /* The drawing functions take device-pixel coordinates. GDI ignores alpha. */
 COLORREF xui_win32_color(xui_color color);
 void xui_win32_paint_rect(HDC dc, RECT bounds, xui_color fill, xui_color outline);
@@ -73,6 +81,11 @@ typedef struct {
 HWND xui_win32_edit_create(HWND parent, HINSTANCE instance, RECT bounds, const xui_win32_edit_spec *spec);
 HWND xui_win32_edit_find(HWND parent, const wchar_t *name);
 void xui_win32_edit_set_frame(HWND edit, xui_win32_edit_frame frame);
+/* For a multiline control created by xui_win32_edit_create. The text is
+ * borrowed until replaced or the edit is destroyed. NULL clears it. The line
+ * height is in logical pixels and the left inset follows the edit's margin. */
+void xui_win32_edit_set_multiline_placeholder(HWND edit, const wchar_t *text, xui_color color, int line_height);
+bool xui_win32_edit_is_composing(HWND edit);
 
 typedef struct {
     xui_color background, pressed, outline;

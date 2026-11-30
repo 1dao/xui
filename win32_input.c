@@ -210,3 +210,50 @@ void xui_win32_step_messages(HWND window, HWND popup, xui_win32_message_filter f
         DispatchMessageW(&message);
     }
 }
+
+void xui_win32_splitter_cancel(HWND window, xui_splitter *splitter)
+{
+    if (!splitter) return;
+    xui_splitter_cancel(splitter);
+    if (window && GetCapture() == window) ReleaseCapture();
+}
+
+bool xui_win32_splitter_message(HWND window, xui_splitter *drag, xui_rect bounds,
+    UINT message, WPARAM wparam, LPARAM position, xui_win32_splitter_drag_fn on_drag, void *context)
+{
+    if (!window || !drag) return false;
+    if (drag->dragging) {
+        if (message == WM_MOUSEMOVE) {
+            const float scale = GetDpiForWindow(window) / 96.0f;
+            if (scale && on_drag) on_drag(context,
+                (xui_point){GET_X_LPARAM(position) / scale, GET_Y_LPARAM(position) / scale});
+            return true;
+        }
+        if (message == WM_LBUTTONUP || message == WM_CANCELMODE || message == WM_CAPTURECHANGED ||
+            message == WM_KILLFOCUS || (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE)) {
+            if (message == WM_CAPTURECHANGED) xui_splitter_cancel(drag);
+            else xui_win32_splitter_cancel(window, drag);
+            return message == WM_LBUTTONUP || message == WM_CAPTURECHANGED;
+        }
+    }
+    if (message != WM_SETCURSOR && message != WM_LBUTTONDOWN && message != WM_LBUTTONDBLCLK) return false;
+    POINT point = {GET_X_LPARAM(position), GET_Y_LPARAM(position)};
+    if (message == WM_SETCURSOR) {
+        if (LOWORD(position) != HTCLIENT || !GetCursorPos(&point)) return false;
+        ScreenToClient(window, &point);
+    }
+    const float scale = GetDpiForWindow(window) / 96.0f;
+    if (!scale) return false;
+    const xui_point logical = {point.x / scale, point.y / scale};
+    if (!drag->dragging) {
+        if (message == WM_SETCURSOR) {
+            if (!xui_splitter_hit(bounds, logical)) return false;
+        } else {
+            if (!xui_splitter_begin(drag, bounds, logical)) return false;
+            SetCapture(window);
+            if (GetCapture() != window) xui_splitter_cancel(drag);
+        }
+    }
+    SetCursor(LoadCursor(NULL, drag->axis == XUI_SPLIT_Y ? IDC_SIZENS : IDC_SIZEWE));
+    return true;
+}

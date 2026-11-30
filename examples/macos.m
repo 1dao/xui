@@ -61,57 +61,12 @@ static void codua_settings_message(NSString *title, NSString *detail)
 }
 @end
 
-@interface CoduaHistorySplitter : NSView
-@property(nonatomic, assign) xui_splitter *splitter;
-@property(nonatomic, copy) void (^dragHistory)(xui_point point);
-@end
-
-@implementation CoduaHistorySplitter
-- (void)resetCursorRects
-{
-    [super resetCursorRects];
-    [self addCursorRect:self.bounds cursor:NSCursor.resizeLeftRightCursor];
-}
-- (BOOL)mouseDownCanMoveWindow { return NO; }
-- (void)mouseDown:(NSEvent *)event
-{
-    NSPoint point = [self.superview convertPoint:event.locationInWindow fromView:nil];
-    NSRect frame = self.frame;
-    xui_splitter_begin(self.splitter, (xui_rect){frame.origin.x, frame.origin.y, frame.size.width, frame.size.height},
-        (xui_point){point.x, point.y});
-}
-- (void)mouseDragged:(NSEvent *)event
-{
-    if (!self.dragHistory) return;
-    NSPoint point = [self.superview convertPoint:event.locationInWindow fromView:nil];
-    self.dragHistory((xui_point){point.x, point.y});
-}
-- (void)mouseUp:(NSEvent *)event
-{
-    (void)event;
-    xui_splitter_cancel(self.splitter);
-}
-@end
-
-@interface CoduaEditor : NSTextView
-@property(nonatomic, copy) dispatch_block_t send;
+@interface CoduaEditor : XUIAppKitTextView
 @property(nonatomic, copy) BOOL (^copyTranscript)(void);
 @property(nonatomic, copy) BOOL (^hasTranscriptSelection)(void);
 @end
 
 @implementation CoduaEditor
-- (void)drawRect:(NSRect)dirtyRect
-{
-    [super drawRect:dirtyRect];
-    if (self.string.length || self.hasMarkedText) return;
-    NSPoint origin = self.textContainerOrigin;
-    origin.x += self.textContainer.lineFragmentPadding;
-    [@"输入消息…" drawAtPoint:origin withAttributes:@{
-        NSForegroundColorAttributeName: NSColor.placeholderTextColor,
-        NSFontAttributeName: self.font ?: [NSFont systemFontOfSize:15]
-    }];
-}
-
 - (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item
 {
     if (item.action == @selector(copy:) && self.hasTranscriptSelection && self.hasTranscriptSelection()) return YES;
@@ -123,18 +78,6 @@ static void codua_settings_message(NSString *title, NSString *detail)
     if (self.selectedRange.length || !self.copyTranscript || !self.copyTranscript()) [super copy:sender];
 }
 
-- (BOOL)performKeyEquivalent:(NSEvent *)event
-{
-    const NSEventModifierFlags modifiers = event.modifierFlags & (NSEventModifierFlagCommand |
-        NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagOption);
-    NSString *key = event.charactersIgnoringModifiers;
-    if (modifiers == NSEventModifierFlagCommand && !self.hasMarkedText &&
-        ([key isEqualToString:@"\r"] || [key isEqualToString:@"\003"])) {
-        if (!event.isARepeat) self.send();
-        return YES;
-    }
-    return [super performKeyEquivalent:event];
-}
 @end
 
 @interface CoduaInspectorTable : NSTableView
@@ -169,7 +112,7 @@ typedef NS_ENUM(NSInteger, CoduaInspector) {
     NSSearchField *_search;
     NSButton *_send, *_newChat;
     NSButton *_menuButton, *_sidebarButton, *_collapseButton, *_actions, *_attach;
-    CoduaHistorySplitter *_historySplitter;
+    XUIAppKitSplitterView *_historySplitter;
     NSImage *_sessionActionsImage, *_disabledSessionActionsImage;
     NSButton *_inspectorAction, *_inspectorClose;
     NSTextField *_inspectorTitle, *_inspectorDetail;
@@ -252,6 +195,7 @@ static bool history_matches(void *context, const char *label)
     [_settings invalidate];
     _canvas.delegate = nil;
     _canvas.ui = NULL;
+    _historySplitter.splitter = NULL;
     _window.delegate = nil;
     codua_chat_history_destroy(_history);
     codua_chat_session_destroy(_session);
@@ -318,14 +262,7 @@ static bool history_matches(void *context, const char *label)
     codua_chat_history_splitter(&_view, _ui, &splitter);
     xui_appkit_place_control(_historySplitter, splitter);
     xui_appkit_sync_slot(_editorScroll, _ui, _view.control_slots[CODUA_EDITOR]);
-    const NSSize editorArea = _editorScroll.contentSize;
-    if (editorArea.width > 0 && editorArea.height > 0) {
-        _editor.minSize = NSMakeSize(0, editorArea.height);
-        const NSSize current = _editor.frame.size;
-        if (current.width != editorArea.width || current.height < editorArea.height) {
-            [_editor setFrameSize:NSMakeSize(editorArea.width, fmax(current.height, editorArea.height))];
-        }
-    }
+    [_editor syncScrollSize];
     xui_appkit_sync_slot(_models, _ui, _view.control_slots[CODUA_MODELS]);
     xui_appkit_sync_slot(_send, _ui, _view.control_slots[CODUA_SEND]);
     xui_appkit_sync_slot(_search, _ui, _view.control_slots[CODUA_SEARCH]);
@@ -1079,12 +1016,6 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     [self layoutControls];
 }
 
-- (void)windowDidResignKey:(NSNotification *)note
-{
-    (void)note;
-    xui_splitter_cancel(&_view.history_splitter);
-}
-
 - (void)testSettings
 {
     if (_testRequestPending || _testSettingsPhase >= 15 || (_testSettingsPhase >= 6 && !_testFinished)) return;
@@ -1270,7 +1201,10 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     if (_testChat && _framePresented && opened && _testSettingsPhase == 6 && !_testSent) {
         _testSent = YES;
         [_editor insertText:@"继续聊天测试" replacementRange:NSMakeRange(0, 0)];
-        [_send performClick:nil];
+        NSEvent *submit = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+            modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:_window.windowNumber
+            context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36];
+        [_editor performKeyEquivalent:submit];
     }
     if (_testChat && _testSawStream && !_testStopped && state.send == CODUA_CHAT_SEND_STOP) {
         _testStopped = YES;
@@ -1371,9 +1305,9 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     _canvas.delegate = self;
     _window.contentView = _canvas;
     __weak CoduaHost *weakSelf = self;
-    _historySplitter = [[CoduaHistorySplitter alloc] initWithFrame:NSZeroRect];
+    _historySplitter = [[XUIAppKitSplitterView alloc] initWithFrame:NSZeroRect];
     _historySplitter.splitter = &_view.history_splitter;
-    _historySplitter.dragHistory = ^(xui_point point) {
+    _historySplitter.onDrag = ^(xui_point point) {
         CoduaHost *host = weakSelf;
         if (host && codua_chat_drag_history(&host->_view, host->_ui, point)) [host layoutControls];
     };
@@ -1390,7 +1324,9 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     _editor.autoresizingMask = NSViewWidthSizable;
     _editor.textContainer.widthTracksTextView = YES;
     _editor.delegate = self;
-    _editor.send = ^{ [weakSelf send:nil]; };
+    _editor.placeholder = @"输入消息…";
+    _editor.submitModifiers = XUI_MOD_SUPER;
+    _editor.onSubmit = ^{ [weakSelf send:nil]; };
     __weak CoduaCanvas *weakCanvas = _canvas;
     _editor.copyTranscript = ^BOOL { return [weakCanvas copyTranscript]; };
     _editor.hasTranscriptSelection = ^BOOL {

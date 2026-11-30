@@ -13,7 +13,7 @@ extern "C" {
 typedef struct {
     HWND items[CODUA_CONTROL_COUNT];
     HWND title, description, action, close, tree;
-    HWND owner, ime_editor;
+    HWND owner;
     xui_ui *ui;
     xui_widget_id transcript;
     xui_win32_edit_scrollbar *scrollbar;
@@ -43,8 +43,6 @@ void xui_win32_chat_controls_layout(const xui_win32_chat_controls *controls, xui
     const codua_chat_view *view, UINT dpi, xui_win32_inspector_page panel);
 bool xui_win32_chat_controls_paint(const xui_win32_chat_controls *controls, const DRAWITEMSTRUCT *item);
 LRESULT xui_win32_chat_hit_test(HWND window, const xui_ui *ui, const codua_chat_view *view, LPARAM position);
-bool xui_win32_chat_splitter_message(HWND window, xui_ui *ui, codua_chat_view *view,
-    UINT message, WPARAM wparam, LPARAM position, bool *layout_changed);
 
 #ifdef __cplusplus
 }

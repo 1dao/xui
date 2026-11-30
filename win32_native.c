@@ -80,8 +80,11 @@ void xui_win32_paint_rounded_rect(HDC dc, RECT bounds, int diameter, xui_color f
 }
 
 typedef struct {
-    bool framed;
+    bool framed, composing;
     xui_win32_edit_frame frame;
+    const wchar_t *placeholder;
+    xui_color placeholder_color;
+    int placeholder_line_height;
     wchar_t name[];
 } named_edit;
 
@@ -110,15 +113,39 @@ static LRESULT CALLBACK named_edit_proc(HWND edit, UINT message, WPARAM wparam, 
         free(state);
         return DefSubclassProc(edit, message, wparam, lparam);
     }
-    if (!state->framed) return DefSubclassProc(edit, message, wparam, lparam);
-    if (message == WM_NCCALCSIZE) {
+    if (message == WM_IME_STARTCOMPOSITION) {
+        state->composing = true;
+    } else if (message == WM_IME_ENDCOMPOSITION || message == WM_KILLFOCUS) {
+        state->composing = false;
+    }
+    if (state->placeholder && (message == WM_SETFOCUS || message == WM_KILLFOCUS ||
+        message == WM_IME_STARTCOMPOSITION || message == WM_IME_ENDCOMPOSITION)) {
+        InvalidateRect(edit, NULL, TRUE);
+    }
+    if (state->framed && message == WM_NCCALCSIZE) {
         RECT *bounds = wparam ? ((NCCALCSIZE_PARAMS *)lparam)->rgrc : (RECT *)lparam;
         const UINT dpi = GetDpiForWindow(edit);
         const int horizontal = smaller(MulDiv(6, dpi, 96), (bounds->right - bounds->left) / 2);
         const int vertical = smaller(MulDiv(4, dpi, 96), (bounds->bottom - bounds->top) / 2);
         InflateRect(bounds, -horizontal, -vertical);
     }
+    const bool framed = state->framed;
+    const bool paint_placeholder = state->placeholder && (message == WM_PAINT || message == WM_PRINTCLIENT);
     const LRESULT result = DefSubclassProc(edit, message, wparam, lparam);
+    if (paint_placeholder && !state->composing && GetFocus() != edit && GetWindowTextLengthW(edit) == 0) {
+        HDC dc = message == WM_PAINT ? GetDC(edit) : (HDC)wparam;
+        if (dc) {
+            RECT bounds = {0};
+            GetClientRect(edit, &bounds);
+            const LRESULT margins = SendMessageW(edit, EM_GETMARGINS, 0, 0);
+            bounds.left += LOWORD(margins);
+            bounds.right -= HIWORD(margins);
+            bounds.bottom = smaller(bounds.bottom, MulDiv(state->placeholder_line_height, GetDpiForWindow(edit), 96));
+            xui_win32_paint_control_text(dc, edit, bounds, state->placeholder, -1, state->placeholder_color, DT_LEFT);
+            if (message == WM_PAINT) ReleaseDC(edit, dc);
+        }
+    }
+    if (!framed) return result;
     if (message == WM_NCHITTEST && result != HTHSCROLL && result != HTVSCROLL) return HTCLIENT;
     if (message == WM_NCPAINT) {
         HDC dc = GetWindowDC(edit);
@@ -153,7 +180,7 @@ HWND xui_win32_edit_create(HWND parent, HINSTANCE instance, RECT bounds, const x
     if (!parent || !spec || !spec->name || !*spec->name || xui_win32_edit_find(parent, spec->name)) return NULL;
     const size_t length = wcslen(spec->name);
     if (length >= (SIZE_MAX - sizeof(named_edit)) / sizeof(wchar_t)) return NULL;
-    named_edit *state = malloc(sizeof(*state) + (length + 1) * sizeof(*state->name));
+    named_edit *state = calloc(1, sizeof(*state) + (length + 1) * sizeof(*state->name));
     if (!state) return NULL;
     memcpy(state->name, spec->name, (length + 1) * sizeof(*state->name));
     state->framed = spec->frame != NULL;
@@ -181,6 +208,22 @@ void xui_win32_edit_set_frame(HWND edit, xui_win32_edit_frame frame)
         state->frame = frame;
         RedrawWindow(edit, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE);
     }
+}
+
+void xui_win32_edit_set_multiline_placeholder(HWND edit, const wchar_t *text, xui_color color, int line_height)
+{
+    named_edit *state = edit_state(edit);
+    if (!state || !(GetWindowLongW(edit, GWL_STYLE) & ES_MULTILINE)) return;
+    state->placeholder = text && *text && line_height > 0 ? text : NULL;
+    state->placeholder_color = color;
+    state->placeholder_line_height = line_height;
+    InvalidateRect(edit, NULL, TRUE);
+}
+
+bool xui_win32_edit_is_composing(HWND edit)
+{
+    const named_edit *state = edit_state(edit);
+    return state && state->composing;
 }
 
 void xui_win32_paint_icon_button(const DRAWITEMSTRUCT *item, xui_win32_icon_button_style style)

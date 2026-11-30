@@ -51,17 +51,7 @@ void xui_win32_chat_clear_transcript_selection(const xui_win32_chat_controls *co
     InvalidateRect(controls->owner, NULL, FALSE);
 }
 
-static void paint_editor_placeholder(const xui_win32_chat_controls *controls, HWND edit, HDC dc)
-{
-    static const wchar_t placeholder[] = L"问点什么，或描述一个任务…   @ 引用文件";
-    RECT bounds = {0};
-    GetClientRect(edit, &bounds);
-    const UINT dpi = GetDpiForWindow(edit);
-    bounds.left += MulDiv(8, dpi, 96);
-    bounds.bottom = MulDiv(27, dpi, 96);
-    xui_win32_paint_control_text(dc, edit, bounds, placeholder, sizeof(placeholder) / sizeof(*placeholder) - 1,
-        controls->colors.secondary, DT_LEFT);
-}
+static const wchar_t editor_placeholder[] = L"问点什么，或描述一个任务…   @ 引用文件";
 
 static LRESULT CALLBACK chat_edit_proc(HWND control, UINT message, WPARAM wparam, LPARAM lparam,
     UINT_PTR id, DWORD_PTR context)
@@ -71,24 +61,8 @@ static LRESULT CALLBACK chat_edit_proc(HWND control, UINT message, WPARAM wparam
         (message == WM_KEYDOWN && wparam != VK_CONTROL && wparam != VK_SHIFT && wparam != VK_MENU)) {
         xui_win32_chat_clear_transcript_selection(controls);
     }
-    if (message == WM_IME_STARTCOMPOSITION) {
-        controls->ime_editor = control;
-    } else if (message == WM_IME_ENDCOMPOSITION || message == WM_KILLFOCUS || message == WM_NCDESTROY) {
-        if (controls->ime_editor == control) controls->ime_editor = NULL;
-    }
     if (message == WM_NCDESTROY) RemoveWindowSubclass(control, chat_edit_proc, id);
-    LRESULT result = DefSubclassProc(control, message, wparam, lparam);
-    if (control != controls->items[CODUA_EDITOR]) return result;
-    if (message == WM_SETFOCUS || message == WM_KILLFOCUS) InvalidateRect(control, NULL, TRUE);
-    if ((message == WM_PAINT || message == WM_PRINTCLIENT) && GetFocus() != control &&
-        GetWindowTextLengthW(control) == 0) {
-        HDC dc = message == WM_PAINT ? GetDC(control) : (HDC)wparam;
-        if (dc) {
-            paint_editor_placeholder(controls, control, dc);
-            if (message == WM_PAINT) ReleaseDC(control, dc);
-        }
-    }
-    return result;
+    return DefSubclassProc(control, message, wparam, lparam);
 }
 
 static wchar_t *wide_label(const char *label)
@@ -163,9 +137,11 @@ bool xui_win32_chat_controls_create(xui_win32_chat_controls *controls, HWND owne
         }
         if ((spec->kind == CODUA_FIELD || spec->kind == CODUA_MULTILINE) &&
             !SetWindowSubclass(control, chat_edit_proc, 0, (DWORD_PTR)controls)) {
-            control_error(error, "Could not track IME composition");
+            control_error(error, "Could not attach chat editor events");
             return false;
         }
+        if (i == CODUA_EDITOR)
+            xui_win32_edit_set_multiline_placeholder(control, editor_placeholder, controls->colors.secondary, 27);
         EnableWindow(control, spec->enabled);
         controls->items[i] = control;
     }
@@ -287,6 +263,7 @@ bool xui_win32_chat_controls_set_theme(xui_win32_chat_controls *controls, HWND o
     xui_win32_edit_set_frame(controls->items[CODUA_SEARCH], xui_win32_chat_sidebar_frame(&colors));
     xui_win32_edit_set_frame(controls->items[CODUA_RENAME],
         (xui_win32_edit_frame){colors.background, colors.field, colors.outline});
+    xui_win32_edit_set_multiline_placeholder(controls->items[CODUA_EDITOR], editor_placeholder, colors.secondary, 27);
     apply_inspector_colors(controls);
     xui_win32_edit_scrollbar_set_colors(controls->scrollbar,
         (xui_win32_scrollbar_colors){colors.field, colors.theme.tree.indicator, colors.disabled});
@@ -356,49 +333,6 @@ LRESULT xui_win32_chat_hit_test(HWND window, const xui_ui *ui, const codua_chat_
             return HTCAPTION;
     }
     return HTCLIENT;
-}
-
-bool xui_win32_chat_splitter_message(HWND window, xui_ui *ui, codua_chat_view *view,
-    UINT message, WPARAM wparam, LPARAM position, bool *layout_changed)
-{
-    *layout_changed = false;
-    xui_splitter *drag = &view->history_splitter;
-    if (drag->dragging) {
-        if (message == WM_MOUSEMOVE) {
-            const float scale = GetDpiForWindow(window) / 96.0f;
-            if (scale) *layout_changed = codua_chat_drag_history(view, ui,
-                (xui_point){GET_X_LPARAM(position) / scale, GET_Y_LPARAM(position) / scale});
-            return true;
-        }
-        if (message == WM_LBUTTONUP || message == WM_CANCELMODE || message == WM_CAPTURECHANGED ||
-            message == WM_KILLFOCUS || (message == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE)) {
-            xui_splitter_cancel(drag);
-            if (message != WM_CAPTURECHANGED && GetCapture() == window) ReleaseCapture();
-            return message == WM_LBUTTONUP || message == WM_CAPTURECHANGED;
-        }
-    }
-    if (message != WM_SETCURSOR && message != WM_LBUTTONDOWN && message != WM_LBUTTONDBLCLK) return false;
-    POINT point = {GET_X_LPARAM(position), GET_Y_LPARAM(position)};
-    if (message == WM_SETCURSOR) {
-        if (LOWORD(position) != HTCLIENT || !GetCursorPos(&point)) return false;
-        ScreenToClient(window, &point);
-    }
-    const float scale = GetDpiForWindow(window) / 96.0f;
-    if (!scale) return false;
-    const xui_point logical = {point.x / scale, point.y / scale};
-    if (!drag->dragging) {
-        xui_rect bounds;
-        if (!codua_chat_history_splitter(view, ui, &bounds)) return false;
-        if (message == WM_SETCURSOR) {
-            if (!xui_splitter_hit(bounds, logical)) return false;
-        } else {
-            if (!xui_splitter_begin(drag, bounds, logical)) return false;
-            SetCapture(window);
-            if (GetCapture() != window) xui_splitter_cancel(drag);
-        }
-    }
-    SetCursor(LoadCursorW(NULL, MAKEINTRESOURCEW(32644)));
-    return true;
 }
 
 static bool is_send_icon(HWND button)
