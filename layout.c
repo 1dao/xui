@@ -22,6 +22,7 @@ static const char *const property_names[] = {
 typedef struct {
     const char *name;
     xui_widget_id widget;
+    bool slot;
 } layout_entry;
 
 struct xui_layout {
@@ -112,7 +113,7 @@ static bool read_rules(yyjson_val **values, xui_layout_rules *rules)
         read_number(values[WIDTH], &rules->width) && read_number(values[HEIGHT], &rules->height);
 }
 
-static bool remember_widget(xui_layout *layout, const char *name, xui_widget_id widget)
+static bool remember_widget(xui_layout *layout, const char *name, xui_widget_id widget, bool slot)
 {
     if (layout->count == layout->capacity) {
         const size_t capacity = layout->capacity ? layout->capacity * 2 : 16;
@@ -121,7 +122,7 @@ static bool remember_widget(xui_layout *layout, const char *name, xui_widget_id 
         layout->entries = entries;
         layout->capacity = capacity;
     }
-    layout->entries[layout->count++] = (layout_entry){name, widget};
+    layout->entries[layout->count++] = (layout_entry){name, widget, slot};
     return true;
 }
 
@@ -245,7 +246,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
     else if (tree) widget = xui_add_tree(ui, parent, bounds, NULL, 0, NULL, NULL, NULL);
     else widget = xui_add_image(ui, parent, bounds, NULL, (xui_rect){0});
 
-    if (widget == XUI_INVALID_WIDGET || !remember_widget(layout, name, widget))
+    if (widget == XUI_INVALID_WIDGET || !remember_widget(layout, name, widget, slot))
         return fail(error, name, "could not create widget");
     if (!bind_event(ui, widget, action, options->events))
         return fail(error, name, "could not bind widget event");
@@ -318,13 +319,24 @@ rollback:
     return NULL;
 }
 
+static const layout_entry *find_entry(const xui_layout *layout, const char *id)
+{
+    if (!layout || !id) return NULL;
+    const layout_entry key = {.name = id};
+    return bsearch(&key, layout->entries, layout->count,
+        sizeof(*layout->entries), compare_entries);
+}
+
 xui_widget_id xui_layout_find(const xui_layout *layout, const char *id)
 {
-    if (!layout || !id) return XUI_INVALID_WIDGET;
-    const layout_entry key = {id, XUI_INVALID_WIDGET};
-    const layout_entry *entry = bsearch(&key, layout->entries, layout->count,
-        sizeof(*layout->entries), compare_entries);
+    const layout_entry *entry = find_entry(layout, id);
     return entry ? entry->widget : XUI_INVALID_WIDGET;
+}
+
+xui_widget_id xui_layout_find_slot(const xui_layout *layout, const char *id)
+{
+    const layout_entry *entry = find_entry(layout, id);
+    return entry && entry->slot ? entry->widget : XUI_INVALID_WIDGET;
 }
 
 void xui_layout_free(xui_layout *layout)

@@ -1,18 +1,15 @@
+#ifdef _WIN32
 #define LUA_BUILD_AS_DLL
+#endif
 #include "minilua.h"
 
-#include "d3d11_renderer.h"
 #include "layout.h"
-#include "utils.h"
-#include "win32.h"
+#include "lua_xui_host.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static const char window_type[] = "xui.window";
-static const wchar_t window_class[] = L"xui.lua.window";
-static SRWLOCK class_lock = SRWLOCK_INIT;
 
 typedef struct queued_event {
     struct queued_event *next;
@@ -21,15 +18,11 @@ typedef struct queued_event {
 } queued_event;
 
 typedef struct {
-    HWND hwnd;
-    HINSTANCE instance;
     xui_ui *ui;
     xui_layout *layout;
-    xui_win32_surface *surface;
-    xui_win32_input *input;
+    xui_lua_host *host;
     queued_event *first, *last;
     size_t count;
-    HRESULT render_status;
     bool queue_failed;
 } lua_window;
 
@@ -40,70 +33,9 @@ static int fail(lua_State *L, const char *message)
     return 2;
 }
 
-static unsigned dispatch_input(void *context, const xui_input_event *event)
-{
-    lua_window *window = context;
-    const unsigned flags = xui_dispatch_input(window->ui, event);
-    if (flags & XUI_INPUT_REDRAW) InvalidateRect(window->hwnd, NULL, FALSE);
-    return flags;
-}
-
-static void resize_layout(lua_window *window)
-{
-    xui_d3d11_viewport viewport;
-    if (xui_d3d11_window_viewport(window->hwnd, &viewport))
-        xui_resize(window->ui, viewport.logical_width, viewport.logical_height);
-}
-
-static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
-{
-    if (message == WM_NCCREATE) {
-        const CREATESTRUCTW *create = (const CREATESTRUCTW *)lparam;
-        lua_window *window = create->lpCreateParams;
-        window->hwnd = hwnd;
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)window);
-    }
-    lua_window *window = (lua_window *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    if (!window) return DefWindowProcW(hwnd, message, wparam, lparam);
-    LRESULT result;
-    if (xui_win32_input_message(window->input, hwnd, message, wparam, lparam, false,
-        dispatch_input, window, &result)) return result;
-    switch (message) {
-    case WM_NCDESTROY:
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        window->hwnd = NULL;
-        break;
-    case WM_SIZE:
-        resize_layout(window);
-        InvalidateRect(hwnd, NULL, FALSE);
-        return 0;
-    case WM_DPICHANGED: {
-        const RECT *bounds = (const RECT *)lparam;
-        SetWindowPos(hwnd, NULL, bounds->left, bounds->top, bounds->right - bounds->left,
-            bounds->bottom - bounds->top, SWP_NOZORDER | SWP_NOACTIVATE);
-        resize_layout(window);
-        return 0;
-    }
-    case WM_PAINT: {
-        PAINTSTRUCT paint;
-        BeginPaint(hwnd, &paint);
-        EndPaint(hwnd, &paint);
-        if (window->surface && SUCCEEDED(window->render_status))
-            window->render_status = xui_win32_surface_draw(window->surface, hwnd, window->ui);
-        return 0;
-    }
-    }
-    return DefWindowProcW(hwnd, message, wparam, lparam);
-}
-
 static void cleanup(lua_window *window)
 {
-    if (window->hwnd) DestroyWindow(window->hwnd);
-    AcquireSRWLockExclusive(&class_lock);
-    if (window->instance) UnregisterClassW(window_class, window->instance);
-    ReleaseSRWLockExclusive(&class_lock);
-    xui_win32_input_destroy(window->input);
-    xui_win32_surface_destroy(window->surface);
+    xui_lua_host_destroy(window->host);
     xui_layout_free(window->layout);
     xui_destroy(window->ui);
     while (window->first) {
@@ -112,31 +44,6 @@ static void cleanup(lua_window *window)
         free(event);
     }
     memset(window, 0, sizeof(*window));
-}
-
-static HWND create_window(lua_window *window, int width, int height, const wchar_t *title)
-{
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        window_class, &window->instance)) return NULL;
-    WNDCLASSW info = {0};
-    info.hInstance = window->instance;
-    info.lpszClassName = window_class;
-    info.lpfnWndProc = window_proc;
-    info.hCursor = LoadCursorW(NULL, MAKEINTRESOURCEW(32512));
-    HWND hwnd = NULL;
-    AcquireSRWLockExclusive(&class_lock);
-    if (RegisterClassW(&info) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
-        const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        const UINT dpi = GetDpiForSystem();
-        RECT bounds = {0, 0, MulDiv(width, dpi, 96), MulDiv(height, dpi, 96)};
-        const DWORD style = WS_OVERLAPPEDWINDOW;
-        if (AdjustWindowRectExForDpi(&bounds, style, FALSE, 0, dpi))
-            hwnd = CreateWindowExW(0, window_class, title, style, CW_USEDEFAULT, CW_USEDEFAULT,
-                bounds.right - bounds.left, bounds.bottom - bounds.top, NULL, NULL, window->instance, window);
-        if (previous) SetThreadDpiAwarenessContext(previous);
-    }
-    ReleaseSRWLockExclusive(&class_lock);
-    return hwnd;
 }
 
 static const char *c_string(lua_State *L, int index)
@@ -156,23 +63,15 @@ static int open_window(lua_State *L)
     const char *title = lua_isnoneornil(L, 3) ? "xui" : c_string(L, 3);
     luaL_argcheck(L, width >= 1 && width <= 16384, 1, "invalid width");
     luaL_argcheck(L, height >= 1 && height <= 16384, 2, "invalid height");
-    wchar_t wide_title[4096];
-    size_t title_length;
-    if (xui_utf8_to_utf16(title, strlen(title), wide_title, _countof(wide_title) - 1, &title_length))
-        return fail(L, "Invalid xui window title");
-    wide_title[title_length] = L'\0';
     lua_window *window = lua_newuserdatauv(L, sizeof(*window), 0);
     memset(window, 0, sizeof(*window));
     luaL_setmetatable(L, window_type);
     window->ui = xui_create((xui_color){20, 27, 39, 255});
-    window->input = xui_win32_input_create();
-    const HWND hwnd = window->ui && window->input ? create_window(window, (int)width, (int)height, wide_title) : NULL;
-    if (!hwnd || FAILED(xui_win32_surface_create(hwnd, &window->surface))) {
+    window->host = window->ui ? xui_lua_host_create(window->ui, (int)width, (int)height, title) : NULL;
+    if (!window->host) {
         cleanup(window);
         return fail(L, "Could not initialize the xui window and renderer");
     }
-    resize_layout(window);
-    SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW);
     return 1;
 }
 
@@ -206,13 +105,13 @@ static int load_layout(lua_State *L)
     lua_window *window = get_window(L);
     size_t length;
     const char *json = luaL_checklstring(L, 2, &length);
-    if (!window->hwnd) return fail(L, "The xui window is closed");
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
     if (window->layout) return fail(L, "This window already has a layout");
     const xui_layout_events events = {accept_event, enqueue_event, window};
     xui_layout_error error = {0};
     window->layout = xui_layout_load_events(window->ui, XUI_ROOT, json, length, &events, &error);
     if (!window->layout) return fail(L, error.message[0] ? error.message : "Could not load the xui layout");
-    InvalidateRect(window->hwnd, NULL, FALSE);
+    xui_lua_host_redraw(window->host);
     lua_pushboolean(L, true);
     return 1;
 }
@@ -222,23 +121,118 @@ static int set_text(lua_State *L)
     lua_window *window = get_window(L);
     const char *id = c_string(L, 2);
     const char *text = c_string(L, 3);
-    if (!window->hwnd) return fail(L, "The xui window is closed");
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
     const bool changed = window->layout && xui_set_text(window->ui, xui_layout_find(window->layout, id), text);
-    if (changed) InvalidateRect(window->hwnd, NULL, FALSE);
+    if (changed) xui_lua_host_redraw(window->host);
     lua_pushboolean(L, changed);
+    return 1;
+}
+
+static int set_tree_nodes(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    const char *id = c_string(L, 2);
+    luaL_checktype(L, 3, LUA_TTABLE);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    const xui_widget_id widget = xui_layout_find(window->layout, id);
+    const size_t count = lua_rawlen(L, 3);
+    luaL_argcheck(L, count <= 65536, 3, "too many tree nodes");
+    xui_tree_node *nodes = count ? lua_newuserdatauv(L, count * sizeof(*nodes), 0) : NULL;
+    // Keep the source nodes alive even if the caller supplied a weak table.
+    lua_createtable(L, (int)count, 0);
+    const int source = lua_gettop(L);
+    for (size_t i = 0; i < count; ++i) {
+        lua_rawgeti(L, 3, (lua_Integer)i + 1);
+        luaL_argcheck(L, lua_istable(L, -1), 3, "expected a tree node table");
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, source, (lua_Integer)i + 1);
+
+        lua_pushliteral(L, "id");
+        lua_rawget(L, -2);
+        luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, 3, "expected a string node id");
+        nodes[i].id = c_string(L, -1);
+        lua_pop(L, 1);
+
+        lua_pushliteral(L, "label");
+        lua_rawget(L, -2);
+        luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, 3, "expected a string node label");
+        nodes[i].label = c_string(L, -1);
+        lua_pop(L, 1);
+
+        lua_pushliteral(L, "depth");
+        lua_rawget(L, -2);
+        luaL_argcheck(L, lua_isnil(L, -1) || lua_isinteger(L, -1), 3, "expected an integer node depth");
+        const lua_Integer depth = lua_tointeger(L, -1);
+        luaL_argcheck(L, depth >= 0 && depth <= (lua_Integer)i, 3, "invalid node depth");
+        nodes[i].depth = (size_t)depth;
+        lua_pop(L, 1);
+
+        lua_pushliteral(L, "expanded");
+        lua_rawget(L, -2);
+        luaL_argcheck(L, lua_isnil(L, -1) || lua_isboolean(L, -1), 3, "expected a boolean expanded value");
+        nodes[i].expanded = lua_toboolean(L, -1);
+        lua_pop(L, 2);
+    }
+
+    if (!xui_set_tree_nodes(window->ui, widget, nodes, count, false))
+        return fail(L, "Could not set xui tree nodes");
+    xui_lua_host_redraw(window->host);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static const char *edit_text(lua_State *L, int index)
+{
+    const char *text = c_string(L, index);
+    luaL_argcheck(L, !strpbrk(text, "\r\n"), index, "expected single-line text");
+    return text;
+}
+
+static int attach_edit(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    const char *id = c_string(L, 2);
+    const char *text = lua_isnoneornil(L, 3) ? "" : edit_text(L, 3);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    const xui_widget_id slot = xui_layout_find_slot(window->layout, id);
+    if (slot == XUI_INVALID_WIDGET || !xui_lua_host_attach_edit(window->host, slot, text))
+        return fail(L, "Could not attach an edit to the xui slot");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int get_edit_text(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    const char *id = c_string(L, 2);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    const xui_widget_id slot = xui_layout_find_slot(window->layout, id);
+    char *text = slot == XUI_INVALID_WIDGET ? NULL : xui_lua_host_get_edit_text(window->host, slot);
+    if (!text) return fail(L, "Could not read the xui slot edit");
+    lua_pushstring(L, text);
+    free(text);
+    return 1;
+}
+
+static int set_edit_text(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    const char *id = c_string(L, 2);
+    const char *text = edit_text(L, 3);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    const xui_widget_id slot = xui_layout_find_slot(window->layout, id);
+    if (slot == XUI_INVALID_WIDGET || !xui_lua_host_set_edit_text(window->host, slot, text))
+        return fail(L, "Could not update the xui slot edit");
+    lua_pushboolean(L, true);
     return 1;
 }
 
 static int step(lua_State *L)
 {
     lua_window *window = get_window(L);
-    xui_win32_step_messages(window->hwnd, NULL, NULL, NULL);
+    char error[160];
+    if (window->host && !xui_lua_host_step(window->host, error, sizeof(error))) return fail(L, error);
     if (window->queue_failed) return fail(L, "Could not enqueue the xui event");
-    if (FAILED(window->render_status)) {
-        char error[80];
-        snprintf(error, sizeof(error), "Could not render xui (0x%08lX)", (unsigned long)window->render_status);
-        return fail(L, error);
-    }
     lua_pushboolean(L, true);
     return 1;
 }
@@ -271,7 +265,7 @@ static int poll_event(lua_State *L)
 
 static int should_close(lua_State *L)
 {
-    lua_pushboolean(L, !get_window(L)->hwnd);
+    lua_pushboolean(L, xui_lua_host_closed(get_window(L)->host));
     return 1;
 }
 
@@ -281,13 +275,17 @@ static int close_window(lua_State *L)
     return 0;
 }
 
+#ifdef _WIN32
 void xui_lua_register_chat(lua_State *L);
-
-__declspec(dllexport) int luaopen_xui(lua_State *L)
+__declspec(dllexport)
+#endif
+int luaopen_xui(lua_State *L)
 {
     static const luaL_Reg methods[] = {
         {"step", step}, {"should_close", should_close}, {"close", close_window},
-        {"load_layout", load_layout}, {"set_text", set_text}, {"poll_event", poll_event}, {NULL, NULL},
+        {"load_layout", load_layout}, {"set_text", set_text}, {"poll_event", poll_event},
+        {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
+        {"set_edit_text", set_edit_text}, {NULL, NULL},
     };
     static const luaL_Reg module[] = {{"open", open_window}, {NULL, NULL}};
     if (luaL_newmetatable(L, window_type)) {
@@ -300,6 +298,8 @@ __declspec(dllexport) int luaopen_xui(lua_State *L)
     }
     lua_pop(L, 1);
     luaL_newlib(L, module);
+#ifdef _WIN32
     xui_lua_register_chat(L);
+#endif
     return 1;
 }

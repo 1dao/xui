@@ -1,36 +1,72 @@
--- Run from the xui root with the xnet.exe used to link bin/lua/xui.dll.
-package.cpath = 'bin/lua/?.dll;' .. package.cpath
+-- Run from the xui root with the xnet minilua runtime used to build the module.
+local module_dir = os.getenv('XUI_LUA_MODULE_DIR') or 'bin/lua'
+package.cpath = module_dir .. '/?.dll;' .. module_dir .. '/?.so;' .. package.cpath
 
 local xui = require('xui')
 local xthread = require('xthread')
 local window, clicks = nil, 0
+local self_test = os.getenv('XUI_LUA_SELF_TEST') == '1'
+local history = {
+    {id = 'today', label = '今天', expanded = true},
+    {id = 'first', label = '第一个会话', depth = 1},
+    {id = 'second', label = '第二个会话', depth = 1},
+}
 
 return {
     __tick_ms = 16,
     __thread_handle = function() end,
     __init = function()
-        window = assert(xui.open(360, 220, 'xui Lua example'))
+        window = assert(xui.open(540, 320, 'xui Lua example'))
         local invalid, layout_error = window:load_layout('{}')
         assert(invalid == nil and type(layout_error) == 'string')
         assert(window:load_layout([[
             {"type":"panel","id":"root","left":0,"top":0,"right":0,"bottom":0,"children":[
                 {"type":"label","id":"count","left":24,"top":24,"width":250,"height":32,"text":"点击次数 0"},
                 {"type":"button","id":"increment","left":24,"top":70,"width":120,"height":36,"text":"增加一次",
-                 "on_click":{"source":"lua","name":"increment"}}
+                 "on_click":{"source":"lua","name":"increment"}},
+                {"type":"label","id":"selection","left":24,"top":122,"right":24,"height":28,"text":"选择一个历史会话"},
+                {"type":"tree","id":"history","left":228,"right":24,"top":24,"height":92,"folders":true,
+                 "on_select":"select_history"},
+                {"type":"slot","id":"editor","left":24,"right":24,"bottom":24,"height":28}
             ]}
         ]]))
         assert(not window:set_text('missing', '未使用'))
+        assert(window:set_tree_nodes('history', history))
+        assert(not window:attach_edit('selection', '不是插槽'))
+        assert(window:attach_edit('editor', '输入中文'))
+        assert(not window:attach_edit('editor', '重复插槽'))
+        assert(window:get_edit_text('editor') == '输入中文')
+        assert(window:set_edit_text('editor', '输入中文和 emoji 🙂'))
+        assert(window:get_edit_text('editor') == '输入中文和 emoji 🙂')
+        assert(window:set_edit_text('editor', ''))
+        assert(window:get_edit_text('editor') == '')
+        assert(window:set_edit_text('editor', '输入中文'))
         print('XUI_LUA_READY')
     end,
     __update = function()
         assert(window:step())
         if window:should_close() then xthread.stop(0); return end
+        if self_test then
+            assert(not window:set_tree_nodes('missing', history))
+            assert(window:set_tree_nodes('history', {}))
+            assert(not pcall(window.set_tree_nodes, window, 'history', {{id = 'broken', label = 42}}))
+            assert(window:set_tree_nodes('history', history))
+            window:close()
+            assert(window:should_close())
+            print('XUI_LUA_SELF_TEST_PASS')
+            xthread.stop(0)
+            return
+        end
         local event = window:poll_event()
         while event do
-            assert(event.type == 'click' and event.action == 'increment')
-            clicks = clicks + 1
-            assert(window:set_text('count', '点击次数 ' .. clicks))
-            print('XUI_LUA_CLICKS=' .. clicks)
+            if event.type == 'click' and event.action == 'increment' then
+                clicks = clicks + 1
+                assert(window:set_text('count', '点击次数 ' .. clicks))
+                print('XUI_LUA_CLICKS=' .. clicks)
+            elseif event.type == 'select' and event.action == 'select_history' then
+                assert(window:set_text('selection', '已选择 ' .. event.node_label))
+                print('XUI_LUA_SELECT=' .. event.node_id .. ' TEXT=' .. assert(window:get_edit_text('editor')))
+            end
             event = window:poll_event()
         end
     end,

@@ -1,0 +1,19 @@
+#ifndef XUI_LUA_HOST_H
+#define XUI_LUA_HOST_H
+
+#include "ui.h"
+
+typedef struct xui_lua_host xui_lua_host;
+
+/* The host borrows the UI until it is destroyed. All calls use the UI thread. */
+xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title);
+void xui_lua_host_destroy(xui_lua_host *host);
+bool xui_lua_host_closed(const xui_lua_host *host);
+bool xui_lua_host_step(xui_lua_host *host, char *error, size_t capacity);
+void xui_lua_host_redraw(xui_lua_host *host);
+bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char *text);
+/* Returns a malloc-owned UTF-8 string, or NULL on failure. */
+char *xui_lua_host_get_edit_text(xui_lua_host *host, xui_widget_id slot);
+bool xui_lua_host_set_edit_text(xui_lua_host *host, xui_widget_id slot, const char *text);
+
+#endif

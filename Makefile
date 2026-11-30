@@ -78,8 +78,10 @@ ifeq ($(PLATFORM),macos)
     METAL_TEST := $(BIN_DIR)/xui_metal_test$(SUFFIX)
     METAL_LIBS := -framework Foundation -framework CoreGraphics -framework CoreText -framework Metal
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX)
+    LUA_MODULE := $(BIN_DIR)/lua$(SUFFIX)/xui.so
+    LUA_OBJECTS := $(OBJ_DIR)/lua_xui.o $(OBJ_DIR)/lua_xui_appkit.o
     TARGETS += $(METAL_LIB) $(APPKIT_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
-    OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/appkit.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o
+    OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/appkit.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(LUA_OBJECTS)
 endif
 
 .PHONY: all test clean
@@ -176,6 +178,20 @@ endif
 endif
 
 ifeq ($(PLATFORM),macos)
+.PHONY: lua
+lua: $(LUA_MODULE)
+
+$(OBJ_DIR)/lua_xui.o: lua_xui.c Makefile | $(OBJ_DIR)
+	@test -n "$(XNET_ROOT)" && test -f "$(XNET_ROOT)/3rd/minilua.h" || { echo "Set XNET_ROOT to the xnet2lua checkout used to build xnet."; exit 1; }
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/lua_xui_appkit.o: lua_xui_appkit.m Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
+
+$(LUA_MODULE): $(LUA_OBJECTS) $(APPKIT_LIB) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB)
+	$(call mkdir_if_needed,$(@D))
+	$(CC) $(LDFLAGS) -bundle -undefined dynamic_lookup -o $@ $^ $(METAL_LIBS) -framework AppKit -framework MetalKit $(LDLIBS)
+
 $(OBJ_DIR)/macos.o: examples/macos.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
@@ -206,7 +222,10 @@ $(METAL_TEST): $(OBJ_DIR)/metal_renderer_test.o $(METAL_LIB) $(CORE_LIB)
 endif
 
 clean:
-	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(OBJECTS) $(OBJECTS:.o=.d))
+	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(LUA_MODULE) $(OBJECTS) $(OBJECTS:.o=.d))
+ifneq ($(LUA_MODULE),)
+	@$(call remove_empty_dir,$(dir $(LUA_MODULE)))
+endif
 	@$(call remove_empty_dir,$(OBJ_DIR))
 	@$(call remove_empty_dir,$(BIN_DIR))
 	@$(call remove_empty_dir,obj)

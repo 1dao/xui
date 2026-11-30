@@ -45,6 +45,8 @@ xui_layout *xui_layout_load(xui_ui *ui, xui_widget_id parent,
 xui_layout *xui_layout_load_events(xui_ui *ui, xui_widget_id parent, const char *json, size_t size,
                                    const xui_layout_events *events, xui_layout_error *error);
 xui_widget_id xui_layout_find(const xui_layout *layout, const char *id);
+/* Returns XUI_INVALID_WIDGET unless the ID belongs to a declared slot. */
+xui_widget_id xui_layout_find_slot(const xui_layout *layout, const char *id);
 /* Releases the ID lookup only. Loaded widgets belong to the UI. */
 void xui_layout_free(xui_layout *layout);
 

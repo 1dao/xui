@@ -96,13 +96,19 @@ Event pointers and strings are borrowed for the duration of `emit`.
 For a programmatically bound C handler, use `xui_set_button_callback`
 or `xui_set_tree_callback` as before.
 
-## Using xui from Lua on Windows
+## Using xui from Lua on Windows and macOS
 
-Set `XNET_ROOT` to a Windows xnet2lua checkout built with the embedded Lua
-API exports, then run `build.bat release lua`. This creates `bin/lua/xui.dll`.
-Use the `xnet.exe` that supplied `bin/xnet.lib` to load the module so native
-calls use its Lua runtime. Run `examples/window.lua` from the xui root for
-a complete example.
+Set `XNET_ROOT` to the xnet2lua checkout used to build your embedded minilua
+runtime. On Windows, run `build.bat release lua` to create
+`bin/lua/xui.dll`. Use the `xnet.exe` that supplied `bin/xnet.lib`.
+On macOS, run `make lua XNET_ROOT=/path/to/xnet2lua` to create
+`bin/lua/xui.so`. The module resolves Lua symbols from the running `xnet`
+and uses AppKit on the main thread in a graphical session.
+
+Run `examples/window.lua` from the xui root with the matching `xnet`
+runtime. The example loads the platform's module from `bin/lua`.
+Set `XUI_LUA_MODULE_DIR` for a different build path such as `bin/lua_debug`.
+Set `XUI_LUA_SELF_TEST=1` to exercise the example's API assertions and exit.
 
 Call `xui.open(width, height, title)` on the thread that will drive the
 window. Load a JSON layout with `window:load_layout(json)`, call
@@ -113,6 +119,19 @@ Selections also include `node_id` and `node_label`. Use
 `window:should_close()` before shutting down. `window:close()` releases
 the native window and may be called more than once. Open, layout, and
 rendering errors return `nil` and an error string.
+
+`window:set_tree_nodes(id, nodes)` replaces a tree's rows. Supply an array
+in preorder. Each row has string `id` and `label` fields, an optional
+integer `depth` (default 0) and an optional boolean `expanded` (default
+false).
+
+`window:attach_edit(slot_id, initial_text)` attaches a native single-line
+edit to a JSON `slot`. The control follows the slot on resize.
+`window:get_edit_text(slot_id)` reads its current UTF-8 text and
+`window:set_edit_text(slot_id, text)` replaces it. A slot can have one edit.
+These methods and `set_tree_nodes` return `nil` and an error string when an
+operation fails. Invalid argument types raise Lua errors.
+`xui.open_chat()` is specific to the Win32 chat host.
 
 ```text
 ┌──────────────── Title bar and tabs ────────────────┐
