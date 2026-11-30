@@ -270,6 +270,7 @@ static bool verify_native_slot(test_run *tests);
 static bool start_history_self_test(test_run *tests);
 static bool cancel_pending(test_run *tests);
 static bool dispatch_chat_shortcut(test_run *tests, const MSG* message);
+static bool verify_frame_hit_test(test_run *tests);
 static bool verify_history_splitter(test_run *tests);
 static bool send_pointer(test_run *tests, UINT message, xui_point position);
 static bool click(test_run *tests, xui_point position);
@@ -625,6 +626,7 @@ static bool start_history_self_test(test_run *tests)
     SendMessageW(demo->controls.items[CODUA_CLASSIC_SIDEBAR], BM_CLICK, 0, 0);
     VERIFY(demo->sidebar_visible && (GetWindowLongW(demo->controls.items[CODUA_SEARCH], GWL_STYLE) & WS_VISIBLE),
         "The title bar button must restore the history sidebar");
+    RUN(verify_frame_hit_test(tests));
     RUN(verify_history_splitter(tests));
     SendMessageW(demo->controls.items[CODUA_CLASSIC_COLLAPSE], BM_CLICK, 0, 0);
     VERIFY(demo->history_collapsed, "The history disclosure button must collapse the groups");
@@ -674,6 +676,51 @@ static bool dispatch_chat_shortcut(test_run *tests, const MSG* message)
 }
 
 float window_dpi(test_run *tests) { return (float)(GetDpiForWindow(tests->state->host.window)); }
+
+static LRESULT window_hit(HWND window, POINT point)
+{
+    if (!ClientToScreen(window, &point)) return HTERROR;
+    return SendMessageW(window, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y));
+}
+
+static bool verify_frame_hit_test(test_run *tests)
+{
+    const xui_win32_demo_state *demo = tests->state;
+    const HWND window = demo->host.window;
+    RECT client;
+    xui_rect workspace, menu;
+    VERIFY(GetClientRect(window, &client) &&
+        xui_get_visible_bounds(demo->ui, demo->view.workspace, &workspace) &&
+        xui_get_visible_bounds(demo->ui, demo->view.control_slots[CODUA_CLASSIC_MENU], &menu),
+        "Frame hit test needs the visible title bar controls");
+    const UINT dpi = GetDpiForWindow(window);
+    const float scale = dpi / 96.0f;
+    const int edge = MulDiv(6, dpi, 96);
+    const float workspace_right = workspace.x + workspace.width;
+    const LONG caption_x = lroundf((workspace_right + (menu.x - workspace_right) / 2) * scale);
+    const LONG title_y = lroundf((workspace.y + workspace.height / 2) * scale);
+    const POINT workspace_center = {lroundf((workspace.x + workspace.width / 2) * scale), title_y};
+    VERIFY(window_hit(window, (POINT){caption_x, title_y}) == HTCAPTION &&
+        window_hit(window, workspace_center) == HTCLIENT &&
+        window_hit(window, (POINT){lroundf((menu.x + menu.width / 2) * scale), title_y}) == HTCLIENT,
+        "The title bar must drag while workspace and menu controls stay clickable");
+
+    const POINT top = {caption_x, edge - 1};
+    VERIFY(edge > 0 && window_hit(window, top) == HTTOP &&
+        window_hit(window, (POINT){caption_x, edge}) == HTCAPTION &&
+        window_hit(window, (POINT){0, 0}) == HTTOPLEFT &&
+        window_hit(window, (POINT){client.right - 1, client.bottom / 2}) == HTRIGHT &&
+        window_hit(window, (POINT){client.right - 1, client.bottom - 1}) == HTBOTTOMRIGHT,
+        "Resize edges must use the window DPI and take priority over dragging");
+
+    const LONG style = GetWindowLongW(window, GWL_STYLE);
+    SetWindowLongW(window, GWL_STYLE, style | WS_MAXIMIZE);
+    const bool maximized_drag = IsZoomed(window) && window_hit(window, top) == HTCAPTION &&
+        window_hit(window, workspace_center) == HTCLIENT;
+    SetWindowLongW(window, GWL_STYLE, style);
+    VERIFY(maximized_drag, "Maximized windows must preserve title dragging and suppress resize hits");
+    return true;
+}
 
 static bool verify_history_splitter(test_run *tests)
 {

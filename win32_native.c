@@ -17,6 +17,37 @@
 static int smaller(int a, int b) { return a < b ? a : b; }
 static int larger(int a, int b) { return a > b ? a : b; }
 
+static bool frame_contains(xui_rect bounds, xui_point point)
+{
+    return point.x >= bounds.x && point.x < bounds.x + bounds.width &&
+        point.y >= bounds.y && point.y < bounds.y + bounds.height;
+}
+
+LRESULT xui_win32_frame_hit_test(HWND window, LPARAM position, int resize_border,
+    xui_rect caption, const xui_rect *caption_exclusions, size_t exclusion_count)
+{
+    POINT point = {GET_X_LPARAM(position), GET_Y_LPARAM(position)};
+    RECT client;
+    const UINT dpi = GetDpiForWindow(window);
+    if (!dpi || !ScreenToClient(window, &point) || !GetClientRect(window, &client)) return HTCLIENT;
+
+    if (resize_border > 0 && !IsZoomed(window)) {
+        const int edge = MulDiv(resize_border, dpi, 96);
+        const bool left = point.x < edge, right = point.x >= client.right - edge;
+        if (point.y < edge) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+        if (point.y >= client.bottom - edge) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+        if (left || right) return left ? HTLEFT : HTRIGHT;
+    }
+
+    const float scale = dpi / 96.0f;
+    const xui_point logical = {point.x / scale, point.y / scale};
+    if (!frame_contains(caption, logical)) return HTCLIENT;
+    for (size_t i = 0; caption_exclusions && i < exclusion_count; ++i) {
+        if (frame_contains(caption_exclusions[i], logical)) return HTCLIENT;
+    }
+    return HTCAPTION;
+}
+
 void xui_win32_confirm(HWND owner, const wchar_t *title, xui_click_fn on_confirm, void *context)
 {
     if (on_confirm && MessageBoxW(owner, title, L"确认", MB_OKCANCEL | MB_DEFBUTTON2) == IDOK) {

@@ -2,7 +2,6 @@
 #include "utils.h"
 
 #include <dwmapi.h>
-#include <windowsx.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -308,31 +307,16 @@ void xui_win32_chat_controls_layout(const xui_win32_chat_controls *controls, xui
 
 LRESULT xui_win32_chat_hit_test(HWND window, const xui_ui *ui, const codua_chat_view *view, LPARAM position)
 {
-    POINT point = {GET_X_LPARAM(position), GET_Y_LPARAM(position)};
-    ScreenToClient(window, &point);
-    RECT bounds = {0};
-    GetClientRect(window, &bounds);
-    const UINT dpi = GetDpiForWindow(window);
-    const int edge = MulDiv(6, dpi, 96);
-    if (!IsZoomed(window)) {
-        const bool left = point.x < edge, right = point.x >= bounds.right - edge;
-        if (point.y < edge) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
-        if (point.y >= bounds.bottom - edge) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
-        if (left || right) return left ? HTLEFT : HTRIGHT;
-    }
-    xui_rect title, sidebar, menu, workspace;
-    if (dpi && xui_get_visible_bounds(ui, view->title_bar, &title) &&
+    xui_rect caption = {0}, workspace = {0};
+    xui_rect title, sidebar, menu;
+    if (xui_get_visible_bounds(ui, view->title_bar, &title) &&
         xui_get_bounds(ui, view->control_slots[CODUA_CLASSIC_SIDEBAR], &sidebar) &&
         xui_get_bounds(ui, view->control_slots[CODUA_CLASSIC_MENU], &menu)) {
-        const float scale = dpi / 96.0f;
-        const float x = point.x / scale, y = point.y / scale;
-        if (xui_get_visible_bounds(ui, view->workspace, &workspace) &&
-            x >= workspace.x && x < workspace.x + workspace.width &&
-            y >= workspace.y && y < workspace.y + workspace.height) return HTCLIENT;
-        if (y >= title.y && y < title.y + title.height && x >= sidebar.x + sidebar.width && x < menu.x)
-            return HTCAPTION;
+        const float left = sidebar.x + sidebar.width;
+        caption = (xui_rect){left, title.y, menu.x - left, title.height};
+        xui_get_visible_bounds(ui, view->workspace, &workspace);
     }
-    return HTCLIENT;
+    return xui_win32_frame_hit_test(window, position, 6, caption, &workspace, 1);
 }
 
 static bool is_send_icon(HWND button)

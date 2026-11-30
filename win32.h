@@ -34,6 +34,12 @@ typedef bool (*xui_win32_message_filter)(void *context, const MSG *message);
  * on the owning thread. Owned top-level popups are not children of the window. */
 void xui_win32_step_messages(HWND window, HWND popup, xui_win32_message_filter filter, void *context);
 
+/* Handle WM_NCHITTEST for a custom frame. The message position is in screen
+ * pixels. The resize border and caption rectangles use 96-DPI client units.
+ * Pass a zero border to disable resize hits, or an empty caption for no drag area. */
+LRESULT xui_win32_frame_hit_test(HWND window, LPARAM position, int resize_border,
+    xui_rect caption, const xui_rect *caption_exclusions, size_t exclusion_count);
+
 /* Native controls */
 
 /* Shows title as the prompt. Cancel is the default. The callback runs on the
