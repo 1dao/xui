@@ -155,3 +155,12 @@ void xui_lua_register_chat(lua_State *L)
     lua_pushcfunction(L, open_chat);
     lua_setfield(L, -2, "open_chat");
 }
+
+#ifdef XUI_LUA_STATIC
+int luaopen_xui_native_chat(lua_State *L)
+{
+    lua_newtable(L);
+    xui_lua_register_chat(L);
+    return 1;
+}
+#endif

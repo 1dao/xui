@@ -1,4 +1,4 @@
-#if defined(_WIN32) && !defined(XUI_LUA_STATIC)
+#ifdef _WIN32
 #define LUA_BUILD_AS_DLL
 #endif
 #include "minilua.h"
@@ -271,11 +271,11 @@ static int close_window(lua_State *L)
     return 0;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(XUI_LUA_WINDOW_ONLY)
 void xui_lua_register_chat(lua_State *L);
-#if !defined(XUI_LUA_STATIC)
-__declspec(dllexport)
 #endif
+#ifdef _WIN32
+__declspec(dllexport)
 #endif
 int luaopen_xui(lua_State *L)
 {
@@ -296,7 +296,7 @@ int luaopen_xui(lua_State *L)
     }
     lua_pop(L, 1);
     luaL_newlib(L, module);
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(XUI_LUA_WINDOW_ONLY)
     xui_lua_register_chat(L);
 #endif
     return 1;

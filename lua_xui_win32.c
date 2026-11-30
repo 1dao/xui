@@ -18,7 +18,19 @@ struct xui_lua_host {
     xui_win32_surface *surface;
     xui_win32_input *input;
     HRESULT render_status;
+    HFONT edit_font;
+    UINT edit_font_dpi;
 };
+
+static DPI_AWARENESS_CONTEXT enter_dpi_context(void)
+{
+    return SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+}
+
+static void leave_dpi_context(DPI_AWARENESS_CONTEXT previous)
+{
+    if (previous) SetThreadDpiAwarenessContext(previous);
+}
 
 static unsigned dispatch_input(void *context, const xui_input_event *event)
 {
@@ -28,16 +40,33 @@ static unsigned dispatch_input(void *context, const xui_input_event *event)
     return flags;
 }
 
+static bool sync_edit(xui_lua_host *window, HWND edit, UINT dpi)
+{
+    if (window->edit_font && (HFONT)SendMessageW(edit, WM_GETFONT, 0, 0) != window->edit_font)
+        SendMessageW(edit, WM_SETFONT, (WPARAM)window->edit_font, TRUE);
+    const int margin = MulDiv(8, dpi, 96);
+    SendMessageW(edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(margin, margin));
+    return xui_win32_sync_slot(edit, window->ui, (xui_widget_id)GetDlgCtrlID(edit), dpi);
+}
+
 static void resize_layout(xui_lua_host *window)
 {
     xui_d3d11_viewport viewport;
-    if (xui_d3d11_window_viewport(window->hwnd, &viewport))
-        xui_resize(window->ui, viewport.logical_width, viewport.logical_height);
-    if (window->hwnd) {
-        const UINT dpi = GetDpiForWindow(window->hwnd);
-        for (HWND edit = GetWindow(window->hwnd, GW_CHILD); edit; edit = GetWindow(edit, GW_HWNDNEXT))
-            xui_win32_sync_slot(edit, window->ui, (xui_widget_id)GetDlgCtrlID(edit), dpi);
+    if (!xui_d3d11_window_viewport(window->hwnd, &viewport)) return;
+    xui_resize(window->ui, viewport.logical_width, viewport.logical_height);
+    HFONT previous_font = NULL;
+    if (window->edit_font_dpi != viewport.dpi) {
+        HFONT font = CreateFontW(-MulDiv(14, viewport.dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        if (font) {
+            previous_font = window->edit_font;
+            window->edit_font = font;
+            window->edit_font_dpi = viewport.dpi;
+        }
     }
+    for (HWND edit = GetWindow(window->hwnd, GW_CHILD); edit; edit = GetWindow(edit, GW_HWNDNEXT))
+        sync_edit(window, edit, viewport.dpi);
+    if (previous_font) DeleteObject(previous_font);
 }
 
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
@@ -54,6 +83,15 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     if (xui_win32_input_message(window->input, hwnd, message, wparam, lparam, false,
         dispatch_input, window, &result)) return result;
     switch (message) {
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORSTATIC: {
+        const HDC dc = (HDC)wparam;
+        const COLORREF background = RGB(26, 36, 50);
+        SetTextColor(dc, xui_win32_color(xui_get_theme(window->ui).tree.text));
+        SetBkColor(dc, background);
+        SetDCBrushColor(dc, background);
+        return (LRESULT)GetStockObject(DC_BRUSH);
+    }
     case WM_NCDESTROY:
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         window->hwnd = NULL;
@@ -84,12 +122,15 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
 void xui_lua_host_destroy(xui_lua_host *window)
 {
     if (!window) return;
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
     if (window->hwnd) DestroyWindow(window->hwnd);
+    leave_dpi_context(previous);
     AcquireSRWLockExclusive(&class_lock);
     if (window->instance) UnregisterClassW(window_class, window->instance);
     ReleaseSRWLockExclusive(&class_lock);
     xui_win32_input_destroy(window->input);
     xui_win32_surface_destroy(window->surface);
+    if (window->edit_font) DeleteObject(window->edit_font);
     free(window);
 }
 
@@ -105,14 +146,12 @@ static HWND create_window(xui_lua_host *window, int width, int height, const wch
     HWND hwnd = NULL;
     AcquireSRWLockExclusive(&class_lock);
     if (RegisterClassW(&info) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
-        const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         const UINT dpi = GetDpiForSystem();
         RECT bounds = {0, 0, MulDiv(width, dpi, 96), MulDiv(height, dpi, 96)};
         const DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
         if (AdjustWindowRectExForDpi(&bounds, style, FALSE, 0, dpi))
             hwnd = CreateWindowExW(0, window_class, title, style, CW_USEDEFAULT, CW_USEDEFAULT,
                 bounds.right - bounds.left, bounds.bottom - bounds.top, NULL, NULL, window->instance, window);
-        if (previous) SetThreadDpiAwarenessContext(previous);
     }
     ReleaseSRWLockExclusive(&class_lock);
     return hwnd;
@@ -126,14 +165,18 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
     if (!window) { free(wide_title); return NULL; }
     window->ui = ui;
     window->input = xui_win32_input_create();
+    /* DXGI sizes and child window positions must use the same physical pixels. */
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
     const HWND hwnd = window->input ? create_window(window, width, height, wide_title) : NULL;
     free(wide_title);
     if (!hwnd || FAILED(xui_win32_surface_create(hwnd, &window->surface))) {
+        leave_dpi_context(previous);
         xui_lua_host_destroy(window);
         return NULL;
     }
     resize_layout(window);
     SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW);
+    leave_dpi_context(previous);
     return window;
 }
 
@@ -146,7 +189,11 @@ void xui_lua_host_redraw(xui_lua_host *window)
 
 bool xui_lua_host_step(xui_lua_host *window, char *error, size_t capacity)
 {
-    if (window->hwnd) xui_win32_step_messages(window->hwnd, NULL, NULL, NULL);
+    if (window->hwnd) {
+        const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
+        xui_win32_step_messages(window->hwnd, NULL, NULL, NULL);
+        leave_dpi_context(previous);
+    }
     if (SUCCEEDED(window->render_status)) return true;
     snprintf(error, capacity, "Could not render xui (0x%08lX)", (unsigned long)window->render_status);
     return false;
@@ -180,22 +227,22 @@ bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const ch
     if (GetDlgItem(window->hwnd, (int)slot)) return false;
     wchar_t *wide = native_edit_text(text, mode != XUI_EDIT_SINGLE_LINE);
     if (!wide) return false;
-    const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
     DWORD style = WS_CHILD | WS_TABSTOP;
     style |= mode == XUI_EDIT_SINGLE_LINE ? ES_AUTOHSCROLL : ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
     if (mode == XUI_EDIT_READ_ONLY) style |= ES_READONLY;
-    HWND edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", wide, style,
+    HWND edit = CreateWindowExW(0, L"EDIT", wide, style,
         0, 0, 0, 0, window->hwnd, (HMENU)(INT_PTR)slot, window->instance, NULL);
-    if (previous) SetThreadDpiAwarenessContext(previous);
     free(wide);
-    if (!edit) return false;
-    SendMessageW(edit, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), FALSE);
-    if (mode != XUI_EDIT_SINGLE_LINE) SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
-    if (!xui_win32_sync_slot(edit, window->ui, slot, GetDpiForWindow(window->hwnd))) {
-        DestroyWindow(edit);
+    if (!edit) {
+        leave_dpi_context(previous);
         return false;
     }
-    return true;
+    if (mode != XUI_EDIT_SINGLE_LINE) SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
+    const bool attached = sync_edit(window, edit, GetDpiForWindow(window->hwnd));
+    if (!attached) DestroyWindow(edit);
+    leave_dpi_context(previous);
+    return attached;
 }
 
 char *xui_lua_host_get_edit_text(xui_lua_host *window, xui_widget_id slot)

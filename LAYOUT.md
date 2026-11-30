@@ -101,6 +101,8 @@ or `xui_set_tree_callback` as before.
 Set `XNET_ROOT` to the xnet2lua checkout used to build your embedded minilua
 runtime. On Windows, run `build.bat release lua` to create
 `bin/lua/xui.dll`. Use the `xnet.exe` that supplied `bin/xnet.lib`.
+Alternatively, run `mingw32-make lua XNET_ROOT=../core LUA_IMPORT_LIB=../core/bin/xnet_lua.lib`
+to build the generic window module with MinGW using the host's import library.
 On macOS, run `make lua XNET_ROOT=/path/to/xnet2lua` to create
 `bin/lua/xui.so`. The module resolves Lua symbols from the running `xnet`
 and uses AppKit on the main thread in a graphical session.
@@ -135,10 +137,10 @@ These methods and `set_tree_nodes` return `nil` and an error string when an
 operation fails. Invalid argument types raise Lua errors.
 `xui.open_chat()` is specific to the Win32 chat host.
 
-On Windows, `mingw32-make embed XNET_ROOT=../core` builds the static
-embedding libraries. A host using the same minilua version can register
-`luaopen_xui` in its main Lua state's `package.preload`. The module
-provides the same Lua window API when loaded this way.
+On Windows, `mingw32-make embed XNET_ROOT=../core` builds libraries for
+embedding the native C chat example. A host using the same minilua can
+register `luaopen_xui_native_chat` in its main Lua state's
+`package.preload` to expose `open_chat`.
 
 ```text
 ┌──────────────── Title bar and tabs ────────────────┐

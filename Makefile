@@ -66,9 +66,11 @@ ifeq ($(OS),Windows_NT)
     DEMO_WIN32_OBJECTS := $(OBJ_DIR)/win32_tests.o $(OBJ_DIR)/win32_host.o $(OBJ_DIR)/win32_controls.o $(OBJ_DIR)/win32_inspector.o $(OBJ_DIR)/win32_settings.o $(OBJ_DIR)/win32_workspace.o
     DEMO_WIN32_RESOURCE := $(OBJ_DIR)/win32_manifest.o
     EMBED_LIB := $(BIN_DIR)/libxui_embed$(SUFFIX).a
-    EMBED_OBJECTS := $(OBJ_DIR)/lua_xui.o $(OBJ_DIR)/lua_xui_win32.o $(OBJ_DIR)/lua_chat.o
+    LUA_MODULE := $(BIN_DIR)/lua$(SUFFIX)/xui.dll
+    LUA_OBJECTS := $(OBJ_DIR)/lua_xui.o $(OBJ_DIR)/lua_xui_win32.o
+    LUA_WIN32_RESOURCE := $(OBJ_DIR)/lua_manifest.o
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(WIN32_OBJECTS)
-    OBJECTS += $(EMBED_OBJECTS)
+    OBJECTS += $(OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
@@ -130,11 +132,13 @@ $(CHAT_LAYOUT_ASSET): examples/chat.layout.json | $(BIN_DIR)
 	$(call copy_file,$<,$@)
 
 ifeq ($(OS),Windows_NT)
-.PHONY: embed
+.PHONY: embed lua
 embed: $(EMBED_LIB) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(CHAT_LAYOUT_ASSET)
 
+lua: $(LUA_MODULE)
+
 $(OBJ_DIR)/lua_xui.o: lua_xui.c Makefile | $(OBJ_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_WINDOW_ONLY -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/lua_xui_win32.o: lua_xui_win32.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
@@ -142,9 +146,18 @@ $(OBJ_DIR)/lua_xui_win32.o: lua_xui_win32.c Makefile | $(OBJ_DIR)
 $(OBJ_DIR)/lua_chat.o: examples/lua_chat.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
 
-$(EMBED_LIB): $(EMBED_OBJECTS) $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) | $(BIN_DIR)
+$(EMBED_LIB): $(OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) Makefile | $(BIN_DIR)
 	$(call remove_files,$@)
-	$(AR) rcs $@ $^
+	$(AR) rcs $@ $(filter %.o,$^)
+
+$(LUA_MODULE): $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(LUA_IMPORT_LIB)
+	$(if $(LUA_IMPORT_LIB),,$(error Set LUA_IMPORT_LIB to the import library for the host xnet.exe))
+	$(call mkdir_if_needed,$(@D))
+	$(CC) $(LDFLAGS) -shared -static -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -ldwmapi -lole32 -luuid $(LDLIBS)
+
+# DLLs use resource 2 to resolve Common Controls v6 in a generic host.
+$(LUA_WIN32_RESOURCE): examples/win32_manifest.rc examples/win32.manifest Makefile | $(OBJ_DIR)
+	$(WINDRES) --define XUI_MANIFEST_ID=2 --include-dir examples --input $< --output $@ --output-format coff
 
 $(DEMO_WIN32_OBJECTS): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
