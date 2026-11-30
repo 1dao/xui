@@ -1,7 +1,6 @@
 .DEFAULT_GOAL := all
 .DELETE_ON_ERROR:
 
-CXX ?= g++
 AR ?= ar
 ifeq ($(origin CC),default)
     CC := gcc
@@ -24,6 +23,7 @@ PLATFORM := native
 BIN_DIR := bin
 
 ifeq ($(OS),Windows_NT)
+    WINDRES ?= windres
     SHELL := cmd.exe
     .SHELLFLAGS := /d /c
     PLATFORM := mingw
@@ -63,8 +63,9 @@ ifeq ($(OS),Windows_NT)
     WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32_native.o
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX).exe
     TARGETS += $(RENDER_LIB) $(WIN32_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
-    DEMO_WIN32_OBJECTS := $(OBJ_DIR)/win32.o $(OBJ_DIR)/win32_host.o $(OBJ_DIR)/win32_controls.o $(OBJ_DIR)/win32_inspector.o $(OBJ_DIR)/win32_settings.o $(OBJ_DIR)/win32_workspace.o
-    OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(WIN32_OBJECTS)
+    DEMO_WIN32_OBJECTS := $(OBJ_DIR)/win32_tests.o $(OBJ_DIR)/win32_host.o $(OBJ_DIR)/win32_controls.o $(OBJ_DIR)/win32_inspector.o $(OBJ_DIR)/win32_settings.o $(OBJ_DIR)/win32_workspace.o
+    DEMO_WIN32_RESOURCE := $(OBJ_DIR)/win32_manifest.o
+    OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(WIN32_OBJECTS)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
@@ -87,9 +88,6 @@ all: $(TARGETS)
 
 $(OBJ_DIR) $(BIN_DIR):
 	$(call mkdir_if_needed,$@)
-
-$(OBJ_DIR)/%.o: %.cpp Makefile | $(OBJ_DIR)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c++17 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/ui_c.o: ui.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
@@ -127,11 +125,12 @@ $(CHAT_LAYOUT_ASSET): examples/chat.layout.json | $(BIN_DIR)
 	$(call copy_file,$<,$@)
 
 ifeq ($(OS),Windows_NT)
-$(OBJ_DIR)/win32.o: examples/win32.cpp Makefile | $(OBJ_DIR)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c++17 -MMD -MP -c $< -o $@
-
-$(filter-out $(OBJ_DIR)/win32.o,$(DEMO_WIN32_OBJECTS)): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
+$(DEMO_WIN32_OBJECTS): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
+
+# MinGW imports Common Controls subclass functions by name from v6.
+$(DEMO_WIN32_RESOURCE): examples/win32_manifest.rc examples/win32.manifest Makefile | $(OBJ_DIR)
+	$(WINDRES) --include-dir examples --input $< --output $@ --output-format coff
 
 $(OBJ_DIR)/win32_input.o: win32_input.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
@@ -153,8 +152,8 @@ $(WIN32_LIB): $(WIN32_OBJECTS) | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $^
 
-$(DEMO): $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
-	$(CXX) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -lole32 -luuid -ldwmapi -ladvapi32 -lwinhttp $(LDLIBS)
+$(DEMO): $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(CHAT_OBJECTS) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
+	$(CC) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -lole32 -luuid -ldwmapi -ladvapi32 -lwinhttp $(LDLIBS)
 
 $(OBJ_DIR)/d3d11_c_test.o: tests/d3d11_c_test.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@

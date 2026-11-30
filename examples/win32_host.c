@@ -1584,7 +1584,6 @@ static bool initialize_demo(xui_win32_demo_state *state, HINSTANCE instance, con
 
 struct xui_win32_chat {
     xui_win32_demo_state state;
-    void *tests;
 };
 
 xui_win32_chat *xui_win32_demo_create(HINSTANCE instance, const xui_win32_demo_config *config, xui_chat_error *error)
@@ -1602,10 +1601,7 @@ xui_win32_chat *xui_win32_demo_create(HINSTANCE instance, const xui_win32_demo_c
     state->host.embedded = state->embedded;
     state->host.history = state->embedded || state->paths;
     state->host.self_test = state->self_test;
-    if (state->self_test) {
-        chat->tests = xui_win32_demo_tests_create(state, error);
-        if (!chat->tests) goto failed;
-    }
+    if (state->self_test) xui_win32_demo_tests_attach(state);
     if (initialize_demo(state, instance, config, error)) return chat;
 failed:
     xui_win32_demo_destroy(chat);
@@ -1615,7 +1611,6 @@ failed:
 void xui_win32_demo_destroy(xui_win32_chat *chat)
 {
     xui_win32_demo_state_dispose(&chat->state);
-    if (chat->tests) xui_win32_demo_tests_destroy(chat->tests);
     free(chat);
 }
 
@@ -1632,7 +1627,7 @@ HWND xui_win32_demo_popup(const xui_win32_chat *chat)
 
 bool xui_win32_demo_test(xui_win32_chat *chat, bool history, xui_chat_error *error)
 {
-    return xui_win32_demo_tests_run(chat->tests, history, error);
+    return xui_win32_demo_tests_run(&chat->state, history, error);
 }
 
 bool xui_win32_demo_receive(xui_win32_chat *chat, const char *packet, size_t size, bool streaming,

@@ -156,9 +156,8 @@ HWND xui_win32_demo_popup(const xui_win32_chat *chat);
 bool xui_win32_demo_receive(xui_win32_chat *chat, const char *packet, size_t size, bool streaming,
     bool *accepted, xui_chat_error *error);
 
-void *xui_win32_demo_tests_create(xui_win32_demo_state *state, xui_chat_error *error);
-void xui_win32_demo_tests_destroy(void *tests);
-bool xui_win32_demo_tests_run(void *tests, bool history, xui_chat_error *error);
+void xui_win32_demo_tests_attach(xui_win32_demo_state *state);
+bool xui_win32_demo_tests_run(xui_win32_demo_state *state, bool history, xui_chat_error *error);
 
 #ifdef __cplusplus
 }
