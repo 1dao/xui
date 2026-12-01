@@ -14,6 +14,7 @@ static SRWLOCK class_lock = SRWLOCK_INIT;
 
 struct xui_lua_host {
     HWND hwnd;
+    HWND choice_popup;
     HINSTANCE instance;
     xui_ui *ui;
     xui_win32_surface *surface;
@@ -21,20 +22,20 @@ struct xui_lua_host {
     HRESULT render_status;
     HFONT edit_font;
     UINT edit_font_dpi;
-    xui_lua_edit_event edit_event;
-    void *edit_context;
+    xui_lua_control_event control_event;
+    void *control_context;
 };
 
 typedef struct {
     xui_lua_host *window;
-    xui_lua_edit_mode mode;
+    xui_edit_mode mode;
     bool composing;
     wchar_t *composition_start;
 } lua_edit;
 
 static void report_edit(const lua_edit *state, HWND edit, bool submit)
 {
-    state->window->edit_event(state->window->edit_context, (xui_widget_id)GetDlgCtrlID(edit), submit);
+    state->window->control_event(state->window->control_context, (xui_widget_id)GetDlgCtrlID(edit), submit);
 }
 
 static LRESULT CALLBACK edit_proc(HWND edit, UINT message, WPARAM wparam, LPARAM lparam,
@@ -100,22 +101,38 @@ static unsigned dispatch_input(void *context, const xui_input_event *event)
     return flags;
 }
 
-static bool sync_edit(xui_lua_host *window, HWND edit, UINT dpi)
+static bool sync_control(xui_lua_host *window, HWND control, UINT dpi)
 {
-    if (window->edit_font && (HFONT)SendMessageW(edit, WM_GETFONT, 0, 0) != window->edit_font)
-        SendMessageW(edit, WM_SETFONT, (WPARAM)window->edit_font, TRUE);
-    const int margin = MulDiv(8, dpi, 96);
-    SendMessageW(edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(margin, margin));
-    const xui_widget_id slot = (xui_widget_id)GetDlgCtrlID(edit);
-    EnableWindow(edit, xui_is_enabled(window->ui, slot));
-    return xui_win32_sync_slot(edit, window->ui, slot, dpi);
+    if (window->edit_font && (HFONT)SendMessageW(control, WM_GETFONT, 0, 0) != window->edit_font)
+        SendMessageW(control, WM_SETFONT, (WPARAM)window->edit_font, TRUE);
+    if (edit_state(control)) {
+        const int margin = MulDiv(8, dpi, 96);
+        SendMessageW(control, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(margin, margin));
+    }
+    const xui_widget_id slot = (xui_widget_id)GetDlgCtrlID(control);
+    EnableWindow(control, xui_is_enabled(window->ui, slot));
+    COMBOBOXINFO combo = {.cbSize = sizeof(combo)};
+    if (dpi && GetComboBoxInfo(control, &combo)) {
+        xui_rect bounds;
+        if (xui_get_visible_bounds(window->ui, slot, &bounds)) {
+            const LRESULT count = SendMessageW(control, CB_GETCOUNT, 0, 0);
+            const LRESULT row_height = SendMessageW(control, CB_GETITEMHEIGHT, 0, 0);
+            if (count > 0 && row_height > 0) {
+                /* Win32 uses the requested height for both the field and its separate popup. */
+                const LRESULT rows = count < 8 ? count : 8;
+                bounds.height += (row_height * rows + 4) * 96.0f / dpi;
+            }
+            return xui_win32_place_control(control, bounds, dpi, true);
+        }
+    }
+    return xui_win32_sync_slot(control, window->ui, slot, dpi);
 }
 
-void xui_lua_host_sync_edits(xui_lua_host *window)
+void xui_lua_host_sync_controls(xui_lua_host *window)
 {
     const UINT dpi = GetDpiForWindow(window->hwnd);
-    for (HWND edit = GetWindow(window->hwnd, GW_CHILD); edit; edit = GetWindow(edit, GW_HWNDNEXT))
-        sync_edit(window, edit, dpi);
+    for (HWND control = GetWindow(window->hwnd, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT))
+        sync_control(window, control, dpi);
 }
 
 static void resize_layout(xui_lua_host *window)
@@ -133,7 +150,7 @@ static void resize_layout(xui_lua_host *window)
             window->edit_font_dpi = viewport.dpi;
         }
     }
-    xui_lua_host_sync_edits(window);
+    xui_lua_host_sync_controls(window);
     if (previous_font) DeleteObject(previous_font);
 }
 
@@ -152,9 +169,20 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         dispatch_input, window, &result)) return result;
     switch (message) {
     case WM_COMMAND: {
-        const HWND edit = (HWND)lparam;
-        const lua_edit *state = HIWORD(wparam) == EN_CHANGE ? edit_state(edit) : NULL;
-        if (state && state->mode != XUI_EDIT_READ_ONLY && !state->composing) report_edit(state, edit, false);
+        const HWND control = (HWND)lparam;
+        if (!control || GetParent(control) != hwnd) break;
+        const unsigned code = HIWORD(wparam);
+        if (code == EN_CHANGE) {
+            const lua_edit *state = edit_state(control);
+            if (state && state->mode != XUI_EDIT_READ_ONLY && !state->composing) report_edit(state, control, false);
+        } else if (code == BN_CLICKED || code == CBN_SELCHANGE) {
+            window->control_event(window->control_context, (xui_widget_id)GetDlgCtrlID(control), false);
+        } else if (code == CBN_DROPDOWN) {
+            COMBOBOXINFO info = {.cbSize = sizeof(info)};
+            if (GetComboBoxInfo(control, &info)) window->choice_popup = info.hwndList;
+        } else if (code == CBN_CLOSEUP) {
+            window->choice_popup = NULL;
+        }
         break;
     }
     case WM_CTLCOLOREDIT:
@@ -232,15 +260,15 @@ static HWND create_window(xui_lua_host *window, int width, int height, const wch
 }
 
 xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
-    xui_lua_edit_event edit_event, void *context)
+    xui_lua_control_event control_event, void *context)
 {
     wchar_t *wide_title = xui_utf8_to_utf16_alloc(title, strlen(title));
     if (!wide_title) return NULL;
     xui_lua_host *window = calloc(1, sizeof(*window));
     if (!window) { free(wide_title); return NULL; }
     window->ui = ui;
-    window->edit_event = edit_event;
-    window->edit_context = context;
+    window->control_event = control_event;
+    window->control_context = context;
     window->input = xui_win32_input_create();
     /* DXGI sizes and child window positions must use the same physical pixels. */
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
@@ -273,7 +301,7 @@ bool xui_lua_host_step(xui_lua_host *window, int wait_ms, char *error, size_t ca
             return false;
         }
         const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
-        xui_win32_step_messages(window->hwnd, NULL, edit_submit, NULL);
+        xui_win32_step_messages(window->hwnd, window->choice_popup, edit_submit, NULL);
         leave_dpi_context(previous);
     }
     if (SUCCEEDED(window->render_status)) return true;
@@ -304,7 +332,7 @@ static wchar_t *native_edit_text(const char *text, bool multiline)
     return wide;
 }
 
-bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const char *text, xui_lua_edit_mode mode)
+bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const char *text, xui_edit_mode mode)
 {
     if (GetDlgItem(window->hwnd, (int)slot)) return false;
     wchar_t *wide = native_edit_text(text, mode != XUI_EDIT_SINGLE_LINE);
@@ -326,7 +354,7 @@ bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const ch
     state->window = window;
     state->mode = mode;
     if (mode != XUI_EDIT_SINGLE_LINE) SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
-    const bool attached = sync_edit(window, edit, GetDpiForWindow(window->hwnd));
+    const bool attached = sync_control(window, edit, GetDpiForWindow(window->hwnd));
     if (!attached) DestroyWindow(edit);
     leave_dpi_context(previous);
     return attached;
@@ -365,4 +393,60 @@ bool xui_lua_host_set_edit_text(xui_lua_host *window, xui_widget_id slot, const 
         SendMessageW(edit, EM_SCROLLCARET, 0, 0);
     }
     return changed;
+}
+
+void xui_lua_host_remove_control(xui_lua_host *window, xui_widget_id slot)
+{
+    HWND control = GetDlgItem(window->hwnd, (int)slot);
+    if (control) DestroyWindow(control);
+}
+
+bool xui_lua_host_attach_choice(xui_lua_host *window, const xui_layout_control *control)
+{
+    const bool checkbox = control->type == XUI_LAYOUT_CONTROL_CHECKBOX;
+    wchar_t *caption = xui_utf8_to_utf16_alloc(control->text, strlen(control->text));
+    if (!caption) return false;
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
+    const DWORD style = WS_CHILD | WS_TABSTOP | (checkbox ? BS_AUTOCHECKBOX : CBS_DROPDOWNLIST | WS_VSCROLL);
+    HWND native = CreateWindowExW(0, checkbox ? L"BUTTON" : L"COMBOBOX", caption, style,
+        0, 0, 1, 200, window->hwnd, (HMENU)(INT_PTR)control->widget, window->instance, NULL);
+    free(caption);
+    bool attached = native != NULL;
+    for (size_t i = 0; attached && i < control->item_count; ++i) {
+        const char *label = control->items[i];
+        wchar_t *wide = xui_utf8_to_utf16_alloc(label, strlen(label));
+        attached = wide && SendMessageW(native, CB_ADDSTRING, 0, (LPARAM)wide) >= 0;
+        free(wide);
+    }
+    if (attached) {
+        if (!checkbox) SendMessageW(native, CB_SETMINVISIBLE, 8, 0);
+        attached = xui_lua_host_set_choice(window, control, control->value) &&
+            sync_control(window, native, GetDpiForWindow(window->hwnd));
+    }
+    if (!attached && native) DestroyWindow(native);
+    leave_dpi_context(previous);
+    return attached;
+}
+
+bool xui_lua_host_get_choice(xui_lua_host *window, const xui_layout_control *control, int *value)
+{
+    HWND native = GetDlgItem(window->hwnd, (int)control->widget);
+    if (!native) return false;
+    if (control->type == XUI_LAYOUT_CONTROL_CHECKBOX)
+        *value = SendMessageW(native, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    else
+        *value = (int)SendMessageW(native, CB_GETCURSEL, 0, 0) + 1;
+    return true;
+}
+
+bool xui_lua_host_set_choice(xui_lua_host *window, const xui_layout_control *control, int value)
+{
+    HWND native = GetDlgItem(window->hwnd, (int)control->widget);
+    if (!native) return false;
+    if (control->type == XUI_LAYOUT_CONTROL_CHECKBOX) {
+        SendMessageW(native, BM_SETCHECK, value ? BST_CHECKED : BST_UNCHECKED, 0);
+        return true;
+    }
+    const LRESULT index = SendMessageW(native, CB_SETCURSEL, (WPARAM)(INT_PTR)(value - 1), 0);
+    return index == value - 1;
 }

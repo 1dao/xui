@@ -571,6 +571,36 @@ static void test_layout_events(void)
     xui_destroy(ui);
 }
 
+static void test_native_control_layout(void)
+{
+    const char json[] = "{\"type\":\"panel\",\"id\":\"form\",\"children\":["
+        "{\"type\":\"edit\",\"id\":\"edit\",\"mode\":\"multiline\",\"text\":\"第一行\\n第二行\"},"
+        "{\"type\":\"checkbox\",\"id\":\"check\",\"checked\":true},"
+        "{\"type\":\"select\",\"id\":\"choice\",\"items\":[\"同名\",\"同名\"],\"selected\":2}]}";
+    xui_ui *ui = xui_create((xui_color){0});
+    CHECK(ui);
+    const char invalid[] = "{\"type\":\"panel\",\"id\":\"form\",\"children\":["
+        "{\"type\":\"checkbox\",\"id\":\"check\"},"
+        "{\"type\":\"select\",\"id\":\"choice\",\"items\":[\"valid\",false]}]}";
+    xui_layout_error error;
+    CHECK(!xui_layout_load(ui, XUI_ROOT, invalid, strlen(invalid), &error));
+    CHECK(strstr(error.message, "choice:") != NULL);
+    xui_layout *layout = xui_layout_load(ui, XUI_ROOT, json, strlen(json), &error);
+    CHECK(layout && xui_layout_find(layout, "form") == XUI_ROOT + 1);
+    const xui_layout_control *edit = xui_layout_find_control(layout, "edit");
+    const xui_layout_control *check = xui_layout_find_control(layout, "check");
+    const xui_layout_control *choice = xui_layout_find_control(layout, "choice");
+    CHECK(edit && edit->type == XUI_LAYOUT_CONTROL_EDIT && edit->mode == XUI_EDIT_MULTILINE);
+    CHECK(strcmp(edit->text, "第一行\n第二行") == 0);
+    CHECK(edit->widget == xui_layout_find_slot(layout, "edit"));
+    CHECK(check && check->type == XUI_LAYOUT_CONTROL_CHECKBOX && check->value == 1);
+    CHECK(choice && choice->type == XUI_LAYOUT_CONTROL_SELECT && choice->value == 2 && choice->item_count == 2);
+    CHECK(strcmp(choice->items[0], "同名") == 0 && strcmp(choice->items[1], "同名") == 0);
+    CHECK(!xui_layout_find_control(layout, "form") && xui_layout_widget_count(layout) == 4);
+    xui_layout_free(layout);
+    xui_destroy(ui);
+}
+
 static void test_resource_layout(void)
 {
     const char json[] = "{\"type\":\"panel\",\"id\":\"card\",\"left\":4,\"right\":4,\"top\":5,\"bottom\":5,"
@@ -890,6 +920,7 @@ int main(void)
     test_folder_row();
     test_resource_layout();
     test_layout_events();
+    test_native_control_layout();
     test_directory_listing();
     test_shared_utils();
     test_render_utils();

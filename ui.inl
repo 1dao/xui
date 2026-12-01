@@ -16,8 +16,7 @@ typedef struct {
     float left, top, right, bottom, width, height;
 } xui_layout_rules;
 
-/* The loader appends widgets without invoking application callbacks. Only it may
- * roll back the unexposed tail of an in-progress load. */
+/* Layout loaders may roll back the unexposed tail of an in-progress load. */
 size_t _xui_widget_checkpoint(const xui_ui *ui);
 void _xui_rollback_widgets(xui_ui *ui, size_t checkpoint);
 void _xui_apply_layout_rules(xui_ui *ui, xui_widget_id id, xui_layout_rules rules);

@@ -10,6 +10,22 @@ extern "C" {
 #define XUI_LAYOUT_MAX_BYTES (1024u * 1024u)
 
 typedef struct xui_layout xui_layout;
+typedef enum {
+    XUI_LAYOUT_CONTROL_NONE, XUI_LAYOUT_CONTROL_EDIT, XUI_LAYOUT_CONTROL_CHECKBOX, XUI_LAYOUT_CONTROL_SELECT,
+} xui_layout_control_type;
+typedef enum { XUI_EDIT_SINGLE_LINE, XUI_EDIT_MULTILINE, XUI_EDIT_READ_ONLY } xui_edit_mode;
+
+/* Native control declarations are borrowed from the layout. The host owns the controls. */
+typedef struct {
+    xui_layout_control_type type;
+    xui_widget_id widget;
+    const char *id;
+    const char *text;
+    xui_edit_mode mode;
+    const char **items;
+    size_t item_count;
+    int value; /* Checkbox 0/1, select one-based or 0 for no selection. */
+} xui_layout_control;
 typedef struct {
     size_t offset; /* Zero-based byte offset for JSON syntax errors, otherwise SIZE_MAX. */
     char message[160];
@@ -27,6 +43,8 @@ typedef struct {
     const char *node_label;
     const char *id; /* Declared widget ID, when present. */
     const char *text; /* Edit text for change and submit events. */
+    xui_layout_control_type value_type;
+    int value;
 } xui_layout_event;
 
 typedef struct {
@@ -49,7 +67,11 @@ xui_layout *xui_layout_load_events(xui_ui *ui, xui_widget_id parent, const char 
 xui_widget_id xui_layout_find(const xui_layout *layout, const char *id);
 /* The result is borrowed until the layout is freed. */
 const char *xui_layout_widget_name(const xui_layout *layout, xui_widget_id widget);
-/* Returns XUI_INVALID_WIDGET unless the ID belongs to a declared slot. */
+const xui_layout_control *xui_layout_find_control(const xui_layout *layout, const char *id);
+/* Enumerates layout entries. Entries with no native control may return NULL. */
+size_t xui_layout_widget_count(const xui_layout *layout);
+const xui_layout_control *xui_layout_control_at(const xui_layout *layout, size_t index);
+/* Returns XUI_INVALID_WIDGET unless the ID belongs to a slot or native edit. */
 xui_widget_id xui_layout_find_slot(const xui_layout *layout, const char *id);
 /* Releases the ID lookup only. Loaded widgets belong to the UI. */
 void xui_layout_free(xui_layout *layout);

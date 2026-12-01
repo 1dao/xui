@@ -58,6 +58,10 @@ native child control. The helpers use the clipped slot rectangle and hide
 the control when the slot is hidden or fully clipped. Win32 callers pass
 the host's current DPI. AppKit uses points in the parent view's coordinate
 system. The caller creates and owns the native controls.
+The `edit`, `checkbox` and `select` types expose declarations through
+`xui_layout_find_control` and `xui_layout_control_at`. C hosts can use
+these declarations with the same slot geometry. The Lua host creates the
+controls as part of loading the layout.
 
 For custom geometry such as a Win32 combo box with a separate drop-down
 height, read the slot bounds and use the platform's `place_control` helper
@@ -168,6 +172,27 @@ that window closes.
 and slots with an attached native edit. A slot handle can use
 `slot:attach_edit(initial_text, mode)` directly. The corresponding
 window methods remain available for callers that use string IDs.
+
+The Lua host also accepts native controls directly in the layout.
+
+```json
+{ "type": "panel", "id": "settings", "width": 280, "height": 110, "children": [
+  { "type": "edit", "id": "name", "width": 260, "height": 28, "text": "Ada" },
+  { "type": "checkbox", "id": "notify", "top": 36, "width": 260, "height": 24,
+    "text": "Show notifications", "checked": true },
+  { "type": "select", "id": "profile", "top": 68, "width": 260, "height": 28,
+    "items": ["Personal", "Work"], "selected": 2 }
+] }
+```
+
+`edit` accepts optional `text` and `mode`, using the same modes as
+`attach_edit`. `checkbox` accepts optional `text` and boolean `checked`
+(default false). `select` accepts an array of string `items` and
+optional integer `selected` (one-based, with 0 for no selection).
+Checkbox and select handles expose `get_value()` and `set_value(value)`.
+A user change queues `{type = "change", id = ..., widget = ..., value = ...}`
+with a boolean for a checkbox and an index for a select. Programmatic
+updates are silent. See [the standalone settings example](examples/window_standalone.lua).
 
 `window:set_tree_nodes(id, nodes)` replaces a tree's rows. Supply an array
 in preorder. Each row has string `id` and `label` fields, an optional

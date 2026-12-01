@@ -11,18 +11,21 @@
 enum { MAX_WIDGETS = 4096, MAX_DEPTH = 64, MAX_ID_BYTES = 128 };
 enum property {
     TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
-    COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, PROPERTY_COUNT
+    COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, MODE, CHECKED, ITEMS,
+    SELECTED, PROPERTY_COUNT
 };
 
 static const char *const property_names[] = {
     "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
-    "color", "radius", "align", "folders", "children", "on_click", "on_select"
+    "color", "radius", "align", "folders", "children", "on_click", "on_select",
+    "mode", "checked", "items", "selected"
 };
 
 typedef struct {
     const char *name;
     xui_widget_id widget;
     bool slot;
+    xui_layout_control control;
 } layout_entry;
 
 struct xui_layout {
@@ -122,7 +125,39 @@ static bool remember_widget(xui_layout *layout, const char *name, xui_widget_id 
         layout->entries = entries;
         layout->capacity = capacity;
     }
-    layout->entries[layout->count++] = (layout_entry){name, widget, slot};
+    layout->entries[layout->count++] = (layout_entry){.name = name, .widget = widget, .slot = slot};
+    return true;
+}
+
+static bool read_control(xui_layout_control *control, yyjson_val **values, xui_layout_error *error)
+{
+    if (control->type == XUI_LAYOUT_CONTROL_EDIT) {
+        const char *mode = values[MODE] ? string_value(values[MODE]) : "single_line";
+        if (mode && strcmp(mode, "multiline") == 0) control->mode = XUI_EDIT_MULTILINE;
+        else if (mode && strcmp(mode, "read_only") == 0) control->mode = XUI_EDIT_READ_ONLY;
+        else if (!mode || strcmp(mode, "single_line") != 0) return fail(error, control->id, "invalid edit mode");
+        if (control->mode == XUI_EDIT_SINGLE_LINE && strpbrk(control->text, "\r\n"))
+            return fail(error, control->id, "expected single-line text");
+    } else if (control->type == XUI_LAYOUT_CONTROL_CHECKBOX) {
+        if (values[CHECKED] && !yyjson_is_bool(values[CHECKED]))
+            return fail(error, control->id, "expected a boolean checked value");
+        control->value = yyjson_get_bool(values[CHECKED]);
+    } else if (control->type == XUI_LAYOUT_CONTROL_SELECT) {
+        if (!yyjson_is_arr(values[ITEMS])) return fail(error, control->id, "expected an array of select items");
+        const size_t count = yyjson_arr_size(values[ITEMS]);
+        if (count > MAX_WIDGETS) return fail(error, control->id, "too many select items");
+        if (values[SELECTED] && (!yyjson_is_uint(values[SELECTED]) || yyjson_get_uint(values[SELECTED]) > count))
+            return fail(error, control->id, "selected index is out of range");
+        control->value = (int)yyjson_get_uint(values[SELECTED]);
+        control->items = count ? calloc(count, sizeof(*control->items)) : NULL;
+        if (count && !control->items) return fail(error, control->id, "could not allocate select items");
+        control->item_count = count;
+        yyjson_arr_iter iterator = yyjson_arr_iter_with(values[ITEMS]);
+        for (size_t i = 0; i < count; ++i) {
+            control->items[i] = string_value(yyjson_arr_iter_next(&iterator));
+            if (!control->items[i]) return fail(error, control->id, "expected string select items");
+        }
+    }
     return true;
 }
 
@@ -213,16 +248,21 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
     const bool button = strcmp(type, "button") == 0;
     const bool tree = strcmp(type, "tree") == 0;
     const bool image = strcmp(type, "image") == 0;
-    if (!panel && !slot && !label && !button && !tree && !image)
+    const bool edit = strcmp(type, "edit") == 0;
+    const bool checkbox = strcmp(type, "checkbox") == 0;
+    const bool select = strcmp(type, "select") == 0;
+    if (!panel && !slot && !label && !button && !tree && !image && !edit && !checkbox && !select)
         return fail(error, name, "unknown widget type");
     if (values[ON_CLICK] && !button) return fail(error, name, "on_click requires a button");
     if (values[ON_SELECT] && !tree) return fail(error, name, "on_select requires a tree");
 
     if ((values[CHILDREN] && (!panel || !yyjson_is_arr(values[CHILDREN]))) ||
-        (values[TEXT] && !label && !button) || (values[SIZE] && !label) ||
+        (values[TEXT] && !label && !button && !edit && !checkbox) || (values[SIZE] && !label) ||
         (values[COLOR] && !panel && !label) || (values[ALIGN] && !label) ||
         (values[RADIUS] && !panel && !button && !tree) ||
-        (values[FOLDERS] && (!tree || !yyjson_is_bool(values[FOLDERS]))))
+        (values[FOLDERS] && (!tree || !yyjson_is_bool(values[FOLDERS]))) ||
+        (values[MODE] && !edit) || (values[CHECKED] && !checkbox) ||
+        ((values[ITEMS] || values[SELECTED]) && !select))
         return fail(error, name, "invalid property for widget type");
 
     xui_layout_rules rules = {0};
@@ -243,14 +283,22 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
 
     const xui_rect bounds = {rules.left, rules.top, rules.width, rules.height};
     xui_widget_id widget;
-    if (panel || slot) widget = xui_add_panel(ui, parent, bounds, color);
+    if (panel || slot || edit || checkbox || select) widget = xui_add_panel(ui, parent, bounds, color);
     else if (label) widget = xui_add_label(ui, parent, bounds, content, size, color);
     else if (button) widget = xui_add_button(ui, parent, bounds, content, NULL, NULL, NULL);
     else if (tree) widget = xui_add_tree(ui, parent, bounds, NULL, 0, NULL, NULL, NULL);
     else widget = xui_add_image(ui, parent, bounds, NULL, (xui_rect){0});
 
-    if (widget == XUI_INVALID_WIDGET || !remember_widget(layout, name, widget, slot))
+    if (widget == XUI_INVALID_WIDGET || !remember_widget(layout, name, widget, slot || edit))
         return fail(error, name, "could not create widget");
+    xui_layout_control *control = &layout->entries[layout->count - 1].control;
+    if (edit || checkbox || select) {
+        *control = (xui_layout_control){
+            .type = edit ? XUI_LAYOUT_CONTROL_EDIT : checkbox ? XUI_LAYOUT_CONTROL_CHECKBOX : XUI_LAYOUT_CONTROL_SELECT,
+            .widget = widget, .id = name, .text = content,
+        };
+        if (!read_control(control, values, error)) return false;
+    }
     if (!bind_event(ui, widget, name, action, options->events))
         return fail(error, name, "could not bind widget event");
     if (rules.edges) _xui_apply_layout_rules(ui, widget, rules);
@@ -351,9 +399,28 @@ xui_widget_id xui_layout_find_slot(const xui_layout *layout, const char *id)
     return entry && entry->slot ? entry->widget : XUI_INVALID_WIDGET;
 }
 
+const xui_layout_control *xui_layout_find_control(const xui_layout *layout, const char *id)
+{
+    const layout_entry *entry = find_entry(layout, id);
+    return entry && entry->control.type != XUI_LAYOUT_CONTROL_NONE ? &entry->control : NULL;
+}
+
+size_t xui_layout_widget_count(const xui_layout *layout)
+{
+    return layout ? layout->count : 0;
+}
+
+const xui_layout_control *xui_layout_control_at(const xui_layout *layout, size_t index)
+{
+    if (!layout || index >= layout->count || layout->entries[index].control.type == XUI_LAYOUT_CONTROL_NONE)
+        return NULL;
+    return &layout->entries[index].control;
+}
+
 void xui_layout_free(xui_layout *layout)
 {
     if (!layout) return;
+    for (size_t i = 0; i < layout->count; ++i) free(layout->entries[i].control.items);
     yyjson_doc_free(layout->document);
     free(layout->entries);
     free(layout);
