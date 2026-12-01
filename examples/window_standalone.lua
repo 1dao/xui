@@ -1,6 +1,6 @@
 -- Run with a Lua interpreter matching the compiled xui module.
 local xui = require('xui')
-local window <close> = assert(xui.open{width = 420, height = 301, title = 'xui settings'})
+local window <close> = assert(xui.open{width = 420, height = 343, title = 'xui settings'})
 local self_test = arg and arg[1] == '--self-test'
 if self_test then
     assert(not window:load_layout('{"type":"select","id":"broken","items":[1]}'))
@@ -20,7 +20,12 @@ assert(window:load_layout([[
         {"type":"button","id":"preview","left":136,"top":173,"width":132,"height":34,"text":"Preview theme","on_click":"preview"},
         {"type":"button","id":"reset","left":278,"top":173,"width":126,"height":34,"text":"Reset theme","on_click":"reset"},
         {"type":"label","id":"status","left":16,"top":221,"right":16,"height":28,"text":""},
-        {"type":"label","id":"theme_status","left":16,"top":255,"right":16,"height":28,"text":""}
+        {"type":"label","id":"theme_status","left":16,"top":255,"right":16,"height":28,"text":""},
+        {"type":"button","id":"open_file","left":16,"top":297,"width":68,"height":28,"text":"Open","on_click":"open_file"},
+        {"type":"button","id":"save_file","left":96,"top":297,"width":68,"height":28,"text":"Save as","on_click":"save_file"},
+        {"type":"button","id":"select_folder","left":176,"top":297,"width":68,"height":28,"text":"Folder","on_click":"select_folder"},
+        {"type":"button","id":"copy_name","left":256,"top":297,"width":68,"height":28,"text":"Copy","on_click":"copy_name"},
+        {"type":"button","id":"paste_name","left":336,"top":297,"width":68,"height":28,"text":"Paste","on_click":"paste_name"}
     ]}
 ]]))
 local name = assert(window:find('name'))
@@ -40,6 +45,11 @@ end
 local preview = {
     button = {normal = '#3C6F59', hover = '#518A71', pressed = '#285441', text_size = 16},
 }
+local file_actions = {
+    open_file = {title = 'Open a settings file'},
+    save_file = {title = 'Choose a settings destination', name = 'settings.json'},
+    select_folder = {title = 'Choose a settings folder'},
+}
 show_theme()
 
 if self_test then
@@ -47,7 +57,7 @@ if self_test then
     assert(not pcall(xui.open, {height = 190}))
     assert(not pcall(xui.open, {width = 420, height = 0}))
     local content_width, content_height = window:size()
-    assert(math.abs(content_width - 420) <= 1 and math.abs(content_height - 301) <= 1)
+    assert(math.abs(content_width - 420) <= 1 and math.abs(content_height - 343) <= 1)
     local x, y, width, height = save:bounds()
     assert(x == 16 and y == 173 and width == 110 and height == 34)
     assert(not window:find('missing'))
@@ -88,6 +98,9 @@ if self_test then
     assert(not pcall(window.set_theme, window, {button = {normal = '#FFFFFF'}, tree = {row_height = 0}}))
     assert(not pcall(window.set_theme, window, {button = {unknown = true}}))
     assert(not pcall(window.set_theme, window, {tree = {text = '#xyzzzz'}}))
+    assert(not pcall(window.open_file, window, {title = 123}))
+    assert(not pcall(window.save_file, window, {name = 'settings\0.json'}))
+    assert(not pcall(window.set_clipboard, window, 'text\0'))
     assert(window:get_theme().button.normal == themed.button.normal and window:get_theme().tree.row_height == 26)
     do
         local other <close> = assert(xui.open{width = 320, height = 160})
@@ -104,6 +117,10 @@ if self_test then
     assert(window:should_close())
     assert(not window:size())
     assert(not window:get_theme() and not window:set_theme(nil))
+    local path, dialog_error = window:select_folder()
+    assert(path == nil and type(dialog_error) == 'string')
+    local copied, clipboard_error = window:set_clipboard('example')
+    assert(copied == nil and type(clipboard_error) == 'string')
     assert(window:step() and window:poll_event() == nil)
     assert(not save:bounds())
     assert(not name:get_text())
@@ -118,7 +135,23 @@ while true do
         if not event then break end
         if event.type == 'close' then return end
         if window:should_close() then return end
-        if event.type == 'click' and event.id == 'preview' then
+        if event.type == 'click' and file_actions[event.id] then
+            local path, message = window[event.id](window, file_actions[event.id])
+            if not window:should_close() then
+                assert(status:set_text(path or message or 'No path selected'))
+            end
+        elseif event.type == 'click' and event.id == 'copy_name' then
+            local copied, message = window:set_clipboard(assert(name:get_text()))
+            assert(status:set_text(copied and 'Name copied' or message))
+        elseif event.type == 'click' and event.id == 'paste_name' then
+            local text, message = window:get_clipboard()
+            if text and not text:find('[\r\n]') then
+                assert(name:set_text(text))
+                assert(status:set_text('Name pasted'))
+            else
+                assert(status:set_text(message or (text and 'Paste a single line' or 'Clipboard has no text')))
+            end
+        elseif event.type == 'click' and event.id == 'preview' then
             assert(window:set_theme(preview))
             show_theme()
         elseif event.type == 'click' and event.id == 'reset' then

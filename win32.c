@@ -1005,44 +1005,58 @@ HWND xui_win32_edit_scrollbar_window(const xui_win32_edit_scrollbar *scrollbar)
 
 // Dialogs and clipboard
 
-HRESULT xui_win32_pick_path(HWND owner, const wchar_t *title, const wchar_t *initial_directory,
-    bool directory, wchar_t **path)
+static HRESULT run_path_dialog(HWND owner, const wchar_t *title, const wchar_t *initial_directory,
+    const wchar_t *initial_name, bool directory, bool save, wchar_t **path)
 {
     if (!path) return E_POINTER;
     *path = NULL;
     HRESULT status = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     if (FAILED(status)) return status;
 
-    IFileOpenDialog *dialog = NULL;
+    IFileDialog *dialog = NULL;
     IShellItem *selected = NULL;
     FILEOPENDIALOGOPTIONS flags = 0;
-    status = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&dialog);
+    const CLSID *class_id = save ? &CLSID_FileSaveDialog : &CLSID_FileOpenDialog;
+    status = CoCreateInstance(class_id, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void **)&dialog);
     if (FAILED(status)) goto done;
-    status = IFileOpenDialog_GetOptions(dialog, &flags);
+    status = IFileDialog_GetOptions(dialog, &flags);
     if (FAILED(status)) goto done;
     flags |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST |
-        (directory ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST);
-    status = IFileOpenDialog_SetOptions(dialog, flags);
-    if (SUCCEEDED(status) && title) status = IFileOpenDialog_SetTitle(dialog, title);
+        (save ? FOS_OVERWRITEPROMPT : directory ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST);
+    status = IFileDialog_SetOptions(dialog, flags);
+    if (SUCCEEDED(status) && title) status = IFileDialog_SetTitle(dialog, title);
+    if (SUCCEEDED(status) && initial_name) status = IFileDialog_SetFileName(dialog, initial_name);
     if (FAILED(status)) goto done;
     if (initial_directory && *initial_directory) {
         IShellItem *folder = NULL;
         if (SUCCEEDED(SHCreateItemFromParsingName(initial_directory, NULL, &IID_IShellItem, (void **)&folder)))
-            IFileOpenDialog_SetFolder(dialog, folder);
+            IFileDialog_SetFolder(dialog, folder);
         if (folder) IShellItem_Release(folder);
     }
-    status = IFileOpenDialog_Show(dialog, owner);
+    status = IFileDialog_Show(dialog, owner);
     if (status == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
         status = S_FALSE;
         goto done;
     }
-    if (SUCCEEDED(status)) status = IFileOpenDialog_GetResult(dialog, &selected);
+    if (SUCCEEDED(status)) status = IFileDialog_GetResult(dialog, &selected);
     if (SUCCEEDED(status)) status = IShellItem_GetDisplayName(selected, SIGDN_FILESYSPATH, path);
 done:
     if (selected) IShellItem_Release(selected);
-    if (dialog) IFileOpenDialog_Release(dialog);
+    if (dialog) IFileDialog_Release(dialog);
     CoUninitialize();
     return status;
+}
+
+HRESULT xui_win32_pick_path(HWND owner, const wchar_t *title, const wchar_t *initial_directory,
+    bool directory, wchar_t **path)
+{
+    return run_path_dialog(owner, title, initial_directory, NULL, directory, false, path);
+}
+
+HRESULT xui_win32_save_path(HWND owner, const wchar_t *title, const wchar_t *initial_directory,
+    const wchar_t *initial_name, wchar_t **path)
+{
+    return run_path_dialog(owner, title, initial_directory, initial_name, false, true, path);
 }
 
 wchar_t *xui_win32_copy_crlf(const wchar_t *text, size_t length, size_t *written)
@@ -1089,6 +1103,33 @@ bool xui_win32_write_clipboard(HWND owner, const wchar_t *text)
     CloseClipboard();
     if (!copied) GlobalFree(memory);
     return copied;
+}
+
+HRESULT xui_win32_read_clipboard(HWND owner, wchar_t **text)
+{
+    if (!owner || !text) return E_INVALIDARG;
+    *text = NULL;
+    if (!OpenClipboard(owner)) return E_FAIL;
+    HRESULT result = S_FALSE;
+    if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+        result = E_FAIL;
+        const HANDLE memory = GetClipboardData(CF_UNICODETEXT);
+        const wchar_t *source = memory ? GlobalLock(memory) : NULL;
+        if (source) {
+            const size_t capacity = GlobalSize(memory) / sizeof(*source);
+            size_t length = 0;
+            while (length < capacity && source[length]) ++length;
+            if (length < capacity) {
+                const size_t bytes = (length + 1) * sizeof(*source);
+                *text = malloc(bytes);
+                if (*text) memcpy(*text, source, bytes);
+                result = *text ? S_OK : E_OUTOFMEMORY;
+            }
+            GlobalUnlock(memory);
+        }
+    }
+    CloseClipboard();
+    return result;
 }
 
 HRESULT xui_win32_copy_tree_selection(HWND owner, const xui_ui *ui, xui_widget_id tree)

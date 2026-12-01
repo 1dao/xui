@@ -56,6 +56,8 @@ NSModalResponse xui_appkit_run_form(NSString *title, NSString *detail, NSArray<N
  * The completion gets OK with URLs, Cancel, or Abort if a sheet is busy. */
 void xui_appkit_pick_paths(NSWindow *owner, NSString *title, NSURL *initial_directory,
     BOOL directories, BOOL multiple, void (^completion)(NSModalResponse, NSArray<NSURL *> *));
+NSModalResponse xui_appkit_run_path_dialog(NSString *title, NSURL *initial_directory,
+    NSString *initial_name, BOOL directories, BOOL save, NSURL **path);
 
 BOOL xui_appkit_write_clipboard(NSString *text);
 /* Copy selected tree text to the general pasteboard on the main thread.

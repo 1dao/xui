@@ -380,3 +380,62 @@ bool xui_lua_host_set_choice(xui_lua_host *host, const xui_layout_control *contr
     }
     return true;
 }
+
+static NSString *optional_string(const char *text)
+{
+    return text ? [NSString stringWithUTF8String:text] : nil;
+}
+
+xui_lua_host_result xui_lua_host_pick_path(xui_lua_host *host, xui_lua_dialog_kind kind,
+    const xui_lua_dialog_options *options, char **path, char *error, size_t capacity)
+{
+    *path = NULL;
+    @autoreleasepool {
+        NSString *title = optional_string(options->title);
+        NSString *directory = optional_string(options->directory);
+        NSString *name = optional_string(options->name);
+        if ((options->title && !title) || (options->directory && !directory) || (options->name && !name)) {
+            snprintf(error, capacity, "File dialog options must contain valid UTF-8");
+            return XUI_HOST_ERROR;
+        }
+        if (native_window(host).window.attachedSheet) {
+            snprintf(error, capacity, "The xui window already has a modal sheet");
+            return XUI_HOST_ERROR;
+        }
+        const bool save = kind == XUI_DIALOG_SAVE;
+        NSURL *initial = directory.length ? [NSURL fileURLWithPath:directory isDirectory:YES] : nil;
+        NSURL *selected;
+        const NSModalResponse result = xui_appkit_run_path_dialog(title, initial, name,
+            kind == XUI_DIALOG_FOLDER, save, &selected);
+        if (result == NSModalResponseCancel) return XUI_HOST_NO_RESULT;
+        if (result == NSModalResponseOK) {
+            const char *text = selected.path.UTF8String;
+            if (text) *path = strdup(text);
+            if (*path) return XUI_HOST_OK;
+        }
+        snprintf(error, capacity, "Could not read the file dialog result");
+        return XUI_HOST_ERROR;
+    }
+}
+
+xui_lua_host_result xui_lua_host_read_clipboard(xui_lua_host *host, char **text)
+{
+    (void)host;
+    *text = NULL;
+    @autoreleasepool {
+        NSString *value = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+        if (!value) return XUI_HOST_NO_RESULT;
+        const char *utf8 = value.UTF8String;
+        if (!utf8 || strlen(utf8) != [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) return XUI_HOST_ERROR;
+        *text = strdup(utf8);
+        return *text ? XUI_HOST_OK : XUI_HOST_ERROR;
+    }
+}
+
+bool xui_lua_host_write_clipboard(xui_lua_host *host, const char *text)
+{
+    (void)host;
+    @autoreleasepool {
+        return xui_appkit_write_clipboard([NSString stringWithUTF8String:text]);
+    }
+}

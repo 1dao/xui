@@ -306,6 +306,21 @@ NSModalResponse xui_appkit_run_form(NSString *title, NSString *detail, NSArray<N
     return [alert runModal];
 }
 
+static NSOpenPanel *create_open_panel(BOOL directories, BOOL multiple)
+{
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = !directories;
+    panel.canChooseDirectories = directories;
+    panel.allowsMultipleSelection = multiple;
+    return panel;
+}
+
+static void configure_path_panel(NSSavePanel *panel, NSString *title, NSURL *initial_directory)
+{
+    if (title) panel.title = title;
+    if (initial_directory) panel.directoryURL = initial_directory;
+}
+
 void xui_appkit_pick_paths(NSWindow *owner, NSString *title, NSURL *initial_directory,
     BOOL directories, BOOL multiple, void (^completion)(NSModalResponse, NSArray<NSURL *> *))
 {
@@ -314,17 +329,27 @@ void xui_appkit_pick_paths(NSWindow *owner, NSString *title, NSURL *initial_dire
         completion(NSModalResponseAbort, @[]);
         return;
     }
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
-    if (title) panel.title = title;
-    if (initial_directory) panel.directoryURL = initial_directory;
-    panel.canChooseFiles = !directories;
-    panel.canChooseDirectories = directories;
-    panel.allowsMultipleSelection = multiple;
+    NSOpenPanel *panel = create_open_panel(directories, multiple);
+    configure_path_panel(panel, title, initial_directory);
     void (^finished)(NSModalResponse) = ^(NSModalResponse result) {
         completion(result, result == NSModalResponseOK ? panel.URLs : @[]);
     };
     if (owner) [panel beginSheetModalForWindow:owner completionHandler:finished];
     else [panel beginWithCompletionHandler:finished];
+}
+
+NSModalResponse xui_appkit_run_path_dialog(NSString *title, NSURL *initial_directory,
+    NSString *initial_name, BOOL directories, BOOL save, NSURL **path)
+{
+    if (!path) return NSModalResponseAbort;
+    *path = nil;
+    NSSavePanel *panel = save ? [NSSavePanel savePanel] : create_open_panel(directories, NO);
+    if (!panel) return NSModalResponseAbort;
+    configure_path_panel(panel, title, initial_directory);
+    if (save && initial_name) panel.nameFieldStringValue = initial_name;
+    const NSModalResponse response = [panel runModal];
+    if (response == NSModalResponseOK) *path = panel.URL;
+    return response;
 }
 
 BOOL xui_appkit_write_clipboard(NSString *text)

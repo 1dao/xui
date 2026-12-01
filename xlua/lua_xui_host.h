@@ -23,4 +23,18 @@ bool xui_lua_host_attach_choice(xui_lua_host *host, const xui_layout_control *co
 bool xui_lua_host_get_choice(xui_lua_host *host, const xui_layout_control *control, int *value);
 bool xui_lua_host_set_choice(xui_lua_host *host, const xui_layout_control *control, int value);
 
+typedef enum { XUI_HOST_OK, XUI_HOST_NO_RESULT, XUI_HOST_ERROR } xui_lua_host_result;
+typedef enum { XUI_DIALOG_OPEN, XUI_DIALOG_SAVE, XUI_DIALOG_FOLDER } xui_lua_dialog_kind;
+typedef struct {
+    const char *title;
+    const char *directory;
+    const char *name;
+} xui_lua_dialog_options;
+
+/* Successful paths and clipboard strings are UTF-8 and owned by the caller (free). */
+xui_lua_host_result xui_lua_host_pick_path(xui_lua_host *host, xui_lua_dialog_kind kind,
+    const xui_lua_dialog_options *options, char **path, char *error, size_t capacity);
+xui_lua_host_result xui_lua_host_read_clipboard(xui_lua_host *host, char **text);
+bool xui_lua_host_write_clipboard(xui_lua_host *host, const char *text);
+
 #endif

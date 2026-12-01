@@ -450,3 +450,57 @@ bool xui_lua_host_set_choice(xui_lua_host *window, const xui_layout_control *con
     const LRESULT index = SendMessageW(native, CB_SETCURSEL, (WPARAM)(INT_PTR)(value - 1), 0);
     return index == value - 1;
 }
+
+static wchar_t *optional_wide_string(const char *text)
+{
+    return text ? xui_utf8_to_utf16_alloc(text, strlen(text)) : NULL;
+}
+
+xui_lua_host_result xui_lua_host_pick_path(xui_lua_host *window, xui_lua_dialog_kind kind,
+    const xui_lua_dialog_options *options, char **path, char *error, size_t capacity)
+{
+    *path = NULL;
+    wchar_t *title = optional_wide_string(options->title);
+    wchar_t *directory = optional_wide_string(options->directory);
+    wchar_t *name = optional_wide_string(options->name);
+    wchar_t *selected = NULL;
+    HRESULT result = E_INVALIDARG;
+    if ((!options->title || title) && (!options->directory || directory) && (!options->name || name)) {
+        const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
+        result = kind == XUI_DIALOG_SAVE
+            ? xui_win32_save_path(window->hwnd, title, directory, name, &selected)
+            : xui_win32_pick_path(window->hwnd, title, directory, kind == XUI_DIALOG_FOLDER, &selected);
+        leave_dpi_context(previous);
+    }
+    free(title);
+    free(directory);
+    free(name);
+    if (result == S_OK && selected) *path = xui_utf16_to_utf8_alloc(selected, wcslen(selected));
+    CoTaskMemFree(selected);
+    if (*path) return XUI_HOST_OK;
+    if (result == S_FALSE) return XUI_HOST_NO_RESULT;
+    if (result == S_OK) snprintf(error, capacity, "Could not convert the selected path to UTF-8");
+    else snprintf(error, capacity, "Could not open the file dialog (0x%08lX)", (unsigned long)result);
+    return XUI_HOST_ERROR;
+}
+
+xui_lua_host_result xui_lua_host_read_clipboard(xui_lua_host *window, char **text)
+{
+    *text = NULL;
+    wchar_t *wide = NULL;
+    const HRESULT result = xui_win32_read_clipboard(window->hwnd, &wide);
+    if (result == S_FALSE) return XUI_HOST_NO_RESULT;
+    if (result != S_OK) return XUI_HOST_ERROR;
+    *text = xui_utf16_to_utf8_alloc(wide, wcslen(wide));
+    free(wide);
+    return *text ? XUI_HOST_OK : XUI_HOST_ERROR;
+}
+
+bool xui_lua_host_write_clipboard(xui_lua_host *window, const char *text)
+{
+    wchar_t *wide = xui_utf8_to_utf16_alloc(text, strlen(text));
+    if (!wide) return false;
+    const bool copied = xui_win32_write_clipboard(window->hwnd, wide);
+    free(wide);
+    return copied;
+}

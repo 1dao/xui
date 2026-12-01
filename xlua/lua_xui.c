@@ -671,6 +671,75 @@ static int window_size(lua_State *L)
     return 2;
 }
 
+static const char *dialog_option(lua_State *L, const char *key)
+{
+    lua_pushstring(L, key);
+    lua_rawget(L, 2);
+    if (lua_isnil(L, -1)) return NULL;
+    if (lua_type(L, -1) != LUA_TSTRING) luaL_error(L, "file dialog option '%s' must be a string", key);
+    return c_string(L, -1);
+}
+
+static int window_path_dialog(lua_State *L, xui_lua_dialog_kind kind)
+{
+    lua_window *window = get_window(L);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    xui_lua_dialog_options options = {0};
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        options.title = dialog_option(L, "title");
+        options.directory = dialog_option(L, "directory");
+        if (kind == XUI_DIALOG_SAVE) options.name = dialog_option(L, "name");
+    }
+    char *path;
+    char error[160];
+    const xui_lua_host_result result = xui_lua_host_pick_path(window->host, kind, &options, &path, error, sizeof(error));
+    if (result == XUI_HOST_ERROR) return fail(L, error);
+    if (result == XUI_HOST_NO_RESULT) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushstring(L, path);
+    free(path);
+    return 1;
+}
+
+static int window_open_file(lua_State *L) { return window_path_dialog(L, XUI_DIALOG_OPEN); }
+static int window_save_file(lua_State *L) { return window_path_dialog(L, XUI_DIALOG_SAVE); }
+static int window_select_folder(lua_State *L) { return window_path_dialog(L, XUI_DIALOG_FOLDER); }
+
+static int window_get_clipboard(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    char *text;
+    const xui_lua_host_result result = xui_lua_host_read_clipboard(window->host, &text);
+    if (result == XUI_HOST_ERROR) return fail(L, "Could not read xui clipboard text");
+    if (result == XUI_HOST_NO_RESULT) {
+        lua_pushnil(L);
+        return 1;
+    }
+    char *out = text;
+    for (const char *in = text; *in; ++in) {
+        if (*in != '\r' || in[1] != '\n') *out++ = *in;
+    }
+    *out = '\0';
+    lua_pushstring(L, text);
+    free(text);
+    return 1;
+}
+
+static int window_set_clipboard(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    luaL_checktype(L, 2, LUA_TSTRING);
+    const char *text = c_string(L, 2);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!xui_lua_host_write_clipboard(window->host, text)) return fail(L, "Could not write xui clipboard text");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 typedef struct {
     const char *name;
     size_t offset;
@@ -816,6 +885,8 @@ int luaopen_xui(lua_State *L)
         {"load_layout", load_layout}, {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
         {"set_edit_text", set_edit_text}, {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
+        {"open_file", window_open_file}, {"save_file", window_save_file}, {"select_folder", window_select_folder},
+        {"get_clipboard", window_get_clipboard}, {"set_clipboard", window_set_clipboard},
         {NULL, NULL},
     };
     static const luaL_Reg widget_methods[] = {

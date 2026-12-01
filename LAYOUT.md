@@ -177,6 +177,26 @@ are logical units. Text sizes must be positive, row height must be at
 least 1, and indentation can be zero. Unknown fields or invalid values
 raise a Lua error before any theme changes are applied.
 
+### File dialogs and clipboard
+
+`window:open_file(options)`, `window:save_file(options)`, and
+`window:select_folder(options)` open native modal dialogs on the caller's
+UI thread. The optional table accepts `title` and `directory` strings.
+`save_file` also accepts a suggested file `name`. Call these methods in
+response to user input and expect the call to return when the dialog
+closes. On Win32, the UI thread must support STA COM. Each returns a
+single UTF-8 path, nil on cancellation, or
+`nil, error` on failure. File reads and writes remain the application's
+responsibility.
+
+`window:get_clipboard()` reads plain UTF-8 text, converting CRLF pairs
+to LF. It returns nil when there is no text and returns the empty string
+when the clipboard contains empty text.
+`window:set_clipboard(text)` replaces the clipboard with plain UTF-8 text
+and returns true on success. Clipboard failures return `nil, error`.
+The standalone settings example demonstrates choosing paths and copying
+or pasting the display name.
+
 `window:find(id)` returns a widget handle or nil for an unknown ID.
 `widget:bounds()` returns window-relative logical `x, y, width, height`.
 `widget:set_visible(visible)` also updates native editors attached to
