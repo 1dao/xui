@@ -89,6 +89,7 @@ typedef struct {
     const char *language;
     const xui_text_span *bold;
     size_t bold_count;
+    bool bubble; /* Draw a right-aligned bubble using the tree theme. */
 } xui_text_style;
 
 typedef struct {
@@ -202,6 +203,9 @@ bool xui_tree_get_selection(const xui_ui *ui, xui_widget_id id, const char **nod
 bool xui_tree_set_selection(xui_ui *ui, xui_widget_id id, const char *node_id);
 /* True when the tree has reached its scroll limit or has no overflow. */
 bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id);
+/* Vertical position and limit in logical units. A hidden tree has no viewport. */
+bool xui_tree_get_scroll(const xui_ui *ui, xui_widget_id id, float *position, float *limit);
+bool xui_tree_set_scroll(xui_ui *ui, xui_widget_id id, float position);
 /* Enables text selection for flat tree rows. Pass NULL to disable it. */
 bool xui_tree_set_text_geometry(xui_ui *ui, xui_widget_id id, const xui_text_geometry *geometry);
 /* Enables width-dependent wrapping. Pass NULL to restore single-line rows. */

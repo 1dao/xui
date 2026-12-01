@@ -52,6 +52,7 @@ typedef struct xui_win32_surface xui_win32_surface;
 HRESULT xui_win32_surface_create(HWND window, xui_win32_surface **out);
 void xui_win32_surface_destroy(xui_win32_surface *surface);
 HRESULT xui_win32_surface_draw(xui_win32_surface *surface, HWND window, xui_ui *ui);
+xui_text_layout xui_win32_surface_text_layout(xui_win32_surface *surface);
 
 /* Outputs own one reference each. A blt swap chain permits native child
  * controls. On failure all outputs are NULL. */

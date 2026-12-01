@@ -13,6 +13,7 @@ void xui_lua_host_destroy(xui_lua_host *host);
 bool xui_lua_host_closed(const xui_lua_host *host);
 bool xui_lua_host_step(xui_lua_host *host, int wait_ms, char *error, size_t capacity);
 void xui_lua_host_redraw(xui_lua_host *host);
+xui_text_layout xui_lua_host_text_layout(xui_lua_host *host);
 void xui_lua_host_sync_controls(xui_lua_host *host);
 void xui_lua_host_remove_control(xui_lua_host *host, xui_widget_id slot);
 bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char *text, xui_edit_mode mode);

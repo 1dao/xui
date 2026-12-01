@@ -65,6 +65,17 @@ return {
             assert(tree:set_selection('second') and tree:set_selection(nil))
             assert(tree:get_selection() == nil)
             assert(tree:set_nodes(history) and window:poll_event() == nil)
+            local rich = {{id = 'intro', label = '中😀', bold = {{0, 7}}, bubble = true},
+                {id = 'code', label = ('local answer = 42\n'):rep(20), kind = 'code', language = 'lua'}}
+            assert(tree:set_rich_nodes(rich))
+            local offset, limit = tree:scroll_position()
+            assert(offset == limit and limit > 0)
+            assert(tree:scroll_to(0))
+            rich[3] = {id = 'next', label = 'More output'}
+            assert(tree:set_rich_nodes(rich) and tree:scroll_position() == 0)
+            assert(not tree:set_rich_nodes({{id = 'bad', label = '中', bold = {{0, 1}}}}))
+            assert(not tree:set_rich_nodes({{id = 'bad', label = 'code', kind = 'code', bubble = true}}))
+            assert(tree:get_selected_text() == nil)
             window:close()
             assert(window:should_close())
             print('XUI_LUA_SELF_TEST_PASS')

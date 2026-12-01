@@ -248,6 +248,24 @@ nodes and keeps the selected ID if it still exists.
 `tree:set_selection(nil)` clears it. Programmatic selection does not
 scroll the tree or enqueue a `select` event.
 
+`tree:set_rich_nodes(nodes, scroll_mode)` draws wrapping, selectable text
+using the active platform renderer. Rows use the same `id` and `label`
+fields and can also set `kind` (`paragraph`, `heading`, `list`, `quote`,
+`rule`, or `code`), `heading` (1–6 for a heading), and code `language`.
+A paragraph can set `bubble = true` for right alignment. `bold` accepts ordered
+`{start, end}` pairs using zero-based, half-open UTF-8 byte offsets in
+`label`. Pass parsed text and style data from Lua.
+
+By default, `scroll_mode = 'follow'` follows new content when already
+at the bottom and preserves the viewport when scrolled up. Use
+`'top'`, `'end'`, or `'preserve'` to choose explicitly. Use stable row
+IDs across updates to preserve text selection. `tree:scroll_position()`
+returns the current offset and limit in logical units, and
+`tree:scroll_to(offset)` clamps an offset to that range.
+`tree:get_selected_text()` returns the selected text or nil.
+`tree:set_focus_enabled(false)` keeps a transcript out of keyboard
+focus navigation while allowing mouse text selection and scrolling.
+
 `window:attach_edit(slot_id, initial_text, mode)` attaches a native edit
 to a JSON `slot`. The default mode is `single_line`. Use `multiline` for
 editable text or `read_only` for a selectable, scrollable text display.

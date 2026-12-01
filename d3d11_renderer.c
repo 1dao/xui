@@ -607,6 +607,11 @@ void xui_win32_surface_destroy(xui_win32_surface *surface)
     free(surface);
 }
 
+xui_text_layout xui_win32_surface_text_layout(xui_win32_surface *surface)
+{
+    return xui_d3d11_wrapped_text_layout(surface->renderer);
+}
+
 HRESULT xui_win32_surface_draw(xui_win32_surface *surface, HWND window, xui_ui *ui)
 {
     xui_d3d11_viewport viewport;

@@ -315,6 +315,19 @@ static int widget_focus(lua_State *L)
     return 1;
 }
 
+static int widget_set_focus_enabled(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    luaL_checktype(L, 2, LUA_TBOOLEAN);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!xui_set_focus_enabled(window->ui, widget.id, lua_toboolean(L, 2)))
+        return fail(L, "Could not change widget focus behavior");
+    xui_lua_host_redraw(window->host);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int widget_set_enabled(lua_State *L)
 {
     lua_widget widget;
@@ -337,13 +350,76 @@ static int widget_is_enabled(lua_State *L)
     return 1;
 }
 
-static int apply_tree_nodes(lua_State *L, lua_window *window, xui_widget_id widget, int index, bool refresh)
+typedef enum {
+    TREE_REPLACE, TREE_REFRESH, TREE_RICH_TOP, TREE_RICH_END, TREE_RICH_PRESERVE, TREE_RICH_FOLLOW,
+} tree_update;
+
+static void raw_field(lua_State *L, int index, const char *key)
+{
+    index = lua_absindex(L, index);
+    lua_pushstring(L, key);
+    lua_rawget(L, index);
+}
+
+static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Integer key, int arg)
+{
+    static const char *const kinds[] = {"paragraph", "heading", "list", "quote", "rule", "code", NULL};
+    *style = (xui_text_style){0};
+    const int row = lua_gettop(L);
+    raw_field(L, row, "kind");
+    style->kind = (xui_text_block_kind)luaL_checkoption(L, -1, "paragraph", kinds);
+    lua_pop(L, 1);
+    raw_field(L, row, "heading");
+    const lua_Integer heading = luaL_optinteger(L, -1, style->kind == XUI_TEXT_HEADING ? 1 : 0);
+    luaL_argcheck(L, heading >= 0 && heading <= 6, arg, "invalid heading level");
+    style->heading = (unsigned)heading;
+    lua_pop(L, 1);
+    raw_field(L, row, "language");
+    if (!lua_isnil(L, -1)) {
+        luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, arg, "expected a string code language");
+        style->language = c_string(L, -1);
+    }
+    lua_pop(L, 1);
+    raw_field(L, row, "bubble");
+    luaL_argcheck(L, lua_isnil(L, -1) || lua_isboolean(L, -1), arg, "expected a boolean bubble value");
+    style->bubble = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    raw_field(L, row, "bold");
+    if (!lua_isnil(L, -1)) {
+        luaL_argcheck(L, lua_istable(L, -1), arg, "expected an array of bold spans");
+        const int table = lua_gettop(L);
+        const size_t count = lua_rawlen(L, table);
+        luaL_argcheck(L, count <= 65536, arg, "too many bold spans");
+        if (count) {
+            xui_text_span *spans = lua_newuserdatauv(L, count * sizeof(*spans), 0);
+            lua_rawseti(L, keep, key);
+            for (size_t i = 0; i < count; ++i) {
+                lua_rawgeti(L, table, (lua_Integer)i + 1);
+                luaL_argcheck(L, lua_istable(L, -1), arg, "expected a bold span pair");
+                lua_rawgeti(L, -1, 1);
+                lua_rawgeti(L, -2, 2);
+                const lua_Integer start = luaL_checkinteger(L, -2);
+                const lua_Integer end = luaL_checkinteger(L, -1);
+                luaL_argcheck(L, start >= 0 && end > start && (uint64_t)end <= SIZE_MAX, arg, "invalid bold span");
+                spans[i] = (xui_text_span){(size_t)start, (size_t)end};
+                lua_pop(L, 3);
+            }
+            style->bold = spans;
+            style->bold_count = count;
+        }
+    }
+    lua_pop(L, 1);
+}
+
+static int apply_tree_nodes(lua_State *L, lua_window *window, xui_widget_id widget, int index, tree_update update)
 {
     luaL_checktype(L, index, LUA_TTABLE);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
     const size_t count = lua_rawlen(L, index);
     luaL_argcheck(L, count <= 65536, index, "too many tree nodes");
+    const bool rich = update >= TREE_RICH_TOP;
     xui_tree_node *nodes = count ? lua_newuserdatauv(L, count * sizeof(*nodes), 0) : NULL;
+    xui_text_style *styles = rich && count ? lua_newuserdatauv(L, count * sizeof(*styles), 0) : NULL;
     // Keep the source nodes alive even if the caller supplied a weak table.
     lua_createtable(L, (int)count, 0);
     const int source = lua_gettop(L);
@@ -377,14 +453,28 @@ static int apply_tree_nodes(lua_State *L, lua_window *window, xui_widget_id widg
         lua_rawget(L, -2);
         luaL_argcheck(L, lua_isnil(L, -1) || lua_isboolean(L, -1), index, "expected a boolean expanded value");
         nodes[i].expanded = lua_toboolean(L, -1);
-        lua_pop(L, 2);
+        lua_pop(L, 1);
+        if (rich) read_rich_row(L, &styles[i], source, (lua_Integer)(count + i + 1), index);
+        lua_pop(L, 1);
     }
 
-    const char *selection, *label;
-    const bool changed = refresh
-        ? xui_tree_get_selection(window->ui, widget, &selection, &label) &&
-            xui_refresh_tree_nodes(window->ui, widget, nodes, count, selection)
-        : xui_set_tree_nodes(window->ui, widget, nodes, count, false);
+    bool changed;
+    if (rich) {
+        const bool end = update == TREE_RICH_END ||
+            (update == TREE_RICH_FOLLOW && xui_tree_at_end(window->ui, widget));
+        const bool preserve = update == TREE_RICH_PRESERVE || (update == TREE_RICH_FOLLOW && !end);
+        changed = xui_set_tree_styled_nodes(window->ui, widget, nodes, count, styles, preserve, end);
+        if (changed && !window->ui->widgets[widget].text_layout.height) {
+            const xui_text_layout layout = xui_lua_host_text_layout(window->host);
+            changed = xui_tree_set_text_layout(window->ui, widget, &layout);
+        }
+    } else if (update == TREE_REFRESH) {
+        const char *selection, *label;
+        changed = xui_tree_get_selection(window->ui, widget, &selection, &label) &&
+            xui_refresh_tree_nodes(window->ui, widget, nodes, count, selection);
+    } else {
+        changed = xui_set_tree_nodes(window->ui, widget, nodes, count, false);
+    }
     if (!changed) return fail(L, "Could not set xui tree nodes");
     xui_lua_host_redraw(window->host);
     lua_pushboolean(L, true);
@@ -395,21 +485,69 @@ static int set_tree_nodes(lua_State *L)
 {
     lua_window *window = get_window(L);
     const char *id = c_string(L, 2);
-    return apply_tree_nodes(L, window, xui_layout_find(window->layout, id), 3, false);
+    return apply_tree_nodes(L, window, xui_layout_find(window->layout, id), 3, TREE_REPLACE);
 }
 
 static int widget_set_nodes(lua_State *L)
 {
     lua_widget widget;
     lua_window *window = widget_window(L, &widget);
-    return apply_tree_nodes(L, window, widget.id, 2, false);
+    return apply_tree_nodes(L, window, widget.id, 2, TREE_REPLACE);
 }
 
 static int widget_refresh_nodes(lua_State *L)
 {
     lua_widget widget;
     lua_window *window = widget_window(L, &widget);
-    return apply_tree_nodes(L, window, widget.id, 2, true);
+    return apply_tree_nodes(L, window, widget.id, 2, TREE_REFRESH);
+}
+
+static int widget_set_rich_nodes(lua_State *L)
+{
+    static const char *const modes[] = {"top", "end", "preserve", "follow", NULL};
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    const tree_update update = (tree_update)(TREE_RICH_TOP + luaL_checkoption(L, 3, "follow", modes));
+    return apply_tree_nodes(L, window, widget.id, 2, update);
+}
+
+static int widget_scroll_position(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    float position, limit;
+    if (!xui_tree_get_scroll(window->ui, widget.id, &position, &limit))
+        return fail(L, "The widget has no tree viewport");
+    lua_pushnumber(L, position);
+    lua_pushnumber(L, limit);
+    return 2;
+}
+
+static int widget_scroll_to(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    const lua_Number position = luaL_checknumber(L, 2);
+    luaL_argcheck(L, isfinite(position) && position >= -FLT_MAX && position <= FLT_MAX, 2, "invalid scroll position");
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!xui_tree_set_scroll(window->ui, widget.id, (float)position)) return fail(L, "The widget has no tree viewport");
+    xui_lua_host_redraw(window->host);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int widget_get_selected_text(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!window->ui->widgets[widget.id].tree) return fail(L, "The widget is not a tree");
+    char *text;
+    if (!xui_tree_read_selection(window->ui, widget.id, &text)) return fail(L, "Could not read the tree text selection");
+    lua_pushstring(L, text);
+    free(text);
+    return 1;
 }
 
 static int widget_get_selection(lua_State *L)
@@ -892,9 +1030,12 @@ int luaopen_xui(lua_State *L)
     static const luaL_Reg widget_methods[] = {
         {"bounds", widget_bounds}, {"set_visible", widget_set_visible}, {"focus", widget_focus},
         {"set_enabled", widget_set_enabled}, {"is_enabled", widget_is_enabled},
+        {"set_focus_enabled", widget_set_focus_enabled},
         {"get_text", widget_get_text}, {"set_text", widget_set_text}, {"attach_edit", widget_attach_edit},
         {"get_value", widget_get_value}, {"set_value", widget_set_value},
         {"set_nodes", widget_set_nodes}, {"refresh_nodes", widget_refresh_nodes},
+        {"set_rich_nodes", widget_set_rich_nodes}, {"scroll_position", widget_scroll_position},
+        {"scroll_to", widget_scroll_to}, {"get_selected_text", widget_get_selected_text},
         {"get_selection", widget_get_selection}, {"set_selection", widget_set_selection}, {NULL, NULL},
     };
     static const luaL_Reg module[] = {{"open", open_window}, {NULL, NULL}};

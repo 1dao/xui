@@ -287,6 +287,11 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
 
 bool xui_lua_host_closed(const xui_lua_host *window) { return !window || !window->hwnd; }
 
+xui_text_layout xui_lua_host_text_layout(xui_lua_host *window)
+{
+    return xui_win32_surface_text_layout(window->surface);
+}
+
 void xui_lua_host_redraw(xui_lua_host *window)
 {
     if (window->hwnd) InvalidateRect(window->hwnd, NULL, FALSE);

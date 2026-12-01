@@ -136,9 +136,11 @@ static const tree_node *find_node(const tree_data *tree, const char *id)
 static bool copy_text_style(xui_text_style *target, const xui_text_style *style, const char *label)
 {
     if (style->kind < XUI_TEXT_PARAGRAPH || style->kind > XUI_TEXT_CODE || style->heading > 6 ||
-        ((style->kind == XUI_TEXT_HEADING) != (style->heading != 0))) return false;
+        ((style->kind == XUI_TEXT_HEADING) != (style->heading != 0)) ||
+        (style->bubble && style->kind != XUI_TEXT_PARAGRAPH)) return false;
     target->kind = style->kind;
     target->heading = style->heading;
+    target->bubble = style->bubble;
     if (style->language && !(target->language = xui_copy_string(style->language))) return false;
     if (style->bold_count) {
         if (!style->bold || style->bold_count > SIZE_MAX / sizeof(*style->bold)) return false;
@@ -269,7 +271,8 @@ static void preserve_selection(const tree_data *old, tree_data *replacement)
 
 static bool same_text_style(const xui_text_style *a, const xui_text_style *b)
 {
-    if (a->kind != b->kind || a->heading != b->heading || a->bold_count != b->bold_count) return false;
+    if (a->kind != b->kind || a->heading != b->heading || a->bold_count != b->bold_count ||
+        a->bubble != b->bubble) return false;
     if (strcmp(a->language ? a->language : "", b->language ? b->language : "") != 0) return false;
     return !a->bold_count || memcmp(a->bold, b->bold, a->bold_count * sizeof(*a->bold)) == 0;
 }
@@ -292,6 +295,7 @@ static void replace_tree(xui_ui *ui, xui_widget_id id, tree_data *replacement)
                 strcmp(before->label, after->label) == 0 &&
                 same_text_style(&before->style, &after->style)) {
                 after->text_height = before->text_height;
+                after->bubble_width = before->bubble_width;
             }
         }
     }
@@ -511,7 +515,8 @@ static float tree_text_width(float width, const xui_tree_style *style, size_t de
 
 static bool is_bubble(const widget *value, const tree_node *node)
 {
-    return value->text_layout.height && value->bubbles.matches && value->bubbles.matches(node->id);
+    return value->text_layout.height &&
+        (node->style.bubble || (value->bubbles.matches && value->bubbles.matches(node->id)));
 }
 
 static float bubble_text_width(float tree_width)
@@ -598,13 +603,31 @@ bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id)
     if (!ui || id >= ui->count || !ui->widgets[id].tree) return false;
     const widget *value = &ui->widgets[id];
     if (!value->tree->visible_count || value->tree->scroll == FLT_MAX) return true;
+    float position, limit;
+    return xui_tree_get_scroll(ui, id, &position, &limit) && limit - position <= 0.5f;
+}
+
+bool xui_tree_get_scroll(const xui_ui *ui, xui_widget_id id, float *position, float *limit)
+{
+    if (!ui || id >= ui->count || !ui->widgets[id].tree || !position || !limit) return false;
+    const widget *value = &ui->widgets[id];
     xui_rect bounds, clip;
     if (!_xui_widget_rect(ui, id, &bounds, &clip)) return false;
     const xui_tree_style *style = tree_style(ui, value);
     update_tree_layout(value, style, bounds.width);
     const float viewport = clip.y + clip.height - bounds.y;
-    const float limit = max_scroll(value->tree, style->row_height, viewport);
-    return limit - value->tree->scroll <= 0.5f;
+    *limit = max_scroll(value->tree, style->row_height, viewport);
+    *position = fmaxf(0, fminf(value->tree->scroll, *limit));
+    return true;
+}
+
+bool xui_tree_set_scroll(xui_ui *ui, xui_widget_id id, float position)
+{
+    float current, limit;
+    if (!isfinite(position) || !xui_tree_get_scroll(ui, id, &current, &limit)) return false;
+    ui->widgets[id].tree->scroll = fmaxf(0, fminf(position, limit));
+    if (ui->hovered.widget == id) ui->hovered = _xui_no_hit;
+    return true;
 }
 
 typedef struct { float limit, scroll, travel; xui_rect thumb; } scroll_metrics;
@@ -685,8 +708,9 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
         if (bubble) {
             const float width = (node->bubble_width > 0 ? node->bubble_width : bubble_text_width(bounds.width)) +
                 2 * bubble_padding_x;
+            const xui_color fill = node->style.bubble ? style->selected : value->bubbles.background;
             _xui_fill_widget(renderer, (xui_rect){right - tree_padding - width, top + bubble_gap / 2,
-                width, fmaxf(0, height - bubble_gap)}, 15, value->bubbles.background);
+                width, fmaxf(0, height - bubble_gap)}, 15, fill);
         } else if (show_row_highlight && index == tree->selected) {
             _xui_fill_widget(renderer, row_bounds, value->corner_radius, style->selected);
         } else if (show_row_highlight && id == ui->hovered.widget && index == ui->hovered.node) {
@@ -753,7 +777,7 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
                     highlight_text(&highlight, (xui_rect){text_bounds.x, top, 4, style->row_height});
                 }
             }
-            const xui_color text = bubble ? value->bubbles.text : style->text;
+            const xui_color text = bubble && !node->style.bubble ? value->bubbles.text : style->text;
             if (styled->draw) {
                 styled->draw(geometry->context, node->label, size, text_bounds, text, &node->style);
             } else if (value->text_layout.draw) {

@@ -210,6 +210,11 @@ bool xui_lua_host_closed(const xui_lua_host *host)
     return !host || native_window(host).closed;
 }
 
+xui_text_layout xui_lua_host_text_layout(xui_lua_host *host)
+{
+    return xui_metal_text_layout(native_window(host).renderer);
+}
+
 bool xui_lua_host_step(xui_lua_host *host, int wait_ms, char *error, size_t capacity)
 {
     if (!NSThread.isMainThread) {
