@@ -167,6 +167,8 @@ xui_widget_id xui_add_image(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
                             xui_texture texture, xui_rect source);
 bool xui_set_image(xui_ui *ui, xui_widget_id id, xui_texture texture, xui_rect source);
 bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text);
+/* Borrowed until the text changes or the UI is destroyed. NULL for non-text widgets. */
+const char *xui_get_text(const xui_ui *ui, xui_widget_id id);
 /* Updates a panel fill (including XUI_ROOT) or a label's text color. */
 bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color);
 /* Paints the panel fill only while the target has focus. Its children still draw.
@@ -194,6 +196,10 @@ bool xui_set_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes
 /* Refresh preserves expansion and scroll. A NULL selection clears the selection. */
 bool xui_refresh_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
                             const char *selection);
+/* Borrowed row ID and label until the nodes change. Both are NULL when no row is selected. */
+bool xui_tree_get_selection(const xui_ui *ui, xui_widget_id id, const char **node_id, const char **label);
+/* Select by ID without invoking the callback or scrolling. NULL clears selection. */
+bool xui_tree_set_selection(xui_ui *ui, xui_widget_id id, const char *node_id);
 /* True when the tree has reached its scroll limit or has no overflow. */
 bool xui_tree_at_end(const xui_ui *ui, xui_widget_id id);
 /* Enables text selection for flat tree rows. Pass NULL to disable it. */

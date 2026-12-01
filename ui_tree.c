@@ -354,6 +354,26 @@ bool xui_refresh_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *n
     return refresh_tree_nodes(ui, id, nodes, count, NULL, selection);
 }
 
+bool xui_tree_get_selection(const xui_ui *ui, xui_widget_id id, const char **node_id, const char **label)
+{
+    if (!ui || id >= ui->count || !ui->widgets[id].tree || !node_id || !label) return false;
+    const tree_data *tree = ui->widgets[id].tree;
+    const tree_node *selected = tree->selected == NONE ? NULL : &tree->nodes[tree->selected];
+    *node_id = selected ? selected->id : NULL;
+    *label = selected ? selected->label : NULL;
+    return true;
+}
+
+bool xui_tree_set_selection(xui_ui *ui, xui_widget_id id, const char *node_id)
+{
+    if (!ui || id >= ui->count || !ui->widgets[id].tree) return false;
+    tree_data *tree = ui->widgets[id].tree;
+    const tree_node *node = find_node(tree, node_id);
+    if (node_id && !node) return false;
+    tree->selected = tree->keyboard = node ? (size_t)(node - tree->nodes) : NONE;
+    return true;
+}
+
 bool xui_set_tree_styled_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
                                const xui_text_style *styles, bool preserve_scroll, bool scroll_to_end)
 {

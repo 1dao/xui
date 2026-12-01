@@ -8,8 +8,9 @@ assert(window:load_layout([[
         {"type":"button","id":"save","left":16,"top":98,"width":110,"height":34,"text":"Apply","on_click":"apply"}
     ]}
 ]]))
-assert(window:attach_edit('name', '中文 🙂'))
-
+local name = assert(window:find('name'))
+local label = assert(window:find('label'))
+assert(name:attach_edit('中文 🙂'))
 local save = assert(window:find('save'))
 assert(save:focus())
 
@@ -31,8 +32,11 @@ if arg and arg[1] == '--self-test' then
     assert(not save:is_enabled() and not save:focus())
     assert(settings:set_enabled(true))
     assert(save:is_enabled() and save:focus())
-    assert(window:get_edit_text('name') == '中文 🙂')
-    assert(window:set_edit_text('name', '设置'))
+    assert(label:get_text() == 'Display name')
+    assert(label:set_text('名称') and label:get_text() == '名称')
+    assert(not settings:get_text() and not label:attach_edit())
+    assert(name:get_text() == '中文 🙂')
+    assert(name:set_text('设置') and window:get_edit_text('name') == '设置')
     assert(window:step())
     assert(window:step(1))
     assert(window:poll_event() == nil)
@@ -42,6 +46,7 @@ if arg and arg[1] == '--self-test' then
     assert(not window:size())
     assert(window:step() and window:poll_event() == nil)
     assert(not save:bounds())
+    assert(not name:get_text())
     print('XUI_STANDALONE_SELF_TEST_PASS')
     return
 end
@@ -55,7 +60,7 @@ while true do
         if (event.type == 'click' and event.id == 'save') or
             (event.type == 'submit' and event.id == 'name') then
             if not window:should_close() then
-                assert(window:set_text('label', 'Applied: ' .. assert(window:get_edit_text('name'))))
+                assert(label:set_text('Applied: ' .. assert(name:get_text())))
             end
         end
     end

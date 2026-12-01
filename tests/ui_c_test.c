@@ -558,6 +558,16 @@ static void test_layout_events(void)
     CHECK(click_primary(ui, (xui_point){65, 10}));
     CHECK(click_primary(ui, (xui_point){40, 44}));
     CHECK(test.default_clicks == 1 && test.native_clicks == 1 && test.selections == 1);
+    const char *selected_id, *selected_label;
+    CHECK(xui_tree_get_selection(ui, test.tree, &selected_id, &selected_label));
+    CHECK(strcmp(selected_id, "first") == 0 && strcmp(selected_label, "第一行") == 0);
+    CHECK(xui_tree_set_selection(ui, test.tree, NULL));
+    CHECK(xui_tree_get_selection(ui, test.tree, &selected_id, &selected_label));
+    CHECK(!selected_id && !selected_label);
+    CHECK(xui_tree_set_selection(ui, test.tree, "first") && test.selections == 1);
+    CHECK(!xui_tree_set_selection(ui, test.tree, "missing"));
+    CHECK(xui_tree_get_selection(ui, test.tree, &selected_id, &selected_label));
+    CHECK(strcmp(selected_id, "first") == 0);
     xui_destroy(ui);
 }
 

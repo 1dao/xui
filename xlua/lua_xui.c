@@ -40,6 +40,11 @@ typedef struct {
     bool close_reported;
 } lua_window;
 
+typedef struct {
+    xui_widget_id id;
+    bool slot;
+} lua_widget;
+
 static void enqueue_edit(void *context, xui_widget_id slot, bool submit);
 
 static int fail(lua_State *L, const char *message)
@@ -184,15 +189,20 @@ static int load_layout(lua_State *L)
     return 1;
 }
 
+static bool set_widget_text(lua_window *window, xui_widget_id id, const char *text)
+{
+    const bool changed = xui_set_text(window->ui, id, text);
+    if (changed) xui_lua_host_redraw(window->host);
+    return changed;
+}
+
 static int set_text(lua_State *L)
 {
     lua_window *window = get_window(L);
     const char *id = c_string(L, 2);
     const char *text = c_string(L, 3);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
-    const bool changed = window->layout && xui_set_text(window->ui, xui_layout_find(window->layout, id), text);
-    if (changed) xui_lua_host_redraw(window->host);
-    lua_pushboolean(L, changed);
+    lua_pushboolean(L, set_widget_text(window, xui_layout_find(window->layout, id), text));
     return 1;
 }
 
@@ -203,18 +213,18 @@ static int find_widget(lua_State *L)
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
     const xui_widget_id id = xui_layout_find(window->layout, name);
     if (id == XUI_INVALID_WIDGET) return 0;
-    xui_widget_id *widget = lua_newuserdatauv(L, sizeof(*widget), 1);
-    *widget = id;
+    lua_widget *widget = lua_newuserdatauv(L, sizeof(*widget), 1);
+    *widget = (lua_widget){id, xui_layout_find_slot(window->layout, name) == id};
     luaL_setmetatable(L, widget_type);
     lua_pushvalue(L, 1);
     lua_setiuservalue(L, -2, 1);
     return 1;
 }
 
-static lua_window *widget_window(lua_State *L, xui_widget_id *id)
+static lua_window *widget_window(lua_State *L, lua_widget *widget)
 {
-    const xui_widget_id *widget = luaL_checkudata(L, 1, widget_type);
-    *id = *widget;
+    const lua_widget *handle = luaL_checkudata(L, 1, widget_type);
+    *widget = *handle;
     lua_getiuservalue(L, 1, 1);
     lua_window *window = luaL_checkudata(L, -1, window_type);
     lua_pop(L, 1);
@@ -223,11 +233,11 @@ static lua_window *widget_window(lua_State *L, xui_widget_id *id)
 
 static int widget_bounds(lua_State *L)
 {
-    xui_widget_id id;
-    lua_window *window = widget_window(L, &id);
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
     xui_rect rect;
-    if (!xui_get_bounds(window->ui, id, &rect)) return fail(L, "The widget has no bounds");
+    if (!xui_get_bounds(window->ui, widget.id, &rect)) return fail(L, "The widget has no bounds");
     lua_pushnumber(L, rect.x);
     lua_pushnumber(L, rect.y);
     lua_pushnumber(L, rect.width);
@@ -237,11 +247,11 @@ static int widget_bounds(lua_State *L)
 
 static int widget_set_visible(lua_State *L)
 {
-    xui_widget_id id;
-    lua_window *window = widget_window(L, &id);
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
     luaL_checktype(L, 2, LUA_TBOOLEAN);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
-    if (!xui_set_visible(window->ui, id, lua_toboolean(L, 2))) return fail(L, "Could not change widget visibility");
+    if (!xui_set_visible(window->ui, widget.id, lua_toboolean(L, 2))) return fail(L, "Could not change widget visibility");
     xui_lua_host_sync_edits(window->host);
     xui_lua_host_redraw(window->host);
     lua_pushboolean(L, true);
@@ -250,10 +260,10 @@ static int widget_set_visible(lua_State *L)
 
 static int widget_focus(lua_State *L)
 {
-    xui_widget_id id;
-    lua_window *window = widget_window(L, &id);
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
-    if (!xui_focus(window->ui, id)) return fail(L, "The widget cannot receive UI focus");
+    if (!xui_focus(window->ui, widget.id)) return fail(L, "The widget cannot receive UI focus");
     xui_lua_host_redraw(window->host);
     lua_pushboolean(L, true);
     return 1;
@@ -261,11 +271,11 @@ static int widget_focus(lua_State *L)
 
 static int widget_set_enabled(lua_State *L)
 {
-    xui_widget_id id;
-    lua_window *window = widget_window(L, &id);
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
     luaL_checktype(L, 2, LUA_TBOOLEAN);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
-    if (!xui_set_enabled(window->ui, id, lua_toboolean(L, 2))) return fail(L, "Could not change widget enabled state");
+    if (!xui_set_enabled(window->ui, widget.id, lua_toboolean(L, 2))) return fail(L, "Could not change widget enabled state");
     xui_lua_host_sync_edits(window->host);
     xui_lua_host_redraw(window->host);
     lua_pushboolean(L, true);
@@ -274,10 +284,64 @@ static int widget_set_enabled(lua_State *L)
 
 static int widget_is_enabled(lua_State *L)
 {
-    xui_widget_id id;
-    lua_window *window = widget_window(L, &id);
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
-    lua_pushboolean(L, xui_is_enabled(window->ui, id));
+    lua_pushboolean(L, xui_is_enabled(window->ui, widget.id));
+    return 1;
+}
+
+static int apply_tree_nodes(lua_State *L, lua_window *window, xui_widget_id widget, int index, bool refresh)
+{
+    luaL_checktype(L, index, LUA_TTABLE);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    const size_t count = lua_rawlen(L, index);
+    luaL_argcheck(L, count <= 65536, index, "too many tree nodes");
+    xui_tree_node *nodes = count ? lua_newuserdatauv(L, count * sizeof(*nodes), 0) : NULL;
+    // Keep the source nodes alive even if the caller supplied a weak table.
+    lua_createtable(L, (int)count, 0);
+    const int source = lua_gettop(L);
+    for (size_t i = 0; i < count; ++i) {
+        lua_rawgeti(L, index, (lua_Integer)i + 1);
+        luaL_argcheck(L, lua_istable(L, -1), index, "expected a tree node table");
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, source, (lua_Integer)i + 1);
+
+        lua_pushliteral(L, "id");
+        lua_rawget(L, -2);
+        luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, index, "expected a string node id");
+        nodes[i].id = c_string(L, -1);
+        lua_pop(L, 1);
+
+        lua_pushliteral(L, "label");
+        lua_rawget(L, -2);
+        luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, index, "expected a string node label");
+        nodes[i].label = c_string(L, -1);
+        lua_pop(L, 1);
+
+        lua_pushliteral(L, "depth");
+        lua_rawget(L, -2);
+        luaL_argcheck(L, lua_isnil(L, -1) || lua_isinteger(L, -1), index, "expected an integer node depth");
+        const lua_Integer depth = lua_tointeger(L, -1);
+        luaL_argcheck(L, depth >= 0 && depth <= (lua_Integer)i, index, "invalid node depth");
+        nodes[i].depth = (size_t)depth;
+        lua_pop(L, 1);
+
+        lua_pushliteral(L, "expanded");
+        lua_rawget(L, -2);
+        luaL_argcheck(L, lua_isnil(L, -1) || lua_isboolean(L, -1), index, "expected a boolean expanded value");
+        nodes[i].expanded = lua_toboolean(L, -1);
+        lua_pop(L, 2);
+    }
+
+    const char *selection, *label;
+    const bool changed = refresh
+        ? xui_tree_get_selection(window->ui, widget, &selection, &label) &&
+            xui_refresh_tree_nodes(window->ui, widget, nodes, count, selection)
+        : xui_set_tree_nodes(window->ui, widget, nodes, count, false);
+    if (!changed) return fail(L, "Could not set xui tree nodes");
+    xui_lua_host_redraw(window->host);
+    lua_pushboolean(L, true);
     return 1;
 }
 
@@ -285,68 +349,82 @@ static int set_tree_nodes(lua_State *L)
 {
     lua_window *window = get_window(L);
     const char *id = c_string(L, 2);
-    luaL_checktype(L, 3, LUA_TTABLE);
+    return apply_tree_nodes(L, window, xui_layout_find(window->layout, id), 3, false);
+}
+
+static int widget_set_nodes(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    return apply_tree_nodes(L, window, widget.id, 2, false);
+}
+
+static int widget_refresh_nodes(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    return apply_tree_nodes(L, window, widget.id, 2, true);
+}
+
+static int widget_get_selection(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
-    const xui_widget_id widget = xui_layout_find(window->layout, id);
-    const size_t count = lua_rawlen(L, 3);
-    luaL_argcheck(L, count <= 65536, 3, "too many tree nodes");
-    xui_tree_node *nodes = count ? lua_newuserdatauv(L, count * sizeof(*nodes), 0) : NULL;
-    // Keep the source nodes alive even if the caller supplied a weak table.
-    lua_createtable(L, (int)count, 0);
-    const int source = lua_gettop(L);
-    for (size_t i = 0; i < count; ++i) {
-        lua_rawgeti(L, 3, (lua_Integer)i + 1);
-        luaL_argcheck(L, lua_istable(L, -1), 3, "expected a tree node table");
-        lua_pushvalue(L, -1);
-        lua_rawseti(L, source, (lua_Integer)i + 1);
+    const char *id, *label;
+    if (!xui_tree_get_selection(window->ui, widget.id, &id, &label)) return fail(L, "The widget is not a tree");
+    if (!id) return 0;
+    lua_pushstring(L, id);
+    lua_pushstring(L, label);
+    return 2;
+}
 
-        lua_pushliteral(L, "id");
-        lua_rawget(L, -2);
-        luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, 3, "expected a string node id");
-        nodes[i].id = c_string(L, -1);
-        lua_pop(L, 1);
-
-        lua_pushliteral(L, "label");
-        lua_rawget(L, -2);
-        luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, 3, "expected a string node label");
-        nodes[i].label = c_string(L, -1);
-        lua_pop(L, 1);
-
-        lua_pushliteral(L, "depth");
-        lua_rawget(L, -2);
-        luaL_argcheck(L, lua_isnil(L, -1) || lua_isinteger(L, -1), 3, "expected an integer node depth");
-        const lua_Integer depth = lua_tointeger(L, -1);
-        luaL_argcheck(L, depth >= 0 && depth <= (lua_Integer)i, 3, "invalid node depth");
-        nodes[i].depth = (size_t)depth;
-        lua_pop(L, 1);
-
-        lua_pushliteral(L, "expanded");
-        lua_rawget(L, -2);
-        luaL_argcheck(L, lua_isnil(L, -1) || lua_isboolean(L, -1), 3, "expected a boolean expanded value");
-        nodes[i].expanded = lua_toboolean(L, -1);
-        lua_pop(L, 2);
-    }
-
-    if (!xui_set_tree_nodes(window->ui, widget, nodes, count, false))
-        return fail(L, "Could not set xui tree nodes");
+static int widget_set_selection(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    const char *id = lua_isnoneornil(L, 2) ? NULL : c_string(L, 2);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!xui_tree_set_selection(window->ui, widget.id, id)) return fail(L, "Could not select the xui tree node");
     xui_lua_host_redraw(window->host);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int attach_slot_edit(lua_State *L, lua_window *window, xui_widget_id slot, int text_index)
+{
+    static const char *const modes[] = {"single_line", "multiline", "read_only", NULL};
+    const char *text = lua_isnoneornil(L, text_index) ? "" : c_string(L, text_index);
+    const xui_lua_edit_mode mode = (xui_lua_edit_mode)luaL_checkoption(L, text_index + 1, "single_line", modes);
+    luaL_argcheck(L, mode != XUI_EDIT_SINGLE_LINE || !strpbrk(text, "\r\n"), text_index, "expected single-line text");
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (slot == XUI_INVALID_WIDGET || !xui_lua_host_attach_edit(window->host, slot, text, mode))
+        return fail(L, "Could not attach an edit to the xui slot");
     lua_pushboolean(L, true);
     return 1;
 }
 
 static int attach_edit(lua_State *L)
 {
-    static const char *const modes[] = {"single_line", "multiline", "read_only", NULL};
     lua_window *window = get_window(L);
     const char *id = c_string(L, 2);
-    const char *text = lua_isnoneornil(L, 3) ? "" : c_string(L, 3);
-    const xui_lua_edit_mode mode = (xui_lua_edit_mode)luaL_checkoption(L, 4, "single_line", modes);
-    luaL_argcheck(L, mode != XUI_EDIT_SINGLE_LINE || !strpbrk(text, "\r\n"), 3, "expected single-line text");
+    return attach_slot_edit(L, window, xui_layout_find_slot(window->layout, id), 3);
+}
+
+static int widget_attach_edit(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    return attach_slot_edit(L, window, widget.slot ? widget.id : XUI_INVALID_WIDGET, 2);
+}
+
+static int read_slot_edit(lua_State *L, lua_window *window, xui_widget_id slot)
+{
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
-    const xui_widget_id slot = xui_layout_find_slot(window->layout, id);
-    if (slot == XUI_INVALID_WIDGET || !xui_lua_host_attach_edit(window->host, slot, text, mode))
-        return fail(L, "Could not attach an edit to the xui slot");
-    lua_pushboolean(L, true);
+    char *text = slot == XUI_INVALID_WIDGET ? NULL : xui_lua_host_get_edit_text(window->host, slot);
+    if (!text) return fail(L, "Could not read the xui slot edit");
+    lua_pushstring(L, text);
+    free(text);
     return 1;
 }
 
@@ -354,12 +432,18 @@ static int get_edit_text(lua_State *L)
 {
     lua_window *window = get_window(L);
     const char *id = c_string(L, 2);
+    return read_slot_edit(L, window, xui_layout_find_slot(window->layout, id));
+}
+
+static int write_slot_edit(lua_State *L, lua_window *window, xui_widget_id slot, const char *text)
+{
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
-    const xui_widget_id slot = xui_layout_find_slot(window->layout, id);
-    char *text = slot == XUI_INVALID_WIDGET ? NULL : xui_lua_host_get_edit_text(window->host, slot);
-    if (!text) return fail(L, "Could not read the xui slot edit");
-    lua_pushstring(L, text);
-    free(text);
+    window->setting_edit = true;
+    const bool changed = slot != XUI_INVALID_WIDGET && xui_lua_host_set_edit_text(window->host, slot, text);
+    window->setting_edit = false;
+    if (!changed)
+        return fail(L, "Could not update the xui slot edit");
+    lua_pushboolean(L, true);
     return 1;
 }
 
@@ -368,13 +452,29 @@ static int set_edit_text(lua_State *L)
     lua_window *window = get_window(L);
     const char *id = c_string(L, 2);
     const char *text = c_string(L, 3);
+    return write_slot_edit(L, window, xui_layout_find_slot(window->layout, id), text);
+}
+
+static int widget_get_text(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    if (widget.slot) return read_slot_edit(L, window, widget.id);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
-    const xui_widget_id slot = xui_layout_find_slot(window->layout, id);
-    window->setting_edit = true;
-    const bool changed = slot != XUI_INVALID_WIDGET && xui_lua_host_set_edit_text(window->host, slot, text);
-    window->setting_edit = false;
-    if (!changed)
-        return fail(L, "Could not update the xui slot edit");
+    const char *text = xui_get_text(window->ui, widget.id);
+    if (!text) return fail(L, "The widget does not have text");
+    lua_pushstring(L, text);
+    return 1;
+}
+
+static int widget_set_text(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    const char *text = c_string(L, 2);
+    if (widget.slot) return write_slot_edit(L, window, widget.id, text);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!set_widget_text(window, widget.id, text)) return fail(L, "Could not set the widget text");
     lua_pushboolean(L, true);
     return 1;
 }
@@ -503,7 +603,10 @@ int luaopen_xui(lua_State *L)
     };
     static const luaL_Reg widget_methods[] = {
         {"bounds", widget_bounds}, {"set_visible", widget_set_visible}, {"focus", widget_focus},
-        {"set_enabled", widget_set_enabled}, {"is_enabled", widget_is_enabled}, {NULL, NULL},
+        {"set_enabled", widget_set_enabled}, {"is_enabled", widget_is_enabled},
+        {"get_text", widget_get_text}, {"set_text", widget_set_text}, {"attach_edit", widget_attach_edit},
+        {"set_nodes", widget_set_nodes}, {"refresh_nodes", widget_refresh_nodes},
+        {"get_selection", widget_get_selection}, {"set_selection", widget_set_selection}, {NULL, NULL},
     };
     static const luaL_Reg module[] = {{"open", open_window}, {NULL, NULL}};
     if (luaL_newmetatable(L, window_type)) {

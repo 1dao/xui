@@ -64,6 +64,11 @@ bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text)
     return true;
 }
 
+const char *xui_get_text(const xui_ui *ui, xui_widget_id id)
+{
+    return ui && id < ui->count ? ui->widgets[id].text : NULL;
+}
+
 bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color)
 {
     if (!ui || id >= ui->count) return false;

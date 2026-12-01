@@ -164,10 +164,23 @@ preserves any child that was explicitly disabled.
 Widget handles retain their owning Lua window and return an error once
 that window closes.
 
+`widget:get_text()` and `widget:set_text(text)` work on labels, buttons,
+and slots with an attached native edit. A slot handle can use
+`slot:attach_edit(initial_text, mode)` directly. The corresponding
+window methods remain available for callers that use string IDs.
+
 `window:set_tree_nodes(id, nodes)` replaces a tree's rows. Supply an array
 in preorder. Each row has string `id` and `label` fields, an optional
 integer `depth` (default 0) and an optional boolean `expanded` (default
 false).
+
+`tree:set_nodes(nodes)` accepts the same array and clears row selection.
+`tree:refresh_nodes(nodes)` preserves scroll and expansion for matching
+nodes and keeps the selected ID if it still exists.
+`tree:get_selection()` returns the selected row's ID and label, or nil.
+`tree:set_selection(id)` selects an existing row and
+`tree:set_selection(nil)` clears it. Programmatic selection does not
+scroll the tree or enqueue a `select` event.
 
 `window:attach_edit(slot_id, initial_text, mode)` attaches a native edit
 to a JSON `slot`. The default mode is `single_line`. Use `multiline` for
