@@ -173,14 +173,17 @@ static void emit_selection(void *context, const char *id, const char *label)
     binding->router.emit(binding->router.context, &event);
 }
 
-static bool bind_event(xui_ui *ui, xui_widget_id widget, xui_layout_event event, const xui_layout_events *router)
+static bool bind_event(xui_ui *ui, xui_widget_id widget, const char *id,
+    xui_layout_event event, const xui_layout_events *router)
 {
     if (!event.name) return true;
     const size_t bytes = strlen(event.name) + 1;
-    layout_event_binding *binding = malloc(sizeof(*binding) + bytes);
+    const size_t id_bytes = id ? strlen(id) + 1 : 0;
+    layout_event_binding *binding = malloc(sizeof(*binding) + bytes + id_bytes);
     if (!binding) return false;
     memcpy(binding->name, event.name, bytes);
     event.name = binding->name;
+    if (id_bytes) event.id = memcpy(binding->name + bytes, id, id_bytes);
     event.widget = widget;
     binding->event = event;
     binding->router = *router;
@@ -248,7 +251,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
 
     if (widget == XUI_INVALID_WIDGET || !remember_widget(layout, name, widget, slot))
         return fail(error, name, "could not create widget");
-    if (!bind_event(ui, widget, action, options->events))
+    if (!bind_event(ui, widget, name, action, options->events))
         return fail(error, name, "could not bind widget event");
     if (rules.edges) _xui_apply_layout_rules(ui, widget, rules);
     if (values[RADIUS]) xui_set_corner_radius(ui, widget, radius);

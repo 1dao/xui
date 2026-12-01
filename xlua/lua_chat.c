@@ -2,7 +2,7 @@
 #define LUA_BUILD_AS_DLL
 #endif
 #include "minilua.h"
-#include "win32_chat.h"
+#include "examples/win32_chat.h"
 
 static const char chat_type[] = "xui.chat";
 
@@ -136,7 +136,7 @@ static int receive(lua_State *L)
     return 1;
 }
 
-void xui_lua_register_chat(lua_State *L)
+static void register_chat(lua_State *L)
 {
     static const luaL_Reg methods[] = {
         {"step", step}, {"should_close", should_close}, {"close", close_chat},
@@ -160,7 +160,7 @@ void xui_lua_register_chat(lua_State *L)
 int luaopen_xui_native_chat(lua_State *L)
 {
     lua_newtable(L);
-    xui_lua_register_chat(L);
+    register_chat(L);
     return 1;
 }
 #endif

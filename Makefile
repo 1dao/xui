@@ -45,6 +45,14 @@ else
 endif
 
 OBJ_DIR := obj/$(PLATFORM)-$(BUILD_MODE)
+ifneq ($(strip $(LUA_INCLUDE_DIR)),)
+    BIN_DIR := $(BIN_DIR)/system
+    OBJ_DIR := $(OBJ_DIR)-system
+    LUA_HEADERS := -DXUI_USE_SYSTEM_LUA -I"$(LUA_INCLUDE_DIR)"
+else
+    LUA_HEADERS := -I"$(XNET_ROOT)/3rd"
+endif
+LUA_OBJ_DIR := $(OBJ_DIR)/xlua
 CORE_LIB := $(BIN_DIR)/libxui$(SUFFIX).a
 LAYOUT_LIB := $(BIN_DIR)/libxui_layout$(SUFFIX).a
 LAYOUT_OBJECTS := $(OBJ_DIR)/layout.o $(OBJ_DIR)/yyjson.o
@@ -67,10 +75,10 @@ ifeq ($(OS),Windows_NT)
     DEMO_WIN32_RESOURCE := $(OBJ_DIR)/win32_manifest.o
     EMBED_LIB := $(BIN_DIR)/libxui_embed$(SUFFIX).a
     LUA_MODULE := $(BIN_DIR)/lua$(SUFFIX)/xui.dll
-    LUA_OBJECTS := $(OBJ_DIR)/lua_xui.o $(OBJ_DIR)/lua_xui_win32.o
+    LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o $(LUA_OBJ_DIR)/lua_xui_win32.o
     LUA_WIN32_RESOURCE := $(OBJ_DIR)/lua_manifest.o
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(WIN32_OBJECTS)
-    OBJECTS += $(OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE)
+    OBJECTS += $(LUA_OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
@@ -84,7 +92,7 @@ ifeq ($(PLATFORM),macos)
     METAL_LIBS := -framework Foundation -framework CoreGraphics -framework CoreText -framework Metal
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX)
     LUA_MODULE := $(BIN_DIR)/lua$(SUFFIX)/xui.so
-    LUA_OBJECTS := $(OBJ_DIR)/lua_xui.o $(OBJ_DIR)/lua_xui_appkit.o
+    LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o $(LUA_OBJ_DIR)/lua_xui_appkit.o
     TARGETS += $(METAL_LIB) $(APPKIT_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/appkit.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(LUA_OBJECTS)
 endif
@@ -94,6 +102,9 @@ endif
 all: $(TARGETS)
 
 $(OBJ_DIR) $(BIN_DIR):
+	$(call mkdir_if_needed,$@)
+
+$(LUA_OBJ_DIR): | $(OBJ_DIR)
 	$(call mkdir_if_needed,$@)
 
 $(OBJ_DIR)/ui_c.o: ui.c Makefile | $(OBJ_DIR)
@@ -137,21 +148,21 @@ embed: $(EMBED_LIB) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(CHAT_
 
 lua: $(LUA_MODULE)
 
-$(OBJ_DIR)/lua_xui.o: lua_xui.c Makefile | $(OBJ_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_WINDOW_ONLY -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
+$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c Makefile | $(LUA_OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/lua_xui_win32.o: lua_xui_win32.c Makefile | $(OBJ_DIR)
+$(LUA_OBJ_DIR)/lua_xui_win32.o: xlua/lua_xui_win32.c Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/lua_chat.o: examples/lua_chat.c Makefile | $(OBJ_DIR)
+$(LUA_OBJ_DIR)/lua_chat.o: xlua/lua_chat.c Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
 
-$(EMBED_LIB): $(OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) Makefile | $(BIN_DIR)
+$(EMBED_LIB): $(LUA_OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) Makefile | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $(filter %.o,$^)
 
 $(LUA_MODULE): $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(LUA_IMPORT_LIB)
-	$(if $(LUA_IMPORT_LIB),,$(error Set LUA_IMPORT_LIB to the import library for the host xnet.exe))
+	$(if $(LUA_IMPORT_LIB),,$(error Set LUA_IMPORT_LIB to the import library for the selected Lua runtime))
 	$(call mkdir_if_needed,$(@D))
 	$(CC) $(LDFLAGS) -shared -static -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -ldwmapi -lole32 -luuid $(LDLIBS)
 
@@ -213,14 +224,13 @@ ifeq ($(PLATFORM),macos)
 .PHONY: lua
 lua: $(LUA_MODULE)
 
-$(OBJ_DIR)/lua_xui.o: lua_xui.c Makefile | $(OBJ_DIR)
-	@test -n "$(XNET_ROOT)" && test -f "$(XNET_ROOT)/3rd/minilua.h" || { echo "Set XNET_ROOT to the xnet2lua checkout used to build xnet."; exit 1; }
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
+$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c Makefile | $(LUA_OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/lua_xui_appkit.o: lua_xui_appkit.m Makefile | $(OBJ_DIR)
+$(LUA_OBJ_DIR)/lua_xui_appkit.o: xlua/lua_xui_appkit.m Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
-$(LUA_MODULE): $(LUA_OBJECTS) $(APPKIT_LIB) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB)
+$(LUA_MODULE): $(LUA_OBJECTS) $(APPKIT_LIB) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(LUA_IMPORT_LIB)
 	$(call mkdir_if_needed,$(@D))
 	$(CC) $(LDFLAGS) -bundle -undefined dynamic_lookup -o $@ $^ $(METAL_LIBS) -framework AppKit -framework MetalKit $(LDLIBS)
 
@@ -257,6 +267,7 @@ clean:
 	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(LUA_MODULE) $(EMBED_LIB) $(OBJECTS) $(OBJECTS:.o=.d))
 ifneq ($(LUA_MODULE),)
 	@$(call remove_empty_dir,$(dir $(LUA_MODULE)))
+	@$(call remove_empty_dir,$(LUA_OBJ_DIR))
 endif
 	@$(call remove_empty_dir,$(OBJ_DIR))
 	@$(call remove_empty_dir,$(BIN_DIR))

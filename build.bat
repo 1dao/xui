@@ -103,11 +103,10 @@ if "%BUILD_LUA%"=="1" (
         echo [ERROR] Set XNET_ROOT to the built xnet2lua checkout with the Lua import library.
         goto failed
     )
-    cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /I"%XNET_ROOT%\3rd" /c lua_xui.c /Fo"%OBJDIR%\lua_xui.obj" || goto failed
-    cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c lua_xui_win32.c /Fo"%OBJDIR%\lua_xui_win32.obj" || goto failed
-    cl /nologo /std:c11 /utf-8 /W3 %FLAGS% /I"%XNET_ROOT%\3rd" /c examples\lua_chat.c /Fo"%OBJDIR%\lua_chat.obj" || goto failed
+    cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /I"%XNET_ROOT%\3rd" /c xlua\lua_xui.c /Fo"%OBJDIR%\lua_xui.obj" || goto failed
+    cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c xlua\lua_xui_win32.c /Fo"%OBJDIR%\lua_xui_win32.obj" || goto failed
     if not exist "bin\lua%SUFFIX%\" mkdir "bin\lua%SUFFIX%" || goto failed
-    link /nologo /DLL /INCREMENTAL:NO /OUT:"bin\lua%SUFFIX%\xui.dll" "%OBJDIR%\lua_xui.obj" "%OBJDIR%\lua_xui_win32.obj" "%OBJDIR%\lua_chat.obj" "%OBJDIR%\win32_tests.obj" "%OBJDIR%\win32_host.obj" "%OBJDIR%\win32_controls.obj" "%OBJDIR%\win32_settings.obj" "%OBJDIR%\win32_workspace.obj" "%OBJDIR%\win32_inspector.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" "%XNET_ROOT%\bin\xnet.lib" %WIN32_LIBS% || goto failed
+    link /nologo /DLL /INCREMENTAL:NO /OUT:"bin\lua%SUFFIX%\xui.dll" "%OBJDIR%\lua_xui.obj" "%OBJDIR%\lua_xui_win32.obj" "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" "%XNET_ROOT%\bin\xnet.lib" %WIN32_LIBS% || goto failed
 )
 link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32_tests.obj" "%OBJDIR%\win32_host.obj" "%OBJDIR%\win32_controls.obj" "%OBJDIR%\win32_settings.obj" "%OBJDIR%\win32_workspace.obj" "%OBJDIR%\win32_inspector.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" %WIN32_LIBS% || goto failed
 copy /Y "examples\chat.layout.json" "bin\chat.layout.json" >nul || goto failed

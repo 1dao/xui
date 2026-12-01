@@ -494,15 +494,18 @@ static void record_layout_event(void *context, const xui_layout_event *event)
     event_fixture *test = context;
     CHECK(strcmp(event->name, "shared.open") == 0);
     if (event->type == XUI_ACTION_SELECT) {
+        CHECK(event->id && strcmp(event->id, "tree") == 0);
         CHECK(event->source == XUI_ACTION_LUA && event->widget == test->tree);
         CHECK(strcmp(event->node_id, "first") == 0 && strcmp(event->node_label, "第一行") == 0);
         ++test->selections;
     } else {
         CHECK(event->node_id == NULL && event->node_label == NULL);
         if (event->source == XUI_ACTION_C) {
+            CHECK(event->id && strcmp(event->id, "native") == 0);
             CHECK(event->widget == test->native_button);
             ++test->native_clicks;
         } else {
+            CHECK(event->id && strcmp(event->id, "default") == 0);
             CHECK(event->source == XUI_ACTION_DEFAULT && event->widget == test->default_button);
             ++test->default_clicks;
         }

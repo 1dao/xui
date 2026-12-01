@@ -49,6 +49,13 @@ static bool sync_edit(xui_lua_host *window, HWND edit, UINT dpi)
     return xui_win32_sync_slot(edit, window->ui, (xui_widget_id)GetDlgCtrlID(edit), dpi);
 }
 
+void xui_lua_host_sync_edits(xui_lua_host *window)
+{
+    const UINT dpi = GetDpiForWindow(window->hwnd);
+    for (HWND edit = GetWindow(window->hwnd, GW_CHILD); edit; edit = GetWindow(edit, GW_HWNDNEXT))
+        sync_edit(window, edit, dpi);
+}
+
 static void resize_layout(xui_lua_host *window)
 {
     xui_d3d11_viewport viewport;
@@ -64,8 +71,7 @@ static void resize_layout(xui_lua_host *window)
             window->edit_font_dpi = viewport.dpi;
         }
     }
-    for (HWND edit = GetWindow(window->hwnd, GW_CHILD); edit; edit = GetWindow(edit, GW_HWNDNEXT))
-        sync_edit(window, edit, viewport.dpi);
+    xui_lua_host_sync_edits(window);
     if (previous_font) DeleteObject(previous_font);
 }
 
@@ -187,9 +193,14 @@ void xui_lua_host_redraw(xui_lua_host *window)
     if (window->hwnd) InvalidateRect(window->hwnd, NULL, FALSE);
 }
 
-bool xui_lua_host_step(xui_lua_host *window, char *error, size_t capacity)
+bool xui_lua_host_step(xui_lua_host *window, int wait_ms, char *error, size_t capacity)
 {
     if (window->hwnd) {
+        if (wait_ms > 0 && MsgWaitForMultipleObjectsEx(0, NULL, (DWORD)wait_ms,
+            QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED) {
+            snprintf(error, capacity, "Could not wait for xui messages (%lu)", (unsigned long)GetLastError());
+            return false;
+        }
         const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
         xui_win32_step_messages(window->hwnd, NULL, NULL, NULL);
         leave_dpi_context(previous);

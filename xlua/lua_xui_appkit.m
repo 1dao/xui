@@ -17,6 +17,7 @@
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, assign) xui_metal_renderer *renderer;
 @property(nonatomic, assign) BOOL closed;
+- (void)syncEdits;
 @end
 
 @implementation XUILuaWindow
@@ -37,6 +38,11 @@
 {
     const NSSize size = self.canvas.bounds.size;
     xui_resize(self.canvas.ui, size.width, size.height);
+    [self syncEdits];
+}
+
+- (void)syncEdits
+{
     for (NSView *view in self.canvas.subviews) {
         if ([view isKindOfClass:NSTextField.class] || [view isKindOfClass:XUILuaTextArea.class])
             xui_appkit_sync_slot(view, self.canvas.ui, (xui_widget_id)view.tag);
@@ -134,7 +140,7 @@ bool xui_lua_host_closed(const xui_lua_host *host)
     return !host || native_window(host).closed;
 }
 
-bool xui_lua_host_step(xui_lua_host *host, char *error, size_t capacity)
+bool xui_lua_host_step(xui_lua_host *host, int wait_ms, char *error, size_t capacity)
 {
     if (!NSThread.isMainThread) {
         snprintf(error, capacity, "xui must run on the AppKit main thread");
@@ -143,11 +149,13 @@ bool xui_lua_host_step(xui_lua_host *host, char *error, size_t capacity)
     if (xui_lua_host_closed(host)) return true;
     @autoreleasepool {
         NSApplication *app = NSApp;
+        NSDate *deadline = wait_ms > 0 ? [NSDate dateWithTimeIntervalSinceNow:wait_ms / 1000.0] : NSDate.distantPast;
         for (unsigned i = 0; i < 256; ++i) {
-            NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast
+            NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny untilDate:deadline
                 inMode:NSDefaultRunLoopMode dequeue:YES];
             if (!event) break;
             [app sendEvent:event];
+            deadline = NSDate.distantPast;
         }
         [app updateWindows];
         if (!xui_lua_host_closed(host)) [native_window(host).window displayIfNeeded];
@@ -158,6 +166,11 @@ bool xui_lua_host_step(xui_lua_host *host, char *error, size_t capacity)
 void xui_lua_host_redraw(xui_lua_host *host)
 {
     [native_window(host).canvas setNeedsDisplay:YES];
+}
+
+void xui_lua_host_sync_edits(xui_lua_host *host)
+{
+    [native_window(host) syncEdits];
 }
 
 bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char *text, xui_lua_edit_mode mode)

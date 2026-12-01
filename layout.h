@@ -25,6 +25,7 @@ typedef struct {
     xui_widget_id widget;
     const char *node_id;
     const char *node_label;
+    const char *id; /* Declared widget ID, when present. */
 } xui_layout_event;
 
 typedef struct {

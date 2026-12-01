@@ -1,7 +1,12 @@
+#if defined(XUI_USE_SYSTEM_LUA)
+#include "lua.h"
+#include "lauxlib.h"
+#else
 #ifdef _WIN32
 #define LUA_BUILD_AS_DLL
 #endif
 #include "minilua.h"
+#endif
 
 #include "layout.h"
 #include "lua_xui_host.h"
@@ -10,6 +15,7 @@
 #include <string.h>
 
 static const char window_type[] = "xui.window";
+static const char widget_type[] = "xui.widget";
 
 typedef struct queued_event {
     struct queued_event *next;
@@ -87,13 +93,17 @@ static void enqueue_event(void *context, const xui_layout_event *data)
     const size_t name_size = strlen(data->name) + 1;
     const size_t id_size = data->node_id ? strlen(data->node_id) + 1 : 0;
     const size_t label_size = data->node_label ? strlen(data->node_label) + 1 : 0;
-    queued_event *event = window->count < 4096 ? malloc(sizeof(*event) + name_size + id_size + label_size) : NULL;
+    const size_t widget_id_size = data->id ? strlen(data->id) + 1 : 0;
+    queued_event *event = window->count < 4096
+        ? malloc(sizeof(*event) + name_size + id_size + label_size + widget_id_size) : NULL;
     if (!event) { window->queue_failed = true; return; }
     event->next = NULL;
     event->data = *data;
     event->data.name = memcpy(event->strings, data->name, name_size);
     if (id_size) event->data.node_id = memcpy(event->strings + name_size, data->node_id, id_size);
     if (label_size) event->data.node_label = memcpy(event->strings + name_size + id_size, data->node_label, label_size);
+    if (widget_id_size) event->data.id = memcpy(event->strings + name_size + id_size + label_size,
+        data->id, widget_id_size);
     if (window->last) window->last->next = event;
     else window->first = event;
     window->last = event;
@@ -125,6 +135,69 @@ static int set_text(lua_State *L)
     const bool changed = window->layout && xui_set_text(window->ui, xui_layout_find(window->layout, id), text);
     if (changed) xui_lua_host_redraw(window->host);
     lua_pushboolean(L, changed);
+    return 1;
+}
+
+static int find_widget(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    const char *name = c_string(L, 2);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    const xui_widget_id id = xui_layout_find(window->layout, name);
+    if (id == XUI_INVALID_WIDGET) return 0;
+    xui_widget_id *widget = lua_newuserdatauv(L, sizeof(*widget), 1);
+    *widget = id;
+    luaL_setmetatable(L, widget_type);
+    lua_pushvalue(L, 1);
+    lua_setiuservalue(L, -2, 1);
+    return 1;
+}
+
+static lua_window *widget_window(lua_State *L, xui_widget_id *id)
+{
+    const xui_widget_id *widget = luaL_checkudata(L, 1, widget_type);
+    *id = *widget;
+    lua_getiuservalue(L, 1, 1);
+    lua_window *window = luaL_checkudata(L, -1, window_type);
+    lua_pop(L, 1);
+    return window;
+}
+
+static int widget_bounds(lua_State *L)
+{
+    xui_widget_id id;
+    lua_window *window = widget_window(L, &id);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    xui_rect rect;
+    if (!xui_get_bounds(window->ui, id, &rect)) return fail(L, "The widget has no bounds");
+    lua_pushnumber(L, rect.x);
+    lua_pushnumber(L, rect.y);
+    lua_pushnumber(L, rect.width);
+    lua_pushnumber(L, rect.height);
+    return 4;
+}
+
+static int widget_set_visible(lua_State *L)
+{
+    xui_widget_id id;
+    lua_window *window = widget_window(L, &id);
+    luaL_checktype(L, 2, LUA_TBOOLEAN);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!xui_set_visible(window->ui, id, lua_toboolean(L, 2))) return fail(L, "Could not change widget visibility");
+    xui_lua_host_sync_edits(window->host);
+    xui_lua_host_redraw(window->host);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int widget_focus(lua_State *L)
+{
+    xui_widget_id id;
+    lua_window *window = widget_window(L, &id);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!xui_focus(window->ui, id)) return fail(L, "The widget cannot receive UI focus");
+    xui_lua_host_redraw(window->host);
+    lua_pushboolean(L, true);
     return 1;
 }
 
@@ -226,8 +299,13 @@ static int set_edit_text(lua_State *L)
 static int step(lua_State *L)
 {
     lua_window *window = get_window(L);
+    const lua_Integer timeout_ms = luaL_optinteger(L, 2, 0);
+    luaL_argcheck(L, timeout_ms >= 0 && timeout_ms <= 2147483647, 2, "invalid timeout");
     char error[160];
-    if (window->host && !xui_lua_host_step(window->host, error, sizeof(error))) return fail(L, error);
+    if (window->queue_failed) return fail(L, "Could not enqueue the xui event");
+    /* Return to Lua immediately when there are already events to consume. */
+    const int wait_ms = window->first ? 0 : (int)timeout_ms;
+    if (window->host && !xui_lua_host_step(window->host, wait_ms, error, sizeof(error))) return fail(L, error);
     if (window->queue_failed) return fail(L, "Could not enqueue the xui event");
     lua_pushboolean(L, true);
     return 1;
@@ -239,11 +317,15 @@ static int poll_event(lua_State *L)
     queued_event *event = window->first;
     if (!event) return 0;
     const xui_layout_event *data = &event->data;
-    lua_createtable(L, 0, 5);
+    lua_createtable(L, 0, 6);
     lua_pushstring(L, data->type == XUI_ACTION_CLICK ? "click" : "select");
     lua_setfield(L, -2, "type");
     lua_pushinteger(L, (lua_Integer)data->widget);
     lua_setfield(L, -2, "widget");
+    if (data->id) {
+        lua_pushstring(L, data->id);
+        lua_setfield(L, -2, "id");
+    }
     lua_pushstring(L, data->name);
     lua_setfield(L, -2, "action");
     if (data->type == XUI_ACTION_SELECT) {
@@ -271,9 +353,6 @@ static int close_window(lua_State *L)
     return 0;
 }
 
-#if defined(_WIN32) && !defined(XUI_LUA_WINDOW_ONLY)
-void xui_lua_register_chat(lua_State *L);
-#endif
 #ifdef _WIN32
 __declspec(dllexport)
 #endif
@@ -281,9 +360,12 @@ int luaopen_xui(lua_State *L)
 {
     static const luaL_Reg methods[] = {
         {"step", step}, {"should_close", should_close}, {"close", close_window},
-        {"load_layout", load_layout}, {"set_text", set_text}, {"poll_event", poll_event},
+        {"load_layout", load_layout}, {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
         {"set_edit_text", set_edit_text}, {NULL, NULL},
+    };
+    static const luaL_Reg widget_methods[] = {
+        {"bounds", widget_bounds}, {"set_visible", widget_set_visible}, {"focus", widget_focus}, {NULL, NULL},
     };
     static const luaL_Reg module[] = {{"open", open_window}, {NULL, NULL}};
     if (luaL_newmetatable(L, window_type)) {
@@ -295,9 +377,11 @@ int luaopen_xui(lua_State *L)
         lua_setfield(L, -2, "__index");
     }
     lua_pop(L, 1);
+    if (luaL_newmetatable(L, widget_type)) {
+        luaL_newlib(L, widget_methods);
+        lua_setfield(L, -2, "__index");
+    }
+    lua_pop(L, 1);
     luaL_newlib(L, module);
-#if defined(_WIN32) && !defined(XUI_LUA_WINDOW_ONLY)
-    xui_lua_register_chat(L);
-#endif
     return 1;
 }

@@ -9,8 +9,9 @@ typedef struct xui_lua_host xui_lua_host;
 xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title);
 void xui_lua_host_destroy(xui_lua_host *host);
 bool xui_lua_host_closed(const xui_lua_host *host);
-bool xui_lua_host_step(xui_lua_host *host, char *error, size_t capacity);
+bool xui_lua_host_step(xui_lua_host *host, int wait_ms, char *error, size_t capacity);
 void xui_lua_host_redraw(xui_lua_host *host);
+void xui_lua_host_sync_edits(xui_lua_host *host);
 typedef enum { XUI_EDIT_SINGLE_LINE, XUI_EDIT_MULTILINE, XUI_EDIT_READ_ONLY } xui_lua_edit_mode;
 bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char *text, xui_lua_edit_mode mode);
 /* Returns a malloc-owned UTF-8 string, or NULL on failure. */

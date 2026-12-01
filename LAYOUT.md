@@ -98,6 +98,11 @@ or `xui_set_tree_callback` as before.
 
 ## Using xui from Lua on Windows and macOS
 
+The native Lua bindings and their platform adapters are in `xlua/`.
+The `xui` module uses the caller's UI thread and does not start a UI
+thread or require an xnet event loop. Create, drive, and close the window
+on the same thread. AppKit requires the process main thread.
+
 Set `XNET_ROOT` to the xnet2lua checkout used to build your embedded minilua
 runtime. On Windows, run `build.bat release lua` to create
 `bin/lua/xui.dll`. Use the `xnet.exe` that supplied `bin/xnet.lib`.
@@ -107,20 +112,42 @@ On macOS, run `make lua XNET_ROOT=/path/to/xnet2lua` to create
 `bin/lua/xui.so`. The module resolves Lua symbols from the running `xnet`
 and uses AppKit on the main thread in a graphical session.
 
+To build for a standard Lua 5.4 or 5.5 interpreter, set `LUA_INCLUDE_DIR`
+to its headers instead of setting `XNET_ROOT`. On Windows also set
+`LUA_IMPORT_LIB` to the matching Lua DLL import library. The Makefile
+writes this variant to `bin/mingw/system/lua/xui.dll` on Windows and
+`bin/system/lua/xui.so` on macOS. On macOS, set `LUA_IMPORT_LIB` to
+the matching shared Lua library when that runtime requires explicit linking.
+Put the module directory on `package.cpath` and run
+`lua examples/window_standalone.lua` with the matching interpreter.
+
 Run `examples/window.lua` from the xui root with the matching `xnet`
 runtime. The example loads the platform's module from `bin/lua`.
 Set `XUI_LUA_MODULE_DIR` for a different build path such as `bin/lua_debug`.
 Set `XUI_LUA_SELF_TEST=1` to exercise the example's API assertions and exit.
 
 Call `xui.open(width, height, title)` on the thread that will drive the
-window. Load a JSON layout with `window:load_layout(json)`, call
-`window:step()` each tick, and drain `window:poll_event()` until it returns
-nil. Click and selection events include `type`, `action`, and `widget`.
+window. Load a JSON layout with `window:load_layout(json)`, call the
+nonblocking `window:step()` each tick, and drain `window:poll_event()` until
+it returns nil. A standalone UI loop can use `window:step(timeout_ms)`
+to wait for window activity or the timeout when the Lua event queue is
+empty. A host that also drives network I/O should call `window:step()`
+and leave waiting to its own loop. The optional wait covers platform UI
+events only. Click and selection events include `type`, `action`, and
+`widget`, plus the string `id` if the widget declares one.
 Selections also include `node_id` and `node_label`. Use
 `window:set_text(id, text)` with the layout's string ID and check
 `window:should_close()` before shutting down. `window:close()` releases
 the native window and may be called more than once. Open, layout, and
 rendering errors return `nil` and an error string.
+
+`window:find(id)` returns a widget handle or nil for an unknown ID.
+`widget:bounds()` returns window-relative logical `x, y, width, height`.
+`widget:set_visible(visible)` also updates native editors attached to
+slots in that subtree. `widget:focus()` sets keyboard focus in the xui
+widget tree for focusable controls such as buttons and trees.
+Widget handles retain their owning Lua window and return an error once
+that window closes.
 
 `window:set_tree_nodes(id, nodes)` replaces a tree's rows. Supply an array
 in preorder. Each row has string `id` and `label` fields, an optional
@@ -135,12 +162,10 @@ The control follows the slot on resize.
 `window:set_edit_text(slot_id, text)` replaces it. A slot can have one edit.
 These methods and `set_tree_nodes` return `nil` and an error string when an
 operation fails. Invalid argument types raise Lua errors.
-`xui.open_chat()` is specific to the Win32 chat host.
-
-On Windows, `mingw32-make embed XNET_ROOT=../core` builds libraries for
+On Windows, `mingw32-make embed XNET_ROOT=../core` separately builds libraries for
 embedding the native C chat example. A host using the same minilua can
 register `luaopen_xui_native_chat` in its main Lua state's
-`package.preload` to expose `open_chat`.
+`package.preload.xui_native_chat` to expose `open_chat`.
 
 ```text
 ┌──────────────── Title bar and tabs ────────────────┐
