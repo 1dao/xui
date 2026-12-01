@@ -4,6 +4,7 @@
 #include "utils.h"
 #include "win32.h"
 
+#include <commctrl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +21,66 @@ struct xui_lua_host {
     HRESULT render_status;
     HFONT edit_font;
     UINT edit_font_dpi;
+    xui_lua_edit_event edit_event;
+    void *edit_context;
 };
+
+typedef struct {
+    xui_lua_host *window;
+    xui_lua_edit_mode mode;
+    bool composing;
+    wchar_t *composition_start;
+} lua_edit;
+
+static void report_edit(const lua_edit *state, HWND edit, bool submit)
+{
+    state->window->edit_event(state->window->edit_context, (xui_widget_id)GetDlgCtrlID(edit), submit);
+}
+
+static LRESULT CALLBACK edit_proc(HWND edit, UINT message, WPARAM wparam, LPARAM lparam,
+    UINT_PTR id, DWORD_PTR context)
+{
+    lua_edit *state = (lua_edit *)context;
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(edit, edit_proc, id);
+        free(state->composition_start);
+        free(state);
+        return DefSubclassProc(edit, message, wparam, lparam);
+    }
+    if (message == WM_IME_STARTCOMPOSITION && !state->composing) {
+        state->composing = true;
+        state->composition_start = xui_win32_read_control_text(edit);
+    }
+    const LRESULT result = DefSubclassProc(edit, message, wparam, lparam);
+    if ((message == WM_IME_ENDCOMPOSITION || message == WM_KILLFOCUS) && state->composing) {
+        state->composing = false;
+        wchar_t *text = xui_win32_read_control_text(edit);
+        if (text && (!state->composition_start || wcscmp(text, state->composition_start) != 0))
+            report_edit(state, edit, false);
+        free(text);
+        free(state->composition_start);
+        state->composition_start = NULL;
+    }
+    return result;
+}
+
+static const lua_edit *edit_state(HWND edit)
+{
+    DWORD_PTR state;
+    return edit && GetWindowSubclass(edit, edit_proc, 0, &state) ? (lua_edit *)state : NULL;
+}
+
+static bool edit_submit(void *context, const MSG *message)
+{
+    (void)context;
+    if (message->message != WM_KEYDOWN || message->wParam != VK_RETURN) return false;
+    const lua_edit *state = edit_state(message->hwnd);
+    if (!state || state->mode != XUI_EDIT_SINGLE_LINE || state->composing ||
+        GetFocus() != message->hwnd || !IsWindowEnabled(message->hwnd) ||
+        ((GetKeyState(VK_SHIFT) | GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU)) & 0x8000)) return false;
+    if (!(message->lParam & (1L << 30))) report_edit(state, message->hwnd, true);
+    return true;
+}
 
 static DPI_AWARENESS_CONTEXT enter_dpi_context(void)
 {
@@ -46,7 +106,9 @@ static bool sync_edit(xui_lua_host *window, HWND edit, UINT dpi)
         SendMessageW(edit, WM_SETFONT, (WPARAM)window->edit_font, TRUE);
     const int margin = MulDiv(8, dpi, 96);
     SendMessageW(edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(margin, margin));
-    return xui_win32_sync_slot(edit, window->ui, (xui_widget_id)GetDlgCtrlID(edit), dpi);
+    const xui_widget_id slot = (xui_widget_id)GetDlgCtrlID(edit);
+    EnableWindow(edit, xui_is_enabled(window->ui, slot));
+    return xui_win32_sync_slot(edit, window->ui, slot, dpi);
 }
 
 void xui_lua_host_sync_edits(xui_lua_host *window)
@@ -89,6 +151,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     if (xui_win32_input_message(window->input, hwnd, message, wparam, lparam, false,
         dispatch_input, window, &result)) return result;
     switch (message) {
+    case WM_COMMAND: {
+        const HWND edit = (HWND)lparam;
+        const lua_edit *state = HIWORD(wparam) == EN_CHANGE ? edit_state(edit) : NULL;
+        if (state && state->mode != XUI_EDIT_READ_ONLY && !state->composing) report_edit(state, edit, false);
+        break;
+    }
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC: {
         const HDC dc = (HDC)wparam;
@@ -163,13 +231,16 @@ static HWND create_window(xui_lua_host *window, int width, int height, const wch
     return hwnd;
 }
 
-xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title)
+xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
+    xui_lua_edit_event edit_event, void *context)
 {
     wchar_t *wide_title = xui_utf8_to_utf16_alloc(title, strlen(title));
     if (!wide_title) return NULL;
     xui_lua_host *window = calloc(1, sizeof(*window));
     if (!window) { free(wide_title); return NULL; }
     window->ui = ui;
+    window->edit_event = edit_event;
+    window->edit_context = context;
     window->input = xui_win32_input_create();
     /* DXGI sizes and child window positions must use the same physical pixels. */
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
@@ -202,7 +273,7 @@ bool xui_lua_host_step(xui_lua_host *window, int wait_ms, char *error, size_t ca
             return false;
         }
         const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
-        xui_win32_step_messages(window->hwnd, NULL, NULL, NULL);
+        xui_win32_step_messages(window->hwnd, NULL, edit_submit, NULL);
         leave_dpi_context(previous);
     }
     if (SUCCEEDED(window->render_status)) return true;
@@ -245,10 +316,15 @@ bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const ch
     HWND edit = CreateWindowExW(0, L"EDIT", wide, style,
         0, 0, 0, 0, window->hwnd, (HMENU)(INT_PTR)slot, window->instance, NULL);
     free(wide);
-    if (!edit) {
+    lua_edit *state = edit ? calloc(1, sizeof(*state)) : NULL;
+    if (!state || !SetWindowSubclass(edit, edit_proc, 0, (DWORD_PTR)state)) {
+        free(state);
+        if (edit) DestroyWindow(edit);
         leave_dpi_context(previous);
         return false;
     }
+    state->window = window;
+    state->mode = mode;
     if (mode != XUI_EDIT_SINGLE_LINE) SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
     const bool attached = sync_edit(window, edit, GetDpiForWindow(window->hwnd));
     if (!attached) DestroyWindow(edit);

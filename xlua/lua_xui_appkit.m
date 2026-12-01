@@ -6,17 +6,25 @@
 
 @interface XUILuaTextArea : NSScrollView
 @property(nonatomic, assign) NSInteger tag;
+@property(nonatomic, assign) BOOL readOnly;
+@property(nonatomic, assign) BOOL inputDisabled;
 @end
 
 @implementation XUILuaTextArea
+- (NSView *)hitTest:(NSPoint)point
+{
+    return self.inputDisabled ? nil : [super hitTest:point];
+}
 @end
 
-@interface XUILuaWindow : NSObject <NSWindowDelegate, MTKViewDelegate>
+@interface XUILuaWindow : NSObject <NSWindowDelegate, MTKViewDelegate, NSTextFieldDelegate, NSTextViewDelegate>
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) XUIAppKitMetalView *canvas;
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, assign) xui_metal_renderer *renderer;
 @property(nonatomic, assign) BOOL closed;
+@property(nonatomic, assign) xui_lua_edit_event editEvent;
+@property(nonatomic, assign) void *editContext;
 - (void)syncEdits;
 @end
 
@@ -44,9 +52,50 @@
 - (void)syncEdits
 {
     for (NSView *view in self.canvas.subviews) {
-        if ([view isKindOfClass:NSTextField.class] || [view isKindOfClass:XUILuaTextArea.class])
-            xui_appkit_sync_slot(view, self.canvas.ui, (xui_widget_id)view.tag);
+        if (![view isKindOfClass:NSTextField.class] && ![view isKindOfClass:XUILuaTextArea.class]) continue;
+        const xui_widget_id slot = (xui_widget_id)view.tag;
+        const BOOL enabled = xui_is_enabled(self.canvas.ui, slot);
+        if ([view isKindOfClass:NSTextField.class]) {
+            NSTextField *edit = (NSTextField *)view;
+            if (!enabled && edit.currentEditor) [self.window makeFirstResponder:nil];
+            edit.enabled = enabled;
+        } else {
+            XUILuaTextArea *area = (XUILuaTextArea *)view;
+            NSTextView *edit = (NSTextView *)area.documentView;
+            if (!enabled && self.window.firstResponder == edit) [self.window makeFirstResponder:nil];
+            area.inputDisabled = !enabled;
+            edit.editable = enabled && !area.readOnly;
+            edit.selectable = enabled;
+        }
+        xui_appkit_sync_slot(view, self.canvas.ui, slot);
     }
+}
+
+- (void)controlTextDidChange:(NSNotification *)notification
+{
+    NSTextField *edit = notification.object;
+    NSTextView *editor = (NSTextView *)edit.currentEditor;
+    if (edit.enabled && !editor.hasMarkedText)
+        self.editEvent(self.editContext, (xui_widget_id)edit.tag, false);
+}
+
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)editor doCommandBySelector:(SEL)command
+{
+    if (command != @selector(insertNewline:) || editor.hasMarkedText || !control.enabled) return NO;
+    NSEvent *event = NSApp.currentEvent;
+    if (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagControl |
+        NSEventModifierFlagOption | NSEventModifierFlagCommand)) return NO;
+    if (!(event.type == NSEventTypeKeyDown && event.isARepeat))
+        self.editEvent(self.editContext, (xui_widget_id)control.tag, true);
+    return YES;
+}
+
+- (void)textDidChange:(NSNotification *)notification
+{
+    NSTextView *editor = notification.object;
+    XUILuaTextArea *area = (XUILuaTextArea *)editor.enclosingScrollView;
+    if (area && editor.editable && !editor.hasMarkedText)
+        self.editEvent(self.editContext, (xui_widget_id)area.tag, false);
 }
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size
@@ -75,7 +124,8 @@ static XUILuaWindow *native_window(const xui_lua_host *host)
     return (__bridge XUILuaWindow *)host;
 }
 
-xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title)
+xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
+    xui_lua_edit_event edit_event, void *context)
 {
     if (!NSThread.isMainThread) return NULL;
     @autoreleasepool {
@@ -93,6 +143,8 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
         }
 
         XUILuaWindow *host = [[XUILuaWindow alloc] init];
+        host.editEvent = edit_event;
+        host.editContext = context;
         host.queue = [device newCommandQueue];
         host.renderer = xui_metal_create((__bridge void *)device);
         if (!host.queue || !host.renderer) return NULL;
@@ -185,10 +237,12 @@ bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char
             NSTextField *edit = [NSTextField textFieldWithString:value];
             edit.tag = (NSInteger)slot;
             edit.usesSingleLineMode = YES;
+            edit.delegate = window;
             control = edit;
         } else {
             XUILuaTextArea *scroll = [[XUILuaTextArea alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
             scroll.tag = (NSInteger)slot;
+            scroll.readOnly = mode == XUI_EDIT_READ_ONLY;
             scroll.hasVerticalScroller = YES;
             scroll.borderType = NSBezelBorder;
             NSTextView *edit = [[NSTextView alloc] initWithFrame:scroll.contentView.bounds];
@@ -199,11 +253,12 @@ bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char
             edit.textContainer.widthTracksTextView = YES;
             edit.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];
             edit.string = value;
+            edit.delegate = window;
             scroll.documentView = edit;
             control = scroll;
         }
         [window.canvas addSubview:control];
-        xui_appkit_sync_slot(control, window.canvas.ui, slot);
+        [window syncEdits];
         return true;
     }
 }

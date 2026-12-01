@@ -52,6 +52,7 @@ typedef struct {
     bool show_folders;
     bool focus_disabled;
     bool hidden;
+    bool disabled;
     xui_click_fn click;
     xui_select_fn select;
     void *context;

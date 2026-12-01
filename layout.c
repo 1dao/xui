@@ -336,6 +336,15 @@ xui_widget_id xui_layout_find(const xui_layout *layout, const char *id)
     return entry ? entry->widget : XUI_INVALID_WIDGET;
 }
 
+const char *xui_layout_widget_name(const xui_layout *layout, xui_widget_id widget)
+{
+    if (!layout) return NULL;
+    for (size_t i = 0; i < layout->count; ++i) {
+        if (layout->entries[i].widget == widget) return layout->entries[i].name;
+    }
+    return NULL;
+}
+
 xui_widget_id xui_layout_find_slot(const xui_layout *layout, const char *id)
 {
     const layout_entry *entry = find_entry(layout, id);

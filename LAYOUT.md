@@ -146,6 +146,10 @@ rendering errors return `nil` and an error string.
 `widget:set_visible(visible)` also updates native editors attached to
 slots in that subtree. `widget:focus()` sets keyboard focus in the xui
 widget tree for focusable controls such as buttons and trees.
+`widget:set_enabled(enabled)` controls input for the widget and its
+subtree, including native editors. `widget:is_enabled()` includes the
+parent state. A disabled widget remains visible, and enabling a parent
+preserves any child that was explicitly disabled.
 Widget handles retain their owning Lua window and return an error once
 that window closes.
 
@@ -162,6 +166,12 @@ The control follows the slot on resize.
 `window:set_edit_text(slot_id, text)` replaces it. A slot can have one edit.
 These methods and `set_tree_nodes` return `nil` and an error string when an
 operation fails. Invalid argument types raise Lua errors.
+Editable slots emit `change` events for user edits. A single-line edit
+emits `submit` on an unmodified Enter. Multiline edits keep Enter for
+line breaks. Both events carry the slot's `id`, numeric `widget`, and
+UTF-8 `text` at the time of the event. Programmatic changes through
+`set_edit_text` are silent. Input method composition does not submit
+the field while text is still being composed.
 On Windows, `mingw32-make embed XNET_ROOT=../core` separately builds libraries for
 embedding the native C chat example. A host using the same minilua can
 register `luaopen_xui_native_chat` in its main Lua state's

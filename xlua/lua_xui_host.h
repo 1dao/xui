@@ -4,9 +4,11 @@
 #include "ui.h"
 
 typedef struct xui_lua_host xui_lua_host;
+typedef void (*xui_lua_edit_event)(void *context, xui_widget_id slot, bool submit);
 
 /* The host borrows the UI until it is destroyed. All calls use the UI thread. */
-xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title);
+xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
+    xui_lua_edit_event edit_event, void *context);
 void xui_lua_host_destroy(xui_lua_host *host);
 bool xui_lua_host_closed(const xui_lua_host *host);
 bool xui_lua_host_step(xui_lua_host *host, int wait_ms, char *error, size_t capacity);

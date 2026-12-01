@@ -7,6 +7,7 @@
 const hit _xui_no_hit = {.widget = NONE, .node = NONE};
 
 static bool _xui_cancel_pointer(xui_ui *ui);
+static unsigned pointer_cancel(xui_ui *ui, const xui_input_event *event);
 
 static bool valid_bounds(xui_rect rect)
 {
@@ -145,6 +146,31 @@ bool xui_set_visible(xui_ui *ui, xui_widget_id id, bool visible)
         if (within_widget(ui, ui->hovered.widget, id)) ui->hovered = _xui_no_hit;
         if (within_widget(ui, ui->captured, id) || within_widget(ui, ui->pressed.widget, id))
             _xui_cancel_pointer(ui);
+    }
+    return true;
+}
+
+bool xui_is_enabled(const xui_ui *ui, xui_widget_id id)
+{
+    if (!ui || id >= ui->count) return false;
+    for (; id != NONE; id = ui->widgets[id].parent) {
+        if (ui->widgets[id].disabled) return false;
+    }
+    return true;
+}
+
+bool xui_set_enabled(xui_ui *ui, xui_widget_id id, bool enabled)
+{
+    if (!ui || id >= ui->count) return false;
+    if (ui->widgets[id].disabled == !enabled) return true;
+    ui->widgets[id].disabled = !enabled;
+    if (!enabled) {
+        if (within_widget(ui, ui->focused, id)) ui->focused = NONE;
+        if (within_widget(ui, ui->hovered.widget, id)) ui->hovered = _xui_no_hit;
+        if (within_widget(ui, ui->captured, id)) {
+            const xui_input_event cancel = {.type = XUI_INPUT_POINTER_CANCEL};
+            pointer_cancel(ui, &cancel);
+        }
     }
     return true;
 }
@@ -447,8 +473,14 @@ static void draw_button(const xui_ui *ui, xui_widget_id id, const widget *value,
     const xui_button_style *style = value->use_theme ? &ui->theme.button : &value->button_style;
     xui_color fill = style->normal;
     if (id == ui->hovered.widget) fill = id == ui->pressed.widget ? style->pressed : style->hover;
+    xui_color text = style->text;
+    if (!xui_is_enabled(ui, id)) {
+        text.r = (text.r + fill.r) / 2;
+        text.g = (text.g + fill.g) / 2;
+        text.b = (text.b + fill.b) / 2;
+    }
     _xui_fill_widget(renderer, bounds, value->corner_radius, fill);
-    renderer->draw_text(context, bounds, value->text, style->text_size, style->text, XUI_TEXT_CENTER);
+    renderer->draw_text(context, bounds, value->text, style->text_size, text, XUI_TEXT_CENTER);
 }
 
 static void activate_button(const widget *value)
@@ -540,7 +572,7 @@ void xui_draw(const xui_ui *ui, const xui_renderer *renderer)
 static hit hit_test(const xui_ui *ui, xui_widget_id id, xui_point position, xui_rect parent, xui_rect parent_clip)
 {
     const widget *value = &ui->widgets[id];
-    if (value->hidden) return _xui_no_hit;
+    if (value->hidden || value->disabled) return _xui_no_hit;
     const xui_rect bounds = translate(value->bounds, parent);
     const xui_rect clip = _xui_intersect(bounds, parent_clip);
     if (!(position.x >= clip.x && position.x < clip.x + clip.width &&
@@ -633,7 +665,7 @@ static bool _xui_cancel_pointer(xui_ui *ui)
 static bool focusable(const xui_ui *ui, xui_widget_id id)
 {
     const widget *value = &ui->widgets[id];
-    if (value->focus_disabled) return false;
+    if (value->focus_disabled || !xui_is_enabled(ui, id)) return false;
     if (value->kind != BUTTON && !value->tree && !value->input) return false;
     xui_rect bounds, clip;
     return _xui_widget_rect(ui, id, &bounds, &clip);
@@ -725,6 +757,7 @@ static unsigned pointer_button_input(xui_ui *ui, const xui_input_event *event)
     const xui_widget_id target = ui->hovered.widget;
     if (dispatch_handler(ui, target, event)) {
         ui->pressed = _xui_no_hit;
+        if (!xui_is_enabled(ui, target)) return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
         ui->captured = target;
         xui_focus(ui, target);
         return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW | XUI_INPUT_CAPTURE;

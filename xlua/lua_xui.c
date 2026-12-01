@@ -30,7 +30,10 @@ typedef struct {
     queued_event *first, *last;
     size_t count;
     bool queue_failed;
+    bool setting_edit;
 } lua_window;
+
+static void enqueue_edit(void *context, xui_widget_id slot, bool submit);
 
 static int fail(lua_State *L, const char *message)
 {
@@ -73,7 +76,8 @@ static int open_window(lua_State *L)
     memset(window, 0, sizeof(*window));
     luaL_setmetatable(L, window_type);
     window->ui = xui_create((xui_color){20, 27, 39, 255});
-    window->host = window->ui ? xui_lua_host_create(window->ui, (int)width, (int)height, title) : NULL;
+    window->host = window->ui
+        ? xui_lua_host_create(window->ui, (int)width, (int)height, title, enqueue_edit, window) : NULL;
     if (!window->host) {
         cleanup(window);
         return fail(L, "Could not initialize the xui window and renderer");
@@ -90,24 +94,46 @@ static bool accept_event(void *context, xui_action_source source, xui_action_eve
 static void enqueue_event(void *context, const xui_layout_event *data)
 {
     lua_window *window = context;
-    const size_t name_size = strlen(data->name) + 1;
+    const size_t name_size = data->name ? strlen(data->name) + 1 : 0;
     const size_t id_size = data->node_id ? strlen(data->node_id) + 1 : 0;
     const size_t label_size = data->node_label ? strlen(data->node_label) + 1 : 0;
     const size_t widget_id_size = data->id ? strlen(data->id) + 1 : 0;
+    const size_t text_size = data->text ? strlen(data->text) + 1 : 0;
     queued_event *event = window->count < 4096
-        ? malloc(sizeof(*event) + name_size + id_size + label_size + widget_id_size) : NULL;
+        ? malloc(sizeof(*event) + name_size + id_size + label_size + widget_id_size + text_size) : NULL;
     if (!event) { window->queue_failed = true; return; }
     event->next = NULL;
     event->data = *data;
-    event->data.name = memcpy(event->strings, data->name, name_size);
+    if (name_size) event->data.name = memcpy(event->strings, data->name, name_size);
     if (id_size) event->data.node_id = memcpy(event->strings + name_size, data->node_id, id_size);
     if (label_size) event->data.node_label = memcpy(event->strings + name_size + id_size, data->node_label, label_size);
     if (widget_id_size) event->data.id = memcpy(event->strings + name_size + id_size + label_size,
         data->id, widget_id_size);
+    if (text_size) event->data.text = memcpy(event->strings + name_size + id_size + label_size + widget_id_size,
+        data->text, text_size);
     if (window->last) window->last->next = event;
     else window->first = event;
     window->last = event;
     ++window->count;
+}
+
+static void enqueue_edit(void *context, xui_widget_id slot, bool submit)
+{
+    lua_window *window = context;
+    if (window->setting_edit || !xui_is_enabled(window->ui, slot)) return;
+    const char *id = xui_layout_widget_name(window->layout, slot);
+    if (!id) return;
+    char *text = xui_lua_host_get_edit_text(window->host, slot);
+    if (!text) {
+        window->queue_failed = true;
+        return;
+    }
+    const xui_layout_event event = {
+        .type = submit ? XUI_ACTION_SUBMIT : XUI_ACTION_CHANGE, .source = XUI_ACTION_LUA,
+        .widget = slot, .id = id, .text = text,
+    };
+    enqueue_event(window, &event);
+    free(text);
 }
 
 static int load_layout(lua_State *L)
@@ -201,6 +227,28 @@ static int widget_focus(lua_State *L)
     return 1;
 }
 
+static int widget_set_enabled(lua_State *L)
+{
+    xui_widget_id id;
+    lua_window *window = widget_window(L, &id);
+    luaL_checktype(L, 2, LUA_TBOOLEAN);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!xui_set_enabled(window->ui, id, lua_toboolean(L, 2))) return fail(L, "Could not change widget enabled state");
+    xui_lua_host_sync_edits(window->host);
+    xui_lua_host_redraw(window->host);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int widget_is_enabled(lua_State *L)
+{
+    xui_widget_id id;
+    lua_window *window = widget_window(L, &id);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    lua_pushboolean(L, xui_is_enabled(window->ui, id));
+    return 1;
+}
+
 static int set_tree_nodes(lua_State *L)
 {
     lua_window *window = get_window(L);
@@ -290,7 +338,10 @@ static int set_edit_text(lua_State *L)
     const char *text = c_string(L, 3);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
     const xui_widget_id slot = xui_layout_find_slot(window->layout, id);
-    if (slot == XUI_INVALID_WIDGET || !xui_lua_host_set_edit_text(window->host, slot, text))
+    window->setting_edit = true;
+    const bool changed = slot != XUI_INVALID_WIDGET && xui_lua_host_set_edit_text(window->host, slot, text);
+    window->setting_edit = false;
+    if (!changed)
         return fail(L, "Could not update the xui slot edit");
     lua_pushboolean(L, true);
     return 1;
@@ -318,7 +369,11 @@ static int poll_event(lua_State *L)
     if (!event) return 0;
     const xui_layout_event *data = &event->data;
     lua_createtable(L, 0, 6);
-    lua_pushstring(L, data->type == XUI_ACTION_CLICK ? "click" : "select");
+    static const char *const types[] = {
+        [XUI_ACTION_CLICK] = "click", [XUI_ACTION_SELECT] = "select",
+        [XUI_ACTION_CHANGE] = "change", [XUI_ACTION_SUBMIT] = "submit",
+    };
+    lua_pushstring(L, types[data->type]);
     lua_setfield(L, -2, "type");
     lua_pushinteger(L, (lua_Integer)data->widget);
     lua_setfield(L, -2, "widget");
@@ -326,8 +381,14 @@ static int poll_event(lua_State *L)
         lua_pushstring(L, data->id);
         lua_setfield(L, -2, "id");
     }
-    lua_pushstring(L, data->name);
-    lua_setfield(L, -2, "action");
+    if (data->name) {
+        lua_pushstring(L, data->name);
+        lua_setfield(L, -2, "action");
+    }
+    if (data->text) {
+        lua_pushstring(L, data->text);
+        lua_setfield(L, -2, "text");
+    }
     if (data->type == XUI_ACTION_SELECT) {
         lua_pushstring(L, data->node_id);
         lua_setfield(L, -2, "node_id");
@@ -365,7 +426,8 @@ int luaopen_xui(lua_State *L)
         {"set_edit_text", set_edit_text}, {NULL, NULL},
     };
     static const luaL_Reg widget_methods[] = {
-        {"bounds", widget_bounds}, {"set_visible", widget_set_visible}, {"focus", widget_focus}, {NULL, NULL},
+        {"bounds", widget_bounds}, {"set_visible", widget_set_visible}, {"focus", widget_focus},
+        {"set_enabled", widget_set_enabled}, {"is_enabled", widget_is_enabled}, {NULL, NULL},
     };
     static const luaL_Reg module[] = {{"open", open_window}, {NULL, NULL}};
     if (luaL_newmetatable(L, window_type)) {

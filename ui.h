@@ -179,6 +179,9 @@ bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius);
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
 /* Hidden widgets keep their layout. Hiding a container also hides its children. */
 bool xui_set_visible(xui_ui *ui, xui_widget_id id, bool visible);
+/* A disabled widget and its descendants stay visible but cannot receive input. */
+bool xui_set_enabled(xui_ui *ui, xui_widget_id id, bool enabled);
+bool xui_is_enabled(const xui_ui *ui, xui_widget_id id);
 /* Returns the unclipped rectangle in logical window coordinates, even when hidden. */
 bool xui_get_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *bounds);
 /* Returns the visible, clipped rectangle in logical window coordinates. */

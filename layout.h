@@ -16,7 +16,7 @@ typedef struct {
 } xui_layout_error;
 
 typedef enum { XUI_ACTION_DEFAULT, XUI_ACTION_C, XUI_ACTION_LUA } xui_action_source;
-typedef enum { XUI_ACTION_CLICK, XUI_ACTION_SELECT } xui_action_event;
+typedef enum { XUI_ACTION_CLICK, XUI_ACTION_SELECT, XUI_ACTION_CHANGE, XUI_ACTION_SUBMIT } xui_action_event;
 
 typedef struct {
     xui_action_event type;
@@ -26,6 +26,7 @@ typedef struct {
     const char *node_id;
     const char *node_label;
     const char *id; /* Declared widget ID, when present. */
+    const char *text; /* Edit text for change and submit events. */
 } xui_layout_event;
 
 typedef struct {
@@ -46,6 +47,8 @@ xui_layout *xui_layout_load(xui_ui *ui, xui_widget_id parent,
 xui_layout *xui_layout_load_events(xui_ui *ui, xui_widget_id parent, const char *json, size_t size,
                                    const xui_layout_events *events, xui_layout_error *error);
 xui_widget_id xui_layout_find(const xui_layout *layout, const char *id);
+/* The result is borrowed until the layout is freed. */
+const char *xui_layout_widget_name(const xui_layout *layout, xui_widget_id widget);
 /* Returns XUI_INVALID_WIDGET unless the ID belongs to a declared slot. */
 xui_widget_id xui_layout_find_slot(const xui_layout *layout, const char *id);
 /* Releases the ID lookup only. Loaded widgets belong to the UI. */

@@ -620,6 +620,19 @@ static void test_resource_layout(void)
     CHECK(!(primary_pointer(ui, XUI_INPUT_POINTER_DOWN, (xui_point){85, 20}) & XUI_INPUT_CAPTURE));
     CHECK(xui_set_visible(ui, first, true));
     CHECK(xui_get_visible_bounds(ui, button_a, &bounds) && bounds.x == 83);
+    CHECK(xui_is_enabled(ui, button_a));
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_DOWN, (xui_point){85, 20}) & XUI_INPUT_CAPTURE);
+    CHECK(xui_focused_widget(ui) == button_a);
+    CHECK(xui_set_enabled(ui, first, false));
+    CHECK(!xui_is_enabled(ui, button_a) && xui_is_enabled(ui, button_b));
+    CHECK(!xui_focus(ui, button_a) && xui_focused_widget(ui) == XUI_INVALID_WIDGET);
+    CHECK(xui_get_visible_bounds(ui, button_a, &bounds));
+    primary_pointer(ui, XUI_INPUT_POINTER_UP, (xui_point){85, 20});
+    CHECK(!click_primary(ui, (xui_point){85, 20}) && left.clicks == 2);
+    CHECK(xui_set_enabled(ui, button_a, false));
+    CHECK(xui_set_enabled(ui, first, true) && !xui_is_enabled(ui, button_a));
+    CHECK(xui_set_enabled(ui, button_a, true));
+    CHECK(click_primary(ui, (xui_point){85, 20}) && left.clicks == 3);
     xui_destroy(ui);
 }
 
