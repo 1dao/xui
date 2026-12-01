@@ -126,8 +126,11 @@ runtime. The example loads the platform's module from `bin/lua`.
 Set `XUI_LUA_MODULE_DIR` for a different build path such as `bin/lua_debug`.
 Set `XUI_LUA_SELF_TEST=1` to exercise the example's API assertions and exit.
 
-Call `xui.open(width, height, title)` on the thread that will drive the
-window. Load a JSON layout with `window:load_layout(json)`, call the
+Call `xui.open{width = 640, height = 400, title = "Settings"}` on the
+thread that will drive the window. The positional form
+`xui.open(width, height, title)` is also supported. Width and height
+are required and the title defaults to `"xui"`. Load a JSON layout with
+`window:load_layout(json)`, call the
 nonblocking `window:step()` each tick, and drain `window:poll_event()` until
 it returns nil. A standalone UI loop can use `window:step(timeout_ms)`
 to wait for window activity or the timeout when the Lua event queue is
@@ -140,6 +143,14 @@ Selections also include `node_id` and `node_label`. Use
 `window:should_close()` before shutting down. `window:close()` releases
 the native window and may be called more than once. Open, layout, and
 rendering errors return `nil` and an error string.
+
+`window:size()` returns the width and height of the content area in
+logical units. A `resize` event carries the latest `width` and `height`
+observed by `step()` when the content size changes. Initial sizing does
+not emit an event. After a native close, `step()` queues one `close`
+event. Drain the queue after stepping even when `should_close()` is true
+if you need that notification. Calling `window:close()` explicitly
+releases the window and clears its queue.
 
 `window:find(id)` returns a widget handle or nil for an unknown ID.
 `widget:bounds()` returns window-relative logical `x, y, width, height`.

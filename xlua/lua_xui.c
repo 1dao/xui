@@ -11,15 +11,20 @@
 #include "layout.h"
 #include "lua_xui_host.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 static const char window_type[] = "xui.window";
 static const char widget_type[] = "xui.widget";
 
+typedef enum { EVENT_WIDGET, EVENT_RESIZE, EVENT_CLOSE } queued_event_kind;
+
 typedef struct queued_event {
     struct queued_event *next;
+    queued_event_kind kind;
     xui_layout_event data;
+    xui_rect viewport;
     char strings[];
 } queued_event;
 
@@ -29,8 +34,10 @@ typedef struct {
     xui_lua_host *host;
     queued_event *first, *last;
     size_t count;
+    xui_rect viewport;
     bool queue_failed;
     bool setting_edit;
+    bool close_reported;
 } lua_window;
 
 static void enqueue_edit(void *context, xui_widget_id slot, bool submit);
@@ -65,13 +72,28 @@ static const char *c_string(lua_State *L, int index)
 
 static lua_window *get_window(lua_State *L) { return luaL_checkudata(L, 1, window_type); }
 
+static lua_Integer window_dimension(lua_State *L, int index, const char *name)
+{
+    const bool options = lua_istable(L, 1);
+    if (options) lua_getfield(L, 1, name);
+    int integer;
+    const lua_Integer value = lua_tointegerx(L, options ? -1 : index, &integer);
+    if (options) lua_pop(L, 1);
+    if (!integer || value < 1 || value > 16384)
+        luaL_argerror(L, options ? 1 : index, lua_pushfstring(L, "%s must be an integer from 1 to 16384", name));
+    return value;
+}
+
 static int open_window(lua_State *L)
 {
-    const lua_Integer width = luaL_checkinteger(L, 1);
-    const lua_Integer height = luaL_checkinteger(L, 2);
-    const char *title = lua_isnoneornil(L, 3) ? "xui" : c_string(L, 3);
-    luaL_argcheck(L, width >= 1 && width <= 16384, 1, "invalid width");
-    luaL_argcheck(L, height >= 1 && height <= 16384, 2, "invalid height");
+    const lua_Integer width = window_dimension(L, 1, "width");
+    const lua_Integer height = window_dimension(L, 2, "height");
+    int title_index = 3;
+    if (lua_istable(L, 1)) {
+        lua_getfield(L, 1, "title");
+        title_index = lua_gettop(L);
+    }
+    const char *title = lua_isnoneornil(L, title_index) ? "xui" : c_string(L, title_index);
     lua_window *window = lua_newuserdatauv(L, sizeof(*window), 0);
     memset(window, 0, sizeof(*window));
     luaL_setmetatable(L, window_type);
@@ -82,6 +104,7 @@ static int open_window(lua_State *L)
         cleanup(window);
         return fail(L, "Could not initialize the xui window and renderer");
     }
+    xui_get_bounds(window->ui, XUI_ROOT, &window->viewport);
     return 1;
 }
 
@@ -91,9 +114,11 @@ static bool accept_event(void *context, xui_action_source source, xui_action_eve
     return source != XUI_ACTION_C;
 }
 
-static void enqueue_event(void *context, const xui_layout_event *data)
+static void queue_event(lua_window *window, queued_event_kind kind, const xui_layout_event *data,
+    xui_rect viewport)
 {
-    lua_window *window = context;
+    const xui_layout_event empty = {0};
+    if (!data) data = &empty;
     const size_t name_size = data->name ? strlen(data->name) + 1 : 0;
     const size_t id_size = data->node_id ? strlen(data->node_id) + 1 : 0;
     const size_t label_size = data->node_label ? strlen(data->node_label) + 1 : 0;
@@ -103,7 +128,9 @@ static void enqueue_event(void *context, const xui_layout_event *data)
         ? malloc(sizeof(*event) + name_size + id_size + label_size + widget_id_size + text_size) : NULL;
     if (!event) { window->queue_failed = true; return; }
     event->next = NULL;
+    event->kind = kind;
     event->data = *data;
+    event->viewport = viewport;
     if (name_size) event->data.name = memcpy(event->strings, data->name, name_size);
     if (id_size) event->data.node_id = memcpy(event->strings + name_size, data->node_id, id_size);
     if (label_size) event->data.node_label = memcpy(event->strings + name_size + id_size, data->node_label, label_size);
@@ -115,6 +142,11 @@ static void enqueue_event(void *context, const xui_layout_event *data)
     else window->first = event;
     window->last = event;
     ++window->count;
+}
+
+static void enqueue_event(void *context, const xui_layout_event *data)
+{
+    queue_event(context, EVENT_WIDGET, data, (xui_rect){0});
 }
 
 static void enqueue_edit(void *context, xui_widget_id slot, bool submit)
@@ -351,24 +383,31 @@ static int step(lua_State *L)
 {
     lua_window *window = get_window(L);
     const lua_Integer timeout_ms = luaL_optinteger(L, 2, 0);
-    luaL_argcheck(L, timeout_ms >= 0 && timeout_ms <= 2147483647, 2, "invalid timeout");
+    luaL_argcheck(L, timeout_ms >= 0 && timeout_ms <= INT_MAX, 2, "invalid timeout");
     char error[160];
     if (window->queue_failed) return fail(L, "Could not enqueue the xui event");
     /* Return to Lua immediately when there are already events to consume. */
     const int wait_ms = window->first ? 0 : (int)timeout_ms;
     if (window->host && !xui_lua_host_step(window->host, wait_ms, error, sizeof(error))) return fail(L, error);
+    if (window->host && !window->close_reported) {
+        xui_rect viewport;
+        if (xui_get_bounds(window->ui, XUI_ROOT, &viewport) && viewport.width > 0 && viewport.height > 0 &&
+            (viewport.width != window->viewport.width || viewport.height != window->viewport.height)) {
+            queue_event(window, EVENT_RESIZE, NULL, viewport);
+            window->viewport = viewport;
+        }
+        if (xui_lua_host_closed(window->host)) {
+            queue_event(window, EVENT_CLOSE, NULL, (xui_rect){0});
+            window->close_reported = true;
+        }
+    }
     if (window->queue_failed) return fail(L, "Could not enqueue the xui event");
     lua_pushboolean(L, true);
     return 1;
 }
 
-static int poll_event(lua_State *L)
+static void push_widget_event(lua_State *L, const xui_layout_event *data)
 {
-    lua_window *window = get_window(L);
-    queued_event *event = window->first;
-    if (!event) return 0;
-    const xui_layout_event *data = &event->data;
-    lua_createtable(L, 0, 6);
     static const char *const types[] = {
         [XUI_ACTION_CLICK] = "click", [XUI_ACTION_SELECT] = "select",
         [XUI_ACTION_CHANGE] = "change", [XUI_ACTION_SUBMIT] = "submit",
@@ -395,6 +434,31 @@ static int poll_event(lua_State *L)
         lua_pushstring(L, data->node_label);
         lua_setfield(L, -2, "node_label");
     }
+}
+
+static int poll_event(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    queued_event *event = window->first;
+    if (!event) return 0;
+    lua_createtable(L, 0, event->kind == EVENT_WIDGET ? 6 : 3);
+    switch (event->kind) {
+    case EVENT_WIDGET:
+        push_widget_event(L, &event->data);
+        break;
+    case EVENT_RESIZE:
+        lua_pushliteral(L, "resize");
+        lua_setfield(L, -2, "type");
+        lua_pushnumber(L, event->viewport.width);
+        lua_setfield(L, -2, "width");
+        lua_pushnumber(L, event->viewport.height);
+        lua_setfield(L, -2, "height");
+        break;
+    case EVENT_CLOSE:
+        lua_pushliteral(L, "close");
+        lua_setfield(L, -2, "type");
+        break;
+    }
     window->first = event->next;
     if (!window->first) window->last = NULL;
     --window->count;
@@ -406,6 +470,18 @@ static int should_close(lua_State *L)
 {
     lua_pushboolean(L, xui_lua_host_closed(get_window(L)->host));
     return 1;
+}
+
+static int window_size(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    xui_rect viewport = window->viewport;
+    xui_get_bounds(window->ui, XUI_ROOT, &viewport);
+    if (viewport.width <= 0 || viewport.height <= 0) viewport = window->viewport;
+    lua_pushnumber(L, viewport.width);
+    lua_pushnumber(L, viewport.height);
+    return 2;
 }
 
 static int close_window(lua_State *L)
@@ -420,7 +496,7 @@ __declspec(dllexport)
 int luaopen_xui(lua_State *L)
 {
     static const luaL_Reg methods[] = {
-        {"step", step}, {"should_close", should_close}, {"close", close_window},
+        {"step", step}, {"should_close", should_close}, {"close", close_window}, {"size", window_size},
         {"load_layout", load_layout}, {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
         {"set_edit_text", set_edit_text}, {NULL, NULL},
