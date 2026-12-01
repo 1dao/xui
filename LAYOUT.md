@@ -156,6 +156,27 @@ event. Drain the queue after stepping even when `should_close()` is true
 if you need that notification. Calling `window:close()` explicitly
 releases the window and clears its queue.
 
+`window:get_theme()` returns a snapshot of the current button and tree
+styles. `window:set_theme(theme)` updates only the fields supplied and
+schedules a redraw. Pass `nil` to restore the xui defaults.
+
+```lua
+local defaults = assert(window:get_theme())
+assert(window:set_theme{
+    button = {normal = '#3C6F59', hover = '#518A71', text_size = 16},
+    tree = {selected = '#345678AB', row_height = 26},
+})
+assert(window:set_theme(nil))
+```
+
+Button fields are `normal`, `hover`, `pressed`, `text` and `text_size`.
+Tree fields are `background`, `hover`, `selected`, `text`, `indicator`,
+`row_height`, `indent` and `text_size`. Colors accept `#RRGGBB` or
+`#RRGGBBAA` and are returned in `#RRGGBBAA` form. Sizes and indentation
+are logical units. Text sizes must be positive, row height must be at
+least 1, and indentation can be zero. Unknown fields or invalid values
+raise a Lua error before any theme changes are applied.
+
 `window:find(id)` returns a widget handle or nil for an unknown ID.
 `widget:bounds()` returns window-relative logical `x, y, width, height`.
 `widget:set_visible(visible)` also updates native editors attached to

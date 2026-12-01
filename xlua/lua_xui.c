@@ -11,8 +11,11 @@
 #include "layout.h"
 #include "lua_xui_host.h"
 #include "ui.inl"
+#include "utils.h"
 
+#include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -668,6 +671,135 @@ static int window_size(lua_State *L)
     return 2;
 }
 
+typedef struct {
+    const char *name;
+    size_t offset;
+    bool color;
+} theme_field;
+
+#define THEME_COLOR(type, member) {#member, offsetof(type, member), true}
+#define THEME_NUMBER(type, member) {#member, offsetof(type, member), false}
+static const theme_field button_fields[] = {
+    THEME_COLOR(xui_button_style, normal), THEME_COLOR(xui_button_style, hover),
+    THEME_COLOR(xui_button_style, pressed), THEME_COLOR(xui_button_style, text),
+    THEME_NUMBER(xui_button_style, text_size),
+    {NULL, 0, false},
+};
+static const theme_field tree_fields[] = {
+    THEME_COLOR(xui_tree_style, background), THEME_COLOR(xui_tree_style, hover),
+    THEME_COLOR(xui_tree_style, selected), THEME_COLOR(xui_tree_style, text),
+    THEME_COLOR(xui_tree_style, indicator), THEME_NUMBER(xui_tree_style, row_height),
+    THEME_NUMBER(xui_tree_style, indent), THEME_NUMBER(xui_tree_style, text_size),
+    {NULL, 0, false},
+};
+#undef THEME_COLOR
+#undef THEME_NUMBER
+
+static const struct {
+    const char *name;
+    size_t offset;
+    const theme_field *fields;
+} theme_groups[] = {
+    {"button", offsetof(xui_theme, button), button_fields},
+    {"tree", offsetof(xui_theme, tree), tree_fields},
+};
+
+static bool theme_key(lua_State *L, int index, const char *name)
+{
+    if (lua_type(L, index) != LUA_TSTRING) return false;
+    size_t length;
+    const char *key = lua_tolstring(L, index, &length);
+    return strlen(name) == length && memcmp(key, name, length) == 0;
+}
+
+static bool read_theme_color(lua_State *L, xui_color *color)
+{
+    if (lua_type(L, -1) != LUA_TSTRING) return false;
+    size_t length;
+    const char *text = lua_tolstring(L, -1, &length);
+    uint32_t rgba;
+    if ((length != 7 && length != 9) || text[0] != '#' || !xui_parse_hex(text + 1, length - 1, &rgba))
+        return false;
+    if (length == 7) rgba = (rgba << 8) | 255u;
+    *color = (xui_color){(uint8_t)(rgba >> 24), (uint8_t)(rgba >> 16), (uint8_t)(rgba >> 8), (uint8_t)rgba};
+    return true;
+}
+
+static int patch_theme_group(lua_State *L, const char *name, const theme_field *fields, unsigned char *style)
+{
+    if (!lua_istable(L, -1)) return luaL_error(L, "theme.%s must be a table", name);
+    const int index = lua_gettop(L);
+    lua_pushnil(L);
+    while (lua_next(L, index)) {
+        const theme_field *field = fields;
+        while (field->name && !theme_key(L, -2, field->name)) ++field;
+        if (!field->name) return luaL_error(L, "unknown field in theme.%s", name);
+        if (field->color) {
+            if (!read_theme_color(L, (xui_color *)(style + field->offset)))
+                return luaL_error(L, "theme.%s.%s must be #RRGGBB or #RRGGBBAA", name, field->name);
+        } else {
+            const lua_Number number = lua_tonumber(L, -1);
+            if (lua_type(L, -1) != LUA_TNUMBER || !isfinite(number) || number < 0 || number > FLT_MAX)
+                return luaL_error(L, "theme.%s.%s must be a finite nonnegative number", name, field->name);
+            *(float *)(style + field->offset) = (float)number;
+        }
+        lua_pop(L, 1);
+    }
+    return 0;
+}
+
+static int window_get_theme(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    const xui_theme theme = xui_get_theme(window->ui);
+    lua_createtable(L, 0, 2);
+    for (size_t i = 0; i < sizeof(theme_groups) / sizeof(theme_groups[0]); ++i) {
+        const unsigned char *style = (const unsigned char *)&theme + theme_groups[i].offset;
+        lua_newtable(L);
+        for (const theme_field *field = theme_groups[i].fields; field->name; ++field) {
+            if (field->color) {
+                const xui_color color = *(const xui_color *)(style + field->offset);
+                char hex[10];
+                snprintf(hex, sizeof(hex), "#%02X%02X%02X%02X",
+                    (unsigned)color.r, (unsigned)color.g, (unsigned)color.b, (unsigned)color.a);
+                lua_pushstring(L, hex);
+            } else {
+                lua_pushnumber(L, *(const float *)(style + field->offset));
+            }
+            lua_setfield(L, -2, field->name);
+        }
+        lua_setfield(L, -2, theme_groups[i].name);
+    }
+    return 1;
+}
+
+static int window_set_theme(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    xui_theme theme = xui_get_theme(window->ui);
+    const bool reset = lua_isnoneornil(L, 2);
+    if (!reset) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_pushnil(L);
+        while (lua_next(L, 2)) {
+            size_t i = 0;
+            const size_t count = sizeof(theme_groups) / sizeof(theme_groups[0]);
+            while (i < count && !theme_key(L, -2, theme_groups[i].name)) ++i;
+            if (i == count) return luaL_error(L, "unknown theme group");
+            patch_theme_group(L, theme_groups[i].name, theme_groups[i].fields,
+                (unsigned char *)&theme + theme_groups[i].offset);
+            lua_pop(L, 1);
+        }
+    }
+    if (!xui_set_theme(window->ui, reset ? NULL : &theme))
+        return luaL_argerror(L, 2, "theme text sizes must be positive and tree row_height must be at least 1");
+    xui_lua_host_redraw(window->host);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int close_window(lua_State *L)
 {
     cleanup(get_window(L));
@@ -683,7 +815,8 @@ int luaopen_xui(lua_State *L)
         {"step", step}, {"should_close", should_close}, {"close", close_window}, {"size", window_size},
         {"load_layout", load_layout}, {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
-        {"set_edit_text", set_edit_text}, {NULL, NULL},
+        {"set_edit_text", set_edit_text}, {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
+        {NULL, NULL},
     };
     static const luaL_Reg widget_methods[] = {
         {"bounds", widget_bounds}, {"set_visible", widget_set_visible}, {"focus", widget_focus},

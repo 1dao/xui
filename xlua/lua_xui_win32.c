@@ -189,7 +189,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     case WM_CTLCOLORSTATIC: {
         const HDC dc = (HDC)wparam;
         const COLORREF background = RGB(26, 36, 50);
-        SetTextColor(dc, xui_win32_color(xui_get_theme(window->ui).tree.text));
+        SetTextColor(dc, xui_win32_color(xui_default_tree_style().text));
         SetBkColor(dc, background);
         SetDCBrushColor(dc, background);
         return (LRESULT)GetStockObject(DC_BRUSH);

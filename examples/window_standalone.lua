@@ -1,6 +1,6 @@
 -- Run with a Lua interpreter matching the compiled xui module.
 local xui = require('xui')
-local window <close> = assert(xui.open{width = 420, height = 270, title = 'xui settings'})
+local window <close> = assert(xui.open{width = 420, height = 301, title = 'xui settings'})
 local self_test = arg and arg[1] == '--self-test'
 if self_test then
     assert(not window:load_layout('{"type":"select","id":"broken","items":[1]}'))
@@ -17,7 +17,10 @@ assert(window:load_layout([[
         {"type":"select","id":"profile","left":110,"top":128,"right":16,"height":29,
          "items":["Personal","Work"],"selected":2},
         {"type":"button","id":"save","left":16,"top":173,"width":110,"height":34,"text":"Apply","on_click":"apply"},
-        {"type":"label","id":"status","left":16,"top":221,"right":16,"height":28,"text":""}
+        {"type":"button","id":"preview","left":136,"top":173,"width":132,"height":34,"text":"Preview theme","on_click":"preview"},
+        {"type":"button","id":"reset","left":278,"top":173,"width":126,"height":34,"text":"Reset theme","on_click":"reset"},
+        {"type":"label","id":"status","left":16,"top":221,"right":16,"height":28,"text":""},
+        {"type":"label","id":"theme_status","left":16,"top":255,"right":16,"height":28,"text":""}
     ]}
 ]]))
 local name = assert(window:find('name'))
@@ -25,15 +28,26 @@ local label = assert(window:find('label'))
 local notifications = assert(window:find('notifications'))
 local profile = assert(window:find('profile'))
 local status = assert(window:find('status'))
+local theme_status = assert(window:find('theme_status'))
 local save = assert(window:find('save'))
 assert(save:focus())
+
+local function show_theme()
+    local button = assert(window:get_theme()).button
+    assert(theme_status:set_text(string.format('Button theme %s · size %g', button.normal, button.text_size)))
+end
+
+local preview = {
+    button = {normal = '#3C6F59', hover = '#518A71', pressed = '#285441', text_size = 16},
+}
+show_theme()
 
 if self_test then
     assert(xui.open_chat == nil)
     assert(not pcall(xui.open, {height = 190}))
     assert(not pcall(xui.open, {width = 420, height = 0}))
     local content_width, content_height = window:size()
-    assert(math.abs(content_width - 420) <= 1 and math.abs(content_height - 270) <= 1)
+    assert(math.abs(content_width - 420) <= 1 and math.abs(content_height - 301) <= 1)
     local x, y, width, height = save:bounds()
     assert(x == 16 and y == 173 and width == 110 and height == 34)
     assert(not window:find('missing'))
@@ -59,6 +73,29 @@ if self_test then
     assert(profile:get_value() == 2 and not pcall(profile.set_value, profile, 3))
     assert(profile:set_value(0) and profile:get_value() == 0)
     assert(profile:set_value(1) and profile:get_value() == 1)
+    local original = assert(window:get_theme())
+    assert(original.button.normal:match('^#%x%x%x%x%x%x%x%x$'))
+    local copy = assert(window:get_theme())
+    copy.button.normal = 'changed snapshot'
+    assert(window:get_theme().button.normal == original.button.normal)
+    assert(window:set_theme(preview))
+    local themed = assert(window:get_theme())
+    assert(themed.button.normal == '#3C6F59FF' and themed.button.text_size == 16)
+    assert(themed.button.text == original.button.text and themed.tree.selected == original.tree.selected)
+    assert(window:set_theme{tree = {selected = '#345678AB', row_height = 26, indent = 0}})
+    assert(window:get_theme().tree.selected == '#345678AB' and window:get_theme().tree.indent == 0)
+    assert(window:get_theme().button.normal == themed.button.normal)
+    assert(not pcall(window.set_theme, window, {button = {normal = '#FFFFFF'}, tree = {row_height = 0}}))
+    assert(not pcall(window.set_theme, window, {button = {unknown = true}}))
+    assert(not pcall(window.set_theme, window, {tree = {text = '#xyzzzz'}}))
+    assert(window:get_theme().button.normal == themed.button.normal and window:get_theme().tree.row_height == 26)
+    do
+        local other <close> = assert(xui.open{width = 320, height = 160})
+        assert(other:get_theme().button.normal == original.button.normal)
+    end
+    assert(window:set_theme(nil))
+    assert(window:get_theme().button.normal == original.button.normal)
+    assert(window:get_theme().tree.selected == original.tree.selected and window:get_theme().tree.indent == original.tree.indent)
     assert(window:step())
     assert(window:step(1))
     assert(window:poll_event() == nil)
@@ -66,6 +103,7 @@ if self_test then
     window:close()
     assert(window:should_close())
     assert(not window:size())
+    assert(not window:get_theme() and not window:set_theme(nil))
     assert(window:step() and window:poll_event() == nil)
     assert(not save:bounds())
     assert(not name:get_text())
@@ -80,7 +118,13 @@ while true do
         if not event then break end
         if event.type == 'close' then return end
         if window:should_close() then return end
-        if event.type == 'change' then
+        if event.type == 'click' and event.id == 'preview' then
+            assert(window:set_theme(preview))
+            show_theme()
+        elseif event.type == 'click' and event.id == 'reset' then
+            assert(window:set_theme(nil))
+            show_theme()
+        elseif event.type == 'change' then
             assert(status:set_text('Unsaved changes'))
         elseif (event.type == 'click' and event.id == 'save') or
             (event.type == 'submit' and event.id == 'name') then
