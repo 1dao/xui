@@ -64,6 +64,8 @@ void xui_win32_splitter_cancel(HWND window, xui_splitter *splitter);
 
 /* The drawing functions take device-pixel coordinates. GDI ignores alpha. */
 COLORREF xui_win32_color(xui_color color);
+/* NULL restores the system default for that attribute. */
+bool xui_win32_set_frame_colors(HWND window, const xui_color *caption, const xui_color *text, const xui_color *border);
 void xui_win32_paint_rect(HDC dc, RECT bounds, xui_color fill, xui_color outline);
 void xui_win32_paint_rounded_rect(HDC dc, RECT bounds, int diameter, xui_color fill, xui_color outline);
 void xui_win32_paint_control_text(HDC dc, HWND control, RECT bounds, const wchar_t *text, int length,

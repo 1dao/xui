@@ -103,6 +103,9 @@ bool xui_window_read_tree_selection(const xui_window *window, xui_widget_id id, 
 bool xui_window_set_tree_copy_enabled(xui_window *window, xui_widget_id id, bool enabled);
 bool xui_window_get_theme(const xui_window *window, xui_theme *theme);
 bool xui_window_set_theme(xui_window *window, const xui_theme *theme);
+/* Windows 11 native frame colors. Alpha is ignored. Pass NULL for a system
+ * default. Returns false when unavailable or any attribute fails. */
+bool xui_window_set_frame_colors(xui_window *window, const xui_color *caption, const xui_color *text, const xui_color *border);
 
 unsigned xui_window_primary_modifier(void);
 /* XUI_INVALID_WIDGET gives window scope. A NULL action removes the binding. */

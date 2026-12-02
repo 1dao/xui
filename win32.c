@@ -1201,17 +1201,23 @@ static HWND form_add_control(HWND window, HINSTANCE instance, HFONT font, UINT d
     return child;
 }
 
+bool xui_win32_set_frame_colors(HWND window, const xui_color *caption, const xui_color *text, const xui_color *border)
+{
+    const COLORREF caption_color = caption ? xui_win32_color(*caption) : DWMWA_COLOR_DEFAULT;
+    const COLORREF text_color = text ? xui_win32_color(*text) : DWMWA_COLOR_DEFAULT;
+    const COLORREF border_color = border ? xui_win32_color(*border) : DWMWA_COLOR_DEFAULT;
+    const HRESULT caption_result = DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, &caption_color, sizeof(caption_color));
+    const HRESULT text_result = DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, &text_color, sizeof(text_color));
+    const HRESULT border_result = DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &border_color, sizeof(border_color));
+    return SUCCEEDED(caption_result) && SUCCEEDED(text_result) && SUCCEEDED(border_result);
+}
+
 static INT_PTR form_initialize(HWND window, form_window *state)
 {
     const xui_win32_form *form = state->form;
     const xui_win32_form_style *style = state->style;
     SetWindowTextW(window, form->title);
-    const COLORREF background = xui_win32_color(style->background);
-    const COLORREF ink = xui_win32_color(style->heading);
-    const COLORREF border = xui_win32_color(style->outline);
-    DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, &background, sizeof(background));
-    DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, &ink, sizeof(ink));
-    DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &border, sizeof(border));
+    xui_win32_set_frame_colors(window, &style->background, &style->heading, &style->outline);
     const UINT dpi = GetDpiForWindow(window);
     state->font = CreateFontW(-MulDiv(14, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");

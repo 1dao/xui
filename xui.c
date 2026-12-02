@@ -605,6 +605,17 @@ bool xui_window_set_theme(xui_window *window, const xui_theme *theme)
     return !xui_window_closed(window) && redraw(window, xui_set_theme(window->ui, theme));
 }
 
+bool xui_window_set_frame_colors(xui_window *window, const xui_color *caption,
+    const xui_color *text, const xui_color *border)
+{
+#ifdef _WIN32
+    return !xui_window_closed(window) && _xui_window_host_set_frame_colors(window->host, caption, text, border);
+#else
+    (void)window; (void)caption; (void)text; (void)border;
+    return false;
+#endif
+}
+
 unsigned xui_window_primary_modifier(void)
 {
 #ifdef _WIN32

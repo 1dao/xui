@@ -18,6 +18,10 @@ void _xui_window_host_destroy(xui_window_host *host);
 bool _xui_window_host_closed(const xui_window_host *host);
 bool _xui_window_host_step(xui_window_host *host, int wait_ms, char *error, size_t capacity);
 void _xui_window_host_redraw(xui_window_host *host);
+#ifdef _WIN32
+bool _xui_window_host_set_frame_colors(xui_window_host *host, const xui_color *caption,
+    const xui_color *text, const xui_color *border);
+#endif
 xui_text_layout _xui_window_host_text_layout(xui_window_host *host);
 void _xui_window_host_sync_controls(xui_window_host *host);
 void _xui_window_host_remove_control(xui_window_host *host, xui_widget_id slot);

@@ -365,6 +365,12 @@ void _xui_window_host_redraw(xui_window_host *window)
     if (window->hwnd) InvalidateRect(window->hwnd, NULL, FALSE);
 }
 
+bool _xui_window_host_set_frame_colors(xui_window_host *window, const xui_color *caption,
+    const xui_color *text, const xui_color *border)
+{
+    return xui_win32_set_frame_colors(window->hwnd, caption, text, border);
+}
+
 bool _xui_window_host_step(xui_window_host *window, int wait_ms, char *error, size_t capacity)
 {
     if (window->hwnd) {

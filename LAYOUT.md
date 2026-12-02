@@ -192,6 +192,12 @@ are logical units. Text sizes must be positive, row height must be at
 least 1, and indentation can be zero. Unknown fields or invalid values
 raise a Lua error before any theme changes are applied.
 
+On Windows 11, `window:set_frame_colors{caption = "#253040", text = "#FFFFFF",
+border = "#456780"}` sets the native title bar, title text and border colors.
+Omitted fields restore the corresponding system colors, and
+`window:set_frame_colors(nil)` restores all three. Alpha is ignored. If the
+platform cannot apply frame colors, the method returns nil and an error string.
+
 ### File dialogs and clipboard
 
 `window:open_file(options)`, `window:save_file(options)`, and

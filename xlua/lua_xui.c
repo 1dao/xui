@@ -1084,6 +1084,32 @@ static int window_set_theme(lua_State *L)
     return 1;
 }
 
+static int window_set_frame_colors(lua_State *L)
+{
+    static const char *const names[] = {"caption", "text", "border"};
+    xui_window *window = get_window(L);
+    xui_color values[3];
+    const xui_color *colors[3] = {0};
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_pushnil(L);
+        while (lua_next(L, 2)) {
+            size_t index = 0;
+            while (index < sizeof(names) / sizeof(names[0]) && !theme_key(L, -2, names[index])) ++index;
+            if (index == sizeof(names) / sizeof(names[0])) return luaL_argerror(L, 2, "unknown frame color");
+            if (!read_theme_color(L, &values[index]))
+                return luaL_error(L, "frame color %s must be #RRGGBB or #RRGGBBAA", names[index]);
+            colors[index] = &values[index];
+            lua_pop(L, 1);
+        }
+    }
+    if (xui_window_closed(window)) return fail(L, "The xui window is closed");
+    if (!xui_window_set_frame_colors(window, colors[0], colors[1], colors[2]))
+        return fail(L, "Native frame colors are unavailable or could not be applied");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int close_window(lua_State *L)
 {
     xui_window **handle = window_handle(L);
@@ -1105,6 +1131,7 @@ int luaopen_xui(lua_State *L)
         {"attach_splitter", attach_splitter}, {"set_splitter_position", set_splitter_position},
         {"popup_menu", popup_menu},
         {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
+        {"set_frame_colors", window_set_frame_colors},
         {"open_file", window_open_file}, {"save_file", window_save_file}, {"select_folder", window_select_folder},
         {"get_clipboard", window_get_clipboard}, {"set_clipboard", window_set_clipboard},
         {NULL, NULL},

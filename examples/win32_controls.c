@@ -1,7 +1,6 @@
 #include "win32_controls.h"
 #include "utils.h"
 
-#include <dwmapi.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -266,12 +265,7 @@ bool xui_win32_chat_controls_set_theme(xui_win32_chat_controls *controls, HWND o
     apply_inspector_colors(controls);
     xui_win32_edit_scrollbar_set_colors(controls->scrollbar,
         (xui_win32_scrollbar_colors){colors.field, colors.theme.tree.indicator, colors.disabled});
-    const COLORREF caption = xui_win32_color(colors.background);
-    const COLORREF text = xui_win32_color(colors.theme.tree.text);
-    const COLORREF border = xui_win32_color(colors.outline);
-    DwmSetWindowAttribute(owner, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
-    DwmSetWindowAttribute(owner, DWMWA_TEXT_COLOR, &text, sizeof(text));
-    DwmSetWindowAttribute(owner, DWMWA_BORDER_COLOR, &border, sizeof(border));
+    xui_win32_set_frame_colors(owner, &colors.background, &colors.theme.tree.text, &colors.outline);
     RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     return true;
 }

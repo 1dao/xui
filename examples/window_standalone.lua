@@ -112,6 +112,15 @@ if self_test then
     assert(not pcall(window.set_theme, window, {button = {normal = '#FFFFFF'}, tree = {row_height = 0}}))
     assert(not pcall(window.set_theme, window, {button = {unknown = true}}))
     assert(not pcall(window.set_theme, window, {tree = {text = '#xyzzzz'}}))
+    assert(not pcall(window.set_frame_colors, window, {unknown = '#FFFFFF'}))
+    assert(not pcall(window.set_frame_colors, window, {caption = '#xyzzzz'}))
+    local frame_set, frame_error = window:set_frame_colors{caption = '#253040', text = '#FFFFFF', border = '#456780'}
+    if frame_set then
+        assert(window:set_frame_colors{caption = '#304050'})
+        assert(window:set_frame_colors(nil))
+    else
+        assert(type(frame_error) == 'string')
+    end
     assert(not pcall(window.open_file, window, {title = 123}))
     assert(not pcall(window.save_file, window, {name = 'settings\0.json'}))
     assert(not pcall(window.set_clipboard, window, 'text\0'))
