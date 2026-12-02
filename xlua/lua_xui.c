@@ -2,13 +2,13 @@
 #include "lua.h"
 #include "lauxlib.h"
 #else
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(XUI_LUA_STATIC)
 #define LUA_BUILD_AS_DLL
 #endif
 #include "minilua.h"
 #endif
 
-#include "xui.h"
+#include "lua_xui.h"
 #include "utils.h"
 
 #include <float.h>
@@ -55,6 +55,14 @@ static lua_Integer window_dimension(lua_State *L, int index, const char *name)
     return value;
 }
 
+xui_window **xui_lua_window_handle(lua_State *L)
+{
+    xui_window **handle = lua_newuserdatauv(L, sizeof(*handle), 0);
+    *handle = NULL;
+    luaL_setmetatable(L, window_type);
+    return handle;
+}
+
 static int open_window(lua_State *L)
 {
     const lua_Integer width = window_dimension(L, 1, "width");
@@ -65,9 +73,7 @@ static int open_window(lua_State *L)
         title_index = lua_gettop(L);
     }
     const char *title = lua_isnoneornil(L, title_index) ? "xui" : c_string(L, title_index);
-    xui_window **handle = lua_newuserdatauv(L, sizeof(*handle), 0);
-    *handle = NULL;
-    luaL_setmetatable(L, window_type);
+    xui_window **handle = xui_lua_window_handle(L);
     *handle = xui_window_open((int)width, (int)height, title);
     if (!*handle) return fail(L, "Could not initialize the xui window and renderer");
     return 1;
