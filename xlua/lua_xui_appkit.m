@@ -1,5 +1,6 @@
 #import "appkit.h"
 #include "lua_xui_host.h"
+#include "utils.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -427,6 +428,7 @@ bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char
             scroll.borderType = NSBezelBorder;
             NSTextView *edit = [[NSTextView alloc] initWithFrame:scroll.contentView.bounds];
             edit.richText = NO;
+            edit.allowsUndo = mode != XUI_EDIT_READ_ONLY;
             edit.editable = mode != XUI_EDIT_READ_ONLY;
             edit.verticallyResizable = YES;
             edit.autoresizingMask = NSViewWidthSizable;
@@ -450,9 +452,11 @@ char *xui_lua_host_get_edit_text(xui_lua_host *host, xui_widget_id slot)
         NSString *value;
         if ([control isKindOfClass:XUILuaTextArea.class]) {
             value = ((NSTextView *)((XUILuaTextArea *)control).documentView).string;
-        } else {
+        } else if ([control isKindOfClass:NSTextField.class]) {
             NSTextField *edit = (NSTextField *)control;
             value = edit.currentEditor.string ?: edit.stringValue;
+        } else {
+            return NULL;
         }
         const char *text = value.UTF8String;
         return text ? strdup(text) : NULL;
@@ -469,12 +473,78 @@ bool xui_lua_host_set_edit_text(xui_lua_host *host, xui_widget_id slot, const ch
             NSTextView *edit = (NSTextView *)((XUILuaTextArea *)control).documentView;
             edit.string = value;
             if (!edit.editable) [edit scrollRangeToVisible:NSMakeRange(value.length, 0)];
-        } else {
+        } else if ([control isKindOfClass:NSTextField.class]) {
             if (strpbrk(text, "\r\n")) return false;
             NSTextField *edit = (NSTextField *)control;
             edit.stringValue = value;
             edit.currentEditor.string = value;
+        } else {
+            return false;
         }
+        return true;
+    }
+}
+
+static NSTextView *slot_text_view(xui_lua_host *host, xui_widget_id slot)
+{
+    NSView *control = [native_window(host).canvas viewWithTag:(NSInteger)slot];
+    if ([control isKindOfClass:XUILuaTextArea.class])
+        return (NSTextView *)((XUILuaTextArea *)control).documentView;
+    if ([control isKindOfClass:NSTextField.class]) {
+        NSText *editor = ((NSTextField *)control).currentEditor;
+        if ([editor isKindOfClass:NSTextView.class]) return (NSTextView *)editor;
+    }
+    return nil;
+}
+
+static bool text_view_selection(NSTextView *edit, size_t *start, size_t *end)
+{
+    const NSRange range = edit.selectedRange;
+    NSString *value = edit.string;
+    const char *text = value.UTF8String;
+    if (!text) return false;
+    const size_t length = strlen(text);
+    return xui_utf8_offset_from_utf16(text, length, range.location, false, start) &&
+        xui_utf8_offset_from_utf16(text, length, NSMaxRange(range), false, end);
+}
+
+bool xui_lua_host_get_edit_selection(xui_lua_host *host, xui_widget_id slot, size_t *start, size_t *end)
+{
+    @autoreleasepool {
+        NSTextView *edit = slot_text_view(host, slot);
+        if (!edit || edit.hasMarkedText) return false;
+        return text_view_selection(edit, start, end);
+    }
+}
+
+bool xui_lua_host_set_edit_selection(xui_lua_host *host, xui_widget_id slot, size_t start, size_t end)
+{
+    @autoreleasepool {
+        NSTextView *edit = slot_text_view(host, slot);
+        if (!edit || edit.hasMarkedText) return false;
+        NSString *value = edit.string;
+        const char *text = value.UTF8String;
+        if (!text || end > strlen(text)) return false;
+        size_t first, last;
+        if (!xui_utf8_utf16_length(text, start, &first) || !xui_utf8_utf16_length(text, end, &last)) return false;
+        const NSRange range = NSMakeRange(first, last - first);
+        edit.selectedRange = range;
+        [edit scrollRangeToVisible:range];
+        return true;
+    }
+}
+
+bool xui_lua_host_replace_edit_selection(xui_lua_host *host, xui_widget_id slot, const char *text)
+{
+    @autoreleasepool {
+        NSTextView *edit = slot_text_view(host, slot);
+        if (!edit || !edit.editable || edit.hasMarkedText || (edit.isFieldEditor && strpbrk(text, "\r\n")))
+            return false;
+        NSString *value = [NSString stringWithUTF8String:text];
+        if (!value) return false;
+        size_t start, end;
+        if (!text_view_selection(edit, &start, &end)) return false;
+        [edit insertText:value replacementRange:edit.selectedRange];
         return true;
     }
 }

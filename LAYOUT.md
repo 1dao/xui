@@ -284,6 +284,16 @@ UTF-8 `text` at the time of the event. Programmatic changes through
 `set_edit_text` are silent. Input method composition does not submit
 the field while text is still being composed.
 
+An edit handle provides `get_edit_selection()` and
+`set_edit_selection(start[, end])`. Offsets are zero-based UTF-8 bytes
+in the text returned by `get_text()` and must fall on code point boundaries.
+An equal start and end represent the caret. `replace_selection(text)`
+replaces that range, or inserts at the caret, and moves the caret after the
+new text. Like `set_text()`, it does not queue a user change event. A
+read-only edit allows selection. Active input method composition must finish
+before operating on a selection. On AppKit, a single-line field must have
+focus so that its native field editor is available.
+
 `window:set_shortcut(key, modifiers, action[, edit_id])` binds a shortcut
 for the active window. Supply the ID of an edit slot to limit the binding
 to that editor while it has focus. An edit-specific binding takes precedence

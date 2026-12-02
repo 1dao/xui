@@ -487,6 +487,82 @@ bool xui_lua_host_set_edit_text(xui_lua_host *window, xui_widget_id slot, const 
     return changed;
 }
 
+/* Lua counts UTF-8 bytes in the LF-normalized text returned by get_text. */
+static bool edit_offset(const wchar_t *text, size_t offset, bool from_bytes, size_t *result)
+{
+    size_t bytes = 0, native = 0;
+    while ((from_bytes ? bytes : native) < offset && text[native]) {
+        const unsigned value = text[native++];
+        if (value == '\r' && text[native] == '\n') {
+            ++native;
+            ++bytes;
+        } else if (value >= 0xd800 && value <= 0xdbff) {
+            const unsigned low = text[native];
+            if (low < 0xdc00 || low > 0xdfff) return false;
+            ++native;
+            bytes += 4;
+        } else if (value >= 0xdc00 && value <= 0xdfff) {
+            return false;
+        } else {
+            bytes += value < 0x80 ? 1 : value < 0x800 ? 2 : 3;
+        }
+    }
+    if ((from_bytes ? bytes : native) != offset) return false;
+    *result = from_bytes ? native : bytes;
+    return true;
+}
+
+bool xui_lua_host_get_edit_selection(xui_lua_host *window, xui_widget_id slot, size_t *start, size_t *end)
+{
+    const HWND edit = GetDlgItem(window->hwnd, (int)slot);
+    const lua_edit *state = edit_state(edit);
+    if (!state || state->composing) return false;
+    DWORD first = 0, last = 0;
+    SendMessageW(edit, EM_GETSEL, (WPARAM)&first, (LPARAM)&last);
+    wchar_t *text = xui_win32_read_control_text(edit);
+    const bool ok = text && edit_offset(text, first, false, start) && edit_offset(text, last, false, end);
+    free(text);
+    return ok;
+}
+
+bool xui_lua_host_set_edit_selection(xui_lua_host *window, xui_widget_id slot, size_t start, size_t end)
+{
+    const HWND edit = GetDlgItem(window->hwnd, (int)slot);
+    const lua_edit *state = edit_state(edit);
+    if (!state || state->composing) return false;
+    wchar_t *text = xui_win32_read_control_text(edit);
+    size_t first, last;
+    const bool ok = text && edit_offset(text, start, true, &first) && edit_offset(text, end, true, &last);
+    free(text);
+    if (!ok) return false;
+    SendMessageW(edit, EM_SETSEL, (WPARAM)first, (LPARAM)last);
+    SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+    return true;
+}
+
+bool xui_lua_host_replace_edit_selection(xui_lua_host *window, xui_widget_id slot, const char *text)
+{
+    const HWND edit = GetDlgItem(window->hwnd, (int)slot);
+    const lua_edit *state = edit_state(edit);
+    if (!state || state->mode == XUI_EDIT_READ_ONLY || state->composing || !IsWindowEnabled(edit)) return false;
+    wchar_t *wide = native_edit_text(text, state->mode == XUI_EDIT_MULTILINE);
+    if (!wide) return false;
+    DWORD first = 0, last = 0;
+    SendMessageW(edit, EM_GETSEL, (WPARAM)&first, (LPARAM)&last);
+    wchar_t *previous = xui_win32_read_control_text(edit);
+    size_t boundary;
+    const size_t limit = (size_t)SendMessageW(edit, EM_GETLIMITTEXT, 0, 0);
+    const bool ok = previous && last >= first && edit_offset(previous, first, false, &boundary) &&
+        edit_offset(previous, last, false, &boundary) && wcslen(previous) - (last - first) + wcslen(wide) <= limit;
+    if (ok) {
+        SendMessageW(edit, EM_REPLACESEL, TRUE, (LPARAM)wide);
+        SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+    }
+    free(previous);
+    free(wide);
+    return ok;
+}
+
 void xui_lua_host_remove_control(xui_lua_host *window, xui_widget_id slot)
 {
     HWND control = GetDlgItem(window->hwnd, (int)slot);

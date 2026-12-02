@@ -25,6 +25,9 @@ bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char
 /* Returns a malloc-owned UTF-8 string, or NULL on failure. */
 char *xui_lua_host_get_edit_text(xui_lua_host *host, xui_widget_id slot);
 bool xui_lua_host_set_edit_text(xui_lua_host *host, xui_widget_id slot, const char *text);
+bool xui_lua_host_get_edit_selection(xui_lua_host *host, xui_widget_id slot, size_t *start, size_t *end);
+bool xui_lua_host_set_edit_selection(xui_lua_host *host, xui_widget_id slot, size_t start, size_t end);
+bool xui_lua_host_replace_edit_selection(xui_lua_host *host, xui_widget_id slot, const char *text);
 bool xui_lua_host_focus_edit(xui_lua_host *host, xui_widget_id slot);
 xui_widget_id xui_lua_host_focused_edit(xui_lua_host *host);
 void xui_lua_host_focus_canvas(xui_lua_host *host);

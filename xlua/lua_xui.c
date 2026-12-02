@@ -870,6 +870,48 @@ static int widget_set_text(lua_State *L)
     return 1;
 }
 
+static int widget_get_edit_selection(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    size_t start, end;
+    if (!widget.slot || !xui_lua_host_get_edit_selection(window->host, widget.id, &start, &end))
+        return fail(L, "Could not read the native edit selection");
+    lua_pushinteger(L, (lua_Integer)start);
+    lua_pushinteger(L, (lua_Integer)end);
+    return 2;
+}
+
+static int widget_set_edit_selection(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    const lua_Integer start = luaL_checkinteger(L, 2);
+    const lua_Integer end = luaL_optinteger(L, 3, start);
+    luaL_argcheck(L, start >= 0 && (lua_Unsigned)start <= SIZE_MAX, 2, "invalid selection start");
+    luaL_argcheck(L, end >= start && (lua_Unsigned)end <= SIZE_MAX, 3, "invalid selection end");
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!widget.slot || !xui_lua_host_set_edit_selection(window->host, widget.id, (size_t)start, (size_t)end))
+        return fail(L, "Could not set the native edit selection");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int widget_replace_selection(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    const char *text = c_string(L, 2);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    window->setting_control = true;
+    const bool changed = widget.slot && xui_lua_host_replace_edit_selection(window->host, widget.id, text);
+    window->setting_control = false;
+    if (!changed) return fail(L, "Could not replace the native edit selection");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int widget_get_value(lua_State *L)
 {
     lua_widget widget;
@@ -1383,6 +1425,8 @@ int luaopen_xui(lua_State *L)
         {"set_enabled", widget_set_enabled}, {"is_enabled", widget_is_enabled},
         {"set_focus_enabled", widget_set_focus_enabled},
         {"get_text", widget_get_text}, {"set_text", widget_set_text}, {"attach_edit", widget_attach_edit},
+        {"get_edit_selection", widget_get_edit_selection}, {"set_edit_selection", widget_set_edit_selection},
+        {"replace_selection", widget_replace_selection},
         {"get_value", widget_get_value}, {"set_value", widget_set_value},
         {"set_nodes", widget_set_nodes}, {"refresh_nodes", widget_refresh_nodes},
         {"set_rich_nodes", widget_set_rich_nodes}, {"scroll_position", widget_scroll_position},
