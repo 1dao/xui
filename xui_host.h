@@ -1,7 +1,7 @@
-#ifndef XUI_WINDOW_HOST_H
-#define XUI_WINDOW_HOST_H
+#ifndef XUI_HOST_H
+#define XUI_HOST_H
 
-#include "window.h"
+#include "xui.h"
 
 typedef struct xui_window_host xui_window_host;
 typedef void (*xui_window_control_event)(void *context, xui_widget_id slot, bool submit);

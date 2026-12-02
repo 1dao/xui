@@ -102,7 +102,7 @@ or `xui_set_tree_callback` as before.
 
 ## Using a native window from C or C++
 
-Include [window.h](window.h) and link the standalone window library.
+Include [xui.h](xui.h) and link the standalone window library.
 `mingw32-make window window-example` on Windows or
 `make window window-example` on macOS builds `libxui_window.a` and
 [the C example](examples/window.c). With MSVC, `build.bat release`

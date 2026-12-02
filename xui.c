@@ -1,5 +1,5 @@
-#include "window.h"
-#include "window_host.h"
+#include "xui.h"
+#include "xui_host.h"
 #include "ui.inl"
 
 #include <math.h>

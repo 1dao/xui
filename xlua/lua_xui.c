@@ -8,7 +8,7 @@
 #include "minilua.h"
 #endif
 
-#include "window.h"
+#include "xui.h"
 #include "utils.h"
 
 #include <float.h>

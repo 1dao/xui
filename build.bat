@@ -98,9 +98,9 @@ lib /nologo /OUT:"bin\xui_d3d11%SUFFIX%.lib" "%OBJDIR%\d3d11_renderer.obj" "%OBJ
 lib /nologo /OUT:"bin\xui_win32%SUFFIX%.lib" "%OBJDIR%\win32_input.obj" "%OBJDIR%\win32.obj" || goto failed
 set CHAT_OBJECTS="%OBJDIR%\chat_view.obj" "%OBJDIR%\chat_session.obj" "%OBJDIR%\chat_protocol.obj" "%OBJDIR%\chat_history.obj"
 set WIN32_LIBS=d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib ole32.lib uuid.lib gdi32.lib comctl32.lib dwmapi.lib advapi32.lib winhttp.lib
-cl %COMMON% %FLAGS% /c window.c /Fo"%OBJDIR%\window.obj" || goto failed
-cl %COMMON% %FLAGS% /c window_win32.c /Fo"%OBJDIR%\window_win32.obj" || goto failed
-lib /nologo /OUT:"bin\xui_window%SUFFIX%.lib" "%OBJDIR%\window.obj" "%OBJDIR%\window_win32.obj" "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
+cl %COMMON% %FLAGS% /c xui.c /Fo"%OBJDIR%\xui.obj" || goto failed
+cl %COMMON% %FLAGS% /c xui_host_win32.c /Fo"%OBJDIR%\xui_host_win32.obj" || goto failed
+lib /nologo /OUT:"bin\xui_window%SUFFIX%.lib" "%OBJDIR%\xui.obj" "%OBJDIR%\xui_host_win32.obj" "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
 if "%BUILD_LUA%"=="1" (
     if not exist "%XNET_ROOT%\bin\xnet.lib" (
         echo [ERROR] Set XNET_ROOT to the built xnet2lua checkout with the Lua import library.
@@ -146,7 +146,7 @@ exit /b 0
 
 :clean_objects
 if exist "%~1\" (
-    for %%F in (ui.obj ui_tree.obj utils.obj layout.obj yyjson.obj chat_view.obj chat_session.obj chat_protocol.obj chat_history.obj d3d11_renderer.obj d3d11_sdk.obj win32_tests.obj win32_host.obj win32_controls.obj win32_settings.obj win32_workspace.obj win32_inspector.obj win32_input.obj win32.obj window.obj window_win32.obj window_example.obj lua_xui.obj lua_xui_win32.obj lua_chat.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
+    for %%F in (ui.obj ui_tree.obj utils.obj layout.obj yyjson.obj chat_view.obj chat_session.obj chat_protocol.obj chat_history.obj d3d11_renderer.obj d3d11_sdk.obj win32_tests.obj win32_host.obj win32_controls.obj win32_settings.obj win32_workspace.obj win32_inspector.obj win32_input.obj win32.obj xui.obj xui_host_win32.obj window_example.obj lua_xui.obj lua_xui_win32.obj lua_chat.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
     rd "%~1" 2>nul
 )
 if exist ".obj-msvc\" rd ".obj-msvc" 2>nul
