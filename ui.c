@@ -597,6 +597,11 @@ static bool same_hit(hit a, hit b)
         a.scrollbar == b.scrollbar && a.text == b.text;
 }
 
+xui_widget_id _xui_widget_at(const xui_ui *ui, xui_point position)
+{
+    return hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds).widget;
+}
+
 bool _xui_pointer_move(xui_ui *ui, xui_point position)
 {
     if (!ui) return false;

@@ -432,6 +432,18 @@ static int widget_get_selected_text(lua_State *L)
     return 1;
 }
 
+static int widget_set_tree_copy_enabled(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    luaL_checktype(L, 2, LUA_TBOOLEAN);
+    if (xui_window_closed(window)) return fail(L, "The xui window is closed");
+    if (!xui_window_set_tree_copy_enabled(window, widget.id, lua_toboolean(L, 2)))
+        return fail(L, "The widget has no tree viewport");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int widget_get_selection(lua_State *L)
 {
     lua_widget widget;
@@ -1096,6 +1108,7 @@ int luaopen_xui(lua_State *L)
         {"set_nodes", widget_set_nodes}, {"refresh_nodes", widget_refresh_nodes},
         {"set_rich_nodes", widget_set_rich_nodes}, {"scroll_position", widget_scroll_position},
         {"scroll_to", widget_scroll_to}, {"get_selected_text", widget_get_selected_text},
+        {"set_tree_copy_enabled", widget_set_tree_copy_enabled},
         {"get_selection", widget_get_selection}, {"set_selection", widget_set_selection}, {NULL, NULL},
     };
     static const luaL_Reg module[] = {{"open", open_window}, {NULL, NULL}};

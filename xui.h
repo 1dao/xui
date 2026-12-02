@@ -89,6 +89,9 @@ bool xui_window_set_scroll(xui_window *window, xui_widget_id id, float position)
 bool xui_window_get_tree_selection(const xui_window *window, xui_widget_id id, const char **node, const char **label);
 bool xui_window_set_tree_selection(xui_window *window, xui_widget_id id, const char *node);
 bool xui_window_read_tree_selection(const xui_window *window, xui_widget_id id, char **text);
+/* Opt in to Ctrl+C / Cmd+C on the focused tree and a native Copy menu on
+ * right-click over a tree with selected text. The menu tracks until dismissed. */
+bool xui_window_set_tree_copy_enabled(xui_window *window, xui_widget_id id, bool enabled);
 bool xui_window_get_theme(const xui_window *window, xui_theme *theme);
 bool xui_window_set_theme(xui_window *window, const xui_theme *theme);
 

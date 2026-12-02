@@ -31,6 +31,14 @@
 @end
 
 @implementation XUIWindowCanvas
+- (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)mouseDown:(NSEvent *)event
+{
+    [self.window makeFirstResponder:self];
+    [super mouseDown:event];
+}
+
 - (NSMenu *)menuForEvent:(NSEvent *)event
 {
     if (self.contextMenuEvent)
@@ -391,6 +399,12 @@ void _xui_window_host_focus_canvas(xui_window_host *host)
     XUIWindowHost *window = native_window(host);
     if (![window.window makeFirstResponder:window.canvas])
         [window.window makeFirstResponder:nil];
+}
+
+bool _xui_window_host_canvas_focused(xui_window_host *host)
+{
+    XUIWindowHost *window = native_window(host);
+    return window.window.firstResponder == window.canvas;
 }
 
 bool _xui_window_host_attach_splitter(xui_window_host *host, xui_widget_id divider,

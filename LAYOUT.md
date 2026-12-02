@@ -288,6 +288,12 @@ IDs across updates to preserve text selection. `tree:scroll_position()`
 returns the current offset and limit in logical units, and
 `tree:scroll_to(offset)` clamps an offset to that range.
 `tree:get_selected_text()` returns the selected text or nil.
+`tree:set_tree_copy_enabled(true)` enables Ctrl+C on Windows or Cmd+C on
+macOS when the tree has focus and selected text. It also shows a native Copy
+menu when the user right-clicks that tree with a text selection. Menu tracking
+waits for the user to choose or dismiss it. Other right-clicks still emit the
+usual context menu event. Native controls keep their own copy behavior, and
+registered shortcuts take precedence over the tree's default shortcut.
 `tree:set_focus_enabled(false)` keeps a transcript out of keyboard
 focus navigation while allowing mouse text selection and scrolling.
 

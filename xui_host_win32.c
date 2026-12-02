@@ -416,6 +416,11 @@ void _xui_window_host_focus_canvas(xui_window_host *window)
     SetFocus(window->hwnd);
 }
 
+bool _xui_window_host_canvas_focused(xui_window_host *window)
+{
+    return GetFocus() == window->hwnd;
+}
+
 bool _xui_window_host_attach_splitter(xui_window_host *window, xui_widget_id divider,
     xui_splitter *state, xui_window_splitter_drag drag, void *context)
 {

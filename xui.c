@@ -142,9 +142,33 @@ static void enqueue_event(void *context, const xui_layout_event *data)
     queue_event(context, XUI_WINDOW_WIDGET, data, (xui_rect){0});
 }
 
+static bool can_copy_tree(const xui_window *window, xui_widget_id id)
+{
+    return id < window->ui->count && window->ui->widgets[id].tree_copy_enabled &&
+        xui_tree_copy_text(window->ui, id, NULL, 0) != 0;
+}
+
+static bool copy_tree(xui_window *window, xui_widget_id id)
+{
+    char *text;
+    if (!xui_window_read_tree_selection(window, id, &text)) return false;
+    const bool copied = text && xui_window_set_clipboard(window, text);
+    xui_window_free_text(text);
+    return copied;
+}
+
 static void enqueue_context_menu(void *context, xui_point point)
 {
-    queue_event(context, XUI_WINDOW_CONTEXT_MENU, NULL, (xui_rect){.x = point.x, .y = point.y});
+    xui_window *window = context;
+    const xui_widget_id id = _xui_widget_at(window->ui, point);
+    if (can_copy_tree(window, id)) {
+        const xui_popup_item item = {.label = "Copy", .enabled = true};
+        size_t selected;
+        const xui_window_result result = xui_window_popup_menu(window, point, &item, 1, &selected);
+        if (result == XUI_WINDOW_OK) copy_tree(window, id);
+        if (result != XUI_WINDOW_ERROR) return;
+    }
+    queue_event(window, XUI_WINDOW_CONTEXT_MENU, NULL, (xui_rect){.x = point.x, .y = point.y});
 }
 
 static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widget_id edit)
@@ -159,7 +183,12 @@ static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widg
             break;
         }
     }
-    if (!match) return false;
+    if (!match) {
+        if (key->data.key.code != XUI_KEY_C || key->modifiers != xui_window_primary_modifier() ||
+            !_xui_window_host_canvas_focused(window->host)) return false;
+        const xui_widget_id id = xui_focused_widget(window->ui);
+        return can_copy_tree(window, id) && (key->data.key.repeat || copy_tree(window, id));
+    }
     if (!key->data.key.repeat) {
         const xui_layout_event data = {.name = match->action,
             .id = edit != XUI_INVALID_WIDGET ? xui_layout_widget_name(window->layout, edit) : NULL};
@@ -546,6 +575,13 @@ bool xui_window_set_tree_selection(xui_window *window, xui_widget_id id, const c
 bool xui_window_read_tree_selection(const xui_window *window, xui_widget_id id, char **text)
 {
     return !xui_window_closed(window) && text && xui_tree_read_selection(window->ui, id, text);
+}
+
+bool xui_window_set_tree_copy_enabled(xui_window *window, xui_widget_id id, bool enabled)
+{
+    if (xui_window_closed(window) || id >= window->ui->count || !window->ui->widgets[id].tree) return false;
+    window->ui->widgets[id].tree_copy_enabled = enabled;
+    return true;
 }
 
 bool xui_window_get_theme(const xui_window *window, xui_theme *theme)

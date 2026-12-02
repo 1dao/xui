@@ -32,6 +32,7 @@ bool _xui_window_host_replace_edit_selection(xui_window_host *host, xui_widget_i
 bool _xui_window_host_focus_edit(xui_window_host *host, xui_widget_id slot);
 xui_widget_id _xui_window_host_focused_edit(xui_window_host *host);
 void _xui_window_host_focus_canvas(xui_window_host *host);
+bool _xui_window_host_canvas_focused(xui_window_host *host);
 bool _xui_window_host_attach_splitter(xui_window_host *host, xui_widget_id divider,
     xui_splitter *state, xui_window_splitter_drag drag, void *context);
 bool _xui_window_host_attach_choice(xui_window_host *host, const xui_layout_control *control);
