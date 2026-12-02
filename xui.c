@@ -45,6 +45,7 @@ struct window_splitter {
     xui_splitter state;
     xui_widget_id parent, first, second, divider;
     float requested;
+    bool collapsed;
 };
 
 static void enqueue_control(void *context, xui_widget_id slot, bool submit);
@@ -697,7 +698,7 @@ static bool splitter_space(const window_splitter *splitter, xui_rect *parent, fl
 {
     if (!xui_get_bounds(splitter->window->ui, splitter->parent, parent)) return false;
     const float extent = splitter->state.axis == XUI_SPLIT_X ? parent->width : parent->height;
-    *gap = fminf(splitter->state.hit_size, extent);
+    *gap = splitter->collapsed ? 0 : fminf(splitter->state.hit_size, extent);
     *space = extent - *gap;
     return true;
 }
@@ -709,7 +710,7 @@ static void layout_splitters(void *context)
         xui_rect parent;
         float gap, space;
         if (!splitter_space(item, &parent, &gap, &space)) continue;
-        const float first = xui_splitter_clamp(&item->state, item->requested, space);
+        const float first = item->collapsed ? 0 : xui_splitter_clamp(&item->state, item->requested, space);
         if (item->state.axis == XUI_SPLIT_X) {
             xui_set_bounds(window->ui, item->first, (xui_rect){0, 0, first, parent.height});
             xui_set_bounds(window->ui, item->divider, (xui_rect){first, 0, gap, parent.height});
@@ -734,7 +735,7 @@ static void drag_splitter(void *context, xui_point point)
     window_splitter *item = context;
     xui_rect parent;
     float center, gap, space;
-    if (!xui_splitter_move(&item->state, point, &center) ||
+    if (item->collapsed || !xui_splitter_move(&item->state, point, &center) ||
         !splitter_space(item, &parent, &gap, &space)) return;
     const float origin = item->state.axis == XUI_SPLIT_X ? parent.x : parent.y;
     const float position = xui_splitter_clamp(&item->state, center - origin - gap / 2, space);
@@ -790,6 +791,22 @@ bool xui_window_set_splitter_position(xui_window *window, xui_widget_id divider,
         if (item->divider != divider) continue;
         item->requested = position;
         apply_splitters(window);
+        return true;
+    }
+    return false;
+}
+
+bool xui_window_set_splitter_collapsed(xui_window *window, xui_widget_id divider, bool collapsed)
+{
+    if (xui_window_closed(window)) return false;
+    for (window_splitter *item = window->splitters; item; item = item->next) {
+        if (item->divider != divider) continue;
+        if (item->collapsed != collapsed) {
+            item->collapsed = collapsed;
+            xui_set_visible(window->ui, item->first, !collapsed);
+            xui_set_visible(window->ui, item->divider, !collapsed);
+            apply_splitters(window);
+        }
         return true;
     }
     return false;

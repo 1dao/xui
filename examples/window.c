@@ -46,9 +46,15 @@ int main(int argc, char **argv)
     if (self_test) {
         xui_window_event event;
         xui_rect bounds;
+        float width, height;
         int value;
         if (!xui_window_bounds(window, sidebar, &bounds) || bounds.width != 130 ||
             !xui_window_set_splitter_position(window, divider, 160) ||
+            !xui_window_bounds(window, sidebar, &bounds) || bounds.width != 160 ||
+            !xui_window_set_splitter_collapsed(window, divider, true) ||
+            !xui_window_size(window, &width, &height) ||
+            !xui_window_bounds(window, content, &bounds) || bounds.x != 0 || bounds.width != width ||
+            !xui_window_set_splitter_collapsed(window, divider, false) ||
             !xui_window_bounds(window, sidebar, &bounds) || bounds.width != 160 ||
             !xui_window_get_value(window, choice, &value) || value != 1 ||
             !xui_window_set_value(window, choice, 2) || !xui_window_get_value(window, choice, &value) || value != 2 ||

@@ -270,6 +270,18 @@ static int set_splitter_position(lua_State *L)
     return 1;
 }
 
+static int set_splitter_collapsed(lua_State *L)
+{
+    xui_window *window = get_window(L);
+    const char *name = c_string(L, 2);
+    luaL_checktype(L, 3, LUA_TBOOLEAN);
+    const xui_widget_id divider = xui_window_find(window, name);
+    if (!xui_window_set_splitter_collapsed(window, divider, lua_toboolean(L, 3)))
+        return fail(L, "Unknown splitter");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 typedef enum {
     TREE_REPLACE, TREE_REFRESH, TREE_RICH_TOP, TREE_RICH_END, TREE_RICH_PRESERVE, TREE_RICH_FOLLOW,
 } tree_update;
@@ -1189,6 +1201,7 @@ int luaopen_xui(lua_State *L)
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
         {"set_edit_text", set_edit_text}, {"set_shortcut", set_shortcut},
         {"attach_splitter", attach_splitter}, {"set_splitter_position", set_splitter_position},
+        {"set_splitter_collapsed", set_splitter_collapsed},
         {"popup_menu", popup_menu}, {"popup_menu_at", popup_menu_at},
         {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
         {"set_frame_colors", window_set_frame_colors},

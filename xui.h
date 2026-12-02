@@ -124,6 +124,9 @@ bool xui_window_set_shortcut(xui_window *window, xui_key key, unsigned modifiers
 bool xui_window_attach_splitter(xui_window *window, xui_widget_id divider, xui_widget_id first,
     xui_widget_id second, const xui_window_splitter *options, float position);
 bool xui_window_set_splitter_position(xui_window *window, xui_widget_id divider, float position);
+/* Hide the leading pane and divider and give their space to the second pane.
+ * Expanding restores the requested divider position, subject to pane limits. */
+bool xui_window_set_splitter_collapsed(xui_window *window, xui_widget_id divider, bool collapsed);
 /* Modal calls stay on the calling UI thread. Menu indices are one-based. */
 xui_window_result xui_window_popup_menu(xui_window *window, xui_point point, const xui_popup_item *items,
     size_t count, size_t *selected);

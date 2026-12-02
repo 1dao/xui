@@ -379,6 +379,9 @@ Each parent can contain one splitter.
 
 `window:set_splitter_position(divider_id, position)` changes the requested
 first pane size. Read the current clamped size via `first:bounds()`.
+`window:set_splitter_collapsed(divider_id, true)` hides the first pane and
+divider so the second pane fills the parent. Pass `false` to restore the
+requested position, clamped to the available space.
 
 ### Native popup menus
 
