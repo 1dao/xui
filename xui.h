@@ -24,7 +24,7 @@ typedef enum { XUI_WINDOW_OK, XUI_WINDOW_NO_RESULT, XUI_WINDOW_ERROR } xui_windo
 typedef enum { XUI_DIALOG_OPEN, XUI_DIALOG_SAVE, XUI_DIALOG_FOLDER } xui_dialog_kind;
 typedef enum { XUI_EDIT_SCROLLBAR_DEFAULT, XUI_EDIT_SCROLLBAR_AUTO, XUI_EDIT_SCROLLBAR_HIDDEN } xui_edit_scrollbar;
 typedef struct {
-    const char *placeholder; /* Optional UTF-8 cue for an empty editable multiline control. */
+    const char *placeholder; /* Optional single-line UTF-8 cue for an empty editable control. */
     xui_edit_scrollbar scrollbar;
 } xui_edit_options;
 typedef struct { const char *title, *directory, *name; } xui_dialog_options;
@@ -59,7 +59,11 @@ bool xui_window_is_slot(const xui_window *window, xui_widget_id id);
 bool xui_window_size(const xui_window *window, float *width, float *height);
 
 bool xui_window_bounds(const xui_window *window, xui_widget_id id, xui_rect *bounds);
+/* Set parent-relative bounds and replace the widget's declarative anchors. */
+bool xui_window_set_bounds(xui_window *window, xui_widget_id id, xui_rect bounds);
 bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color);
+/* NULL restores the window theme for this button. */
+bool xui_window_set_button_style(xui_window *window, xui_widget_id id, const xui_button_style *style);
 bool xui_window_set_visible(xui_window *window, xui_widget_id id, bool visible);
 bool xui_window_set_enabled(xui_window *window, xui_widget_id id, bool enabled);
 bool xui_window_is_enabled(const xui_window *window, xui_widget_id id);

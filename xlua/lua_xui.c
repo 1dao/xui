@@ -162,6 +162,21 @@ static int widget_focus(lua_State *L)
     return 1;
 }
 
+static int widget_set_bounds(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    const lua_Number x = luaL_checknumber(L, 2), y = luaL_checknumber(L, 3);
+    const lua_Number width = luaL_checknumber(L, 4), height = luaL_checknumber(L, 5);
+    if (!isfinite(x) || !isfinite(y) || !isfinite(width) || !isfinite(height) ||
+        fabs(x) > FLT_MAX || fabs(y) > FLT_MAX || width < 0 || width > FLT_MAX || height < 0 || height > FLT_MAX)
+        return fail(L, "Invalid widget bounds");
+    if (!xui_window_set_bounds(window, widget.id, (xui_rect){(float)x, (float)y, (float)width, (float)height}))
+        return fail(L, "Could not set widget bounds");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int widget_has_focus(lua_State *L)
 {
     lua_widget widget;
@@ -1158,7 +1173,8 @@ int luaopen_xui(lua_State *L)
         {NULL, NULL},
     };
     static const luaL_Reg widget_methods[] = {
-        {"bounds", widget_bounds}, {"set_visible", widget_set_visible}, {"focus", widget_focus},
+        {"bounds", widget_bounds}, {"set_bounds", widget_set_bounds},
+        {"set_visible", widget_set_visible}, {"focus", widget_focus},
         {"has_focus", widget_has_focus},
         {"set_enabled", widget_set_enabled}, {"is_enabled", widget_is_enabled},
         {"set_focus_enabled", widget_set_focus_enabled},

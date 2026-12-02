@@ -469,7 +469,8 @@ bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, c
     if (placeholder) {
         wchar_t name[32];
         swprintf(name, sizeof(name) / sizeof(*name), L"%zu", slot);
-        const xui_win32_edit_spec spec = {.name = name, .text = wide, .style = style, .id = (UINT)slot};
+        const xui_win32_edit_spec spec = {.name = name, .text = wide, .style = style, .id = (UINT)slot,
+            .placeholder = mode == XUI_EDIT_SINGLE_LINE ? placeholder : NULL};
         edit = xui_win32_edit_create(window->hwnd, window->instance, (RECT){0}, &spec);
     } else {
         edit = CreateWindowExW(0, L"EDIT", wide, WS_CHILD | WS_TABSTOP | style,

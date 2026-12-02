@@ -220,6 +220,8 @@ or pasting the display name.
 
 `window:find(id)` returns a widget handle or nil for an unknown ID.
 `widget:bounds()` returns window-relative logical `x, y, width, height`.
+`widget:set_bounds(x, y, width, height)` uses parent-relative logical
+coordinates and replaces that widget's declarative anchors.
 `widget:set_visible(visible)` also updates native editors attached to
 slots in that subtree. `widget:focus()` sets keyboard focus in the xui
 widget tree for focusable controls such as buttons and trees. On a slot
@@ -309,8 +311,8 @@ editable text or `read_only` for a selectable, scrollable text display.
 The control follows the slot on resize.
 Pass an optional options table after the mode, either on the window or the slot.
 For example, `slot:attach_edit("", "multiline", {placeholder = "Write a note", scrollbar = "auto"})`.
-The placeholder is a single line of hint text and is shown while the edit is
-empty (on Windows, while it is also unfocused). Multiline and read-only edits
+The placeholder is a single line of hint text for empty editable controls.
+On Windows, a multiline edit shows it while unfocused. Multiline and read-only edits
 accept `scrollbar = "default"` for the platform default, `"auto"` for an
 overflow scrollbar, or `"hidden"` to hide the bar while keeping the text scrollable.
 `window:get_edit_text(slot_id)` reads its current UTF-8 text and

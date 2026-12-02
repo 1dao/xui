@@ -436,6 +436,7 @@ bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, con
         NSView *control;
         if (mode == XUI_EDIT_SINGLE_LINE) {
             NSTextField *edit = [NSTextField textFieldWithString:value];
+            edit.placeholderString = placeholder;
             edit.tag = (NSInteger)slot;
             edit.usesSingleLineMode = YES;
             edit.delegate = window;

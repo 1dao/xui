@@ -117,6 +117,9 @@ if self_test then
     assert(not pcall(window.set_theme, window, {tree = {text = '#xyzzzz'}}))
     assert(not pcall(window.set_frame_colors, window, {unknown = '#FFFFFF'}))
     assert(not pcall(window.set_frame_colors, window, {caption = '#xyzzzz'}))
+    assert(not save:set_bounds(16, 173, -1, 34))
+    assert(save:set_bounds(20, 173, 110, 34))
+    assert(save:bounds() == 20)
     local frame_set, frame_error = window:set_frame_colors{caption = '#253040', text = '#FFFFFF', border = '#456780'}
     if frame_set then
         assert(window:set_frame_colors{caption = '#304050'})

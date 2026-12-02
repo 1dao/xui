@@ -350,9 +350,26 @@ static bool redraw(xui_window *window, bool changed)
     return changed;
 }
 
+bool xui_window_set_bounds(xui_window *window, xui_widget_id id, xui_rect bounds)
+{
+    if (xui_window_closed(window) || id == XUI_ROOT || !xui_set_bounds(window->ui, id, bounds)) return false;
+    _xui_window_host_sync_controls(window->host);
+    return redraw(window, true);
+}
+
 bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color)
 {
     return !xui_window_closed(window) && redraw(window, xui_set_color(window->ui, id, color));
+}
+
+bool xui_window_set_button_style(xui_window *window, xui_widget_id id, const xui_button_style *style)
+{
+    if (xui_window_closed(window) || id >= window->ui->count || window->ui->widgets[id].kind != BUTTON ||
+        (style && !_xui_valid_font_size(style->text_size))) return false;
+    widget *button = &window->ui->widgets[id];
+    if (style) button->button_style = *style;
+    button->use_theme = !style;
+    return redraw(window, true);
 }
 
 bool xui_window_set_visible(xui_window *window, xui_widget_id id, bool visible)
@@ -420,7 +437,7 @@ bool xui_window_attach_edit_with_options(xui_window *window, xui_widget_id slot,
 {
     if (options && (options->scrollbar < XUI_EDIT_SCROLLBAR_DEFAULT || options->scrollbar > XUI_EDIT_SCROLLBAR_HIDDEN ||
         (mode == XUI_EDIT_SINGLE_LINE && options->scrollbar != XUI_EDIT_SCROLLBAR_DEFAULT) ||
-        (options->placeholder && (mode != XUI_EDIT_MULTILINE || strpbrk(options->placeholder, "\r\n"))))) return false;
+        (options->placeholder && (mode == XUI_EDIT_READ_ONLY || strpbrk(options->placeholder, "\r\n"))))) return false;
     return xui_window_is_slot(window, slot) && text && mode >= XUI_EDIT_SINGLE_LINE && mode <= XUI_EDIT_READ_ONLY &&
         _xui_window_host_attach_edit(window->host, slot, text, mode, options);
 }
