@@ -100,9 +100,24 @@ Event pointers and strings are borrowed for the duration of `emit`.
 For a programmatically bound C handler, use `xui_set_button_callback`
 or `xui_set_tree_callback` as before.
 
+## Using a native window from C or C++
+
+Include [window.h](window.h) and link the standalone window library.
+`mingw32-make window window-example` on Windows or
+`make window window-example` on macOS builds `libxui_window.a` and
+[the C example](examples/window.c). With MSVC, `build.bat release`
+produces `bin/xui_window.lib`, and adding `test` builds and runs the example.
+The example's link rules list the required system libraries.
+These targets use neither Lua headers nor a script runtime.
+
+Create and destroy the window on the same UI thread. AppKit requires the
+process main thread. Call `xui_window_step(window, 0, ...)` in an existing
+poll loop, then drain `xui_window_poll_event()`. Copy strings that must
+outlive the next poll, and release owned text with `xui_window_free_text()`.
+
 ## Using xui from Lua on Windows and macOS
 
-The native Lua bindings and their platform adapters are in `xlua/`.
+The Lua binding in `xlua/` links the same C window library.
 The `xui` module uses the caller's UI thread and does not start a UI
 thread or require an xnet event loop. Create, drive, and close the window
 on the same thread. AppKit requires the process main thread.

@@ -1,4 +1,4 @@
-#include "lua_xui_host.h"
+#include "window_host.h"
 
 #include "d3d11_renderer.h"
 #include "utils.h"
@@ -14,15 +14,15 @@
 static const wchar_t window_class[] = L"xui.lua.window";
 static SRWLOCK class_lock = SRWLOCK_INIT;
 
-typedef struct lua_win32_splitter {
-    struct lua_win32_splitter *next;
+typedef struct window_win32_splitter {
+    struct window_win32_splitter *next;
     xui_widget_id divider;
     xui_splitter *state;
-    xui_lua_splitter_drag drag;
+    xui_window_splitter_drag drag;
     void *context;
-} lua_win32_splitter;
+} window_win32_splitter;
 
-struct xui_lua_host {
+struct xui_window_host {
     HWND hwnd;
     HWND choice_popup;
     HINSTANCE instance;
@@ -32,22 +32,22 @@ struct xui_lua_host {
     HRESULT render_status;
     HFONT edit_font;
     UINT edit_font_dpi;
-    xui_lua_control_event control_event;
-    xui_lua_shortcut_event shortcut_event;
-    xui_lua_layout_update layout_update;
-    xui_lua_context_menu context_menu;
-    lua_win32_splitter *splitters;
+    xui_window_control_event control_event;
+    xui_window_shortcut_event shortcut_event;
+    xui_window_layout_update layout_update;
+    xui_window_context_menu context_menu;
+    window_win32_splitter *splitters;
     void *control_context;
 };
 
 typedef struct {
-    xui_lua_host *window;
+    xui_window_host *window;
     xui_edit_mode mode;
     bool composing;
     wchar_t *composition_start;
-} lua_edit;
+} window_edit;
 
-static void report_edit(const lua_edit *state, HWND edit, bool submit)
+static void report_edit(const window_edit *state, HWND edit, bool submit)
 {
     state->window->control_event(state->window->control_context, (xui_widget_id)GetDlgCtrlID(edit), submit);
 }
@@ -55,7 +55,7 @@ static void report_edit(const lua_edit *state, HWND edit, bool submit)
 static LRESULT CALLBACK edit_proc(HWND edit, UINT message, WPARAM wparam, LPARAM lparam,
     UINT_PTR id, DWORD_PTR context)
 {
-    lua_edit *state = (lua_edit *)context;
+    window_edit *state = (window_edit *)context;
     if (message == WM_NCDESTROY) {
         RemoveWindowSubclass(edit, edit_proc, id);
         free(state->composition_start);
@@ -79,19 +79,19 @@ static LRESULT CALLBACK edit_proc(HWND edit, UINT message, WPARAM wparam, LPARAM
     return result;
 }
 
-static const lua_edit *edit_state(HWND edit)
+static const window_edit *edit_state(HWND edit)
 {
     DWORD_PTR state;
-    return edit && GetWindowSubclass(edit, edit_proc, 0, &state) ? (lua_edit *)state : NULL;
+    return edit && GetWindowSubclass(edit, edit_proc, 0, &state) ? (window_edit *)state : NULL;
 }
 
 static bool filter_key(void *context, const MSG *message)
 {
-    xui_lua_host *window = context;
+    xui_window_host *window = context;
     if ((message->message != WM_KEYDOWN && message->message != WM_SYSKEYDOWN) ||
         message->wParam == VK_PROCESSKEY || GetFocus() != message->hwnd ||
         !IsWindowEnabled(message->hwnd)) return false;
-    const lua_edit *state = edit_state(message->hwnd);
+    const window_edit *state = edit_state(message->hwnd);
     if (state && state->composing) return false;
     if (message->hwnd != window->hwnd && !IsChild(window->hwnd, message->hwnd)) return false;
     xui_input_event key;
@@ -116,13 +116,13 @@ static void leave_dpi_context(DPI_AWARENESS_CONTEXT previous)
 
 static unsigned dispatch_input(void *context, const xui_input_event *event)
 {
-    xui_lua_host *window = context;
+    xui_window_host *window = context;
     const unsigned flags = xui_dispatch_input(window->ui, event);
     if (flags & XUI_INPUT_REDRAW) InvalidateRect(window->hwnd, NULL, FALSE);
     return flags;
 }
 
-static bool sync_control(xui_lua_host *window, HWND control, UINT dpi)
+static bool sync_control(xui_window_host *window, HWND control, UINT dpi)
 {
     if (window->edit_font && (HFONT)SendMessageW(control, WM_GETFONT, 0, 0) != window->edit_font)
         SendMessageW(control, WM_SETFONT, (WPARAM)window->edit_font, TRUE);
@@ -149,7 +149,7 @@ static bool sync_control(xui_lua_host *window, HWND control, UINT dpi)
     return xui_win32_sync_slot(control, window->ui, slot, dpi);
 }
 
-void xui_lua_host_sync_controls(xui_lua_host *window)
+void _xui_window_host_sync_controls(xui_window_host *window)
 {
     const UINT dpi = GetDpiForWindow(window->hwnd);
     for (HWND control = GetWindow(window->hwnd, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT))
@@ -157,7 +157,7 @@ void xui_lua_host_sync_controls(xui_lua_host *window)
     const HWND focused = GetFocus();
     if (focused && GetParent(focused) == window->hwnd &&
         (!IsWindowVisible(focused) || !IsWindowEnabled(focused))) SetFocus(window->hwnd);
-    for (lua_win32_splitter *item = window->splitters; item; item = item->next) {
+    for (window_win32_splitter *item = window->splitters; item; item = item->next) {
         xui_rect bounds;
         if (item->state->dragging && (!xui_is_enabled(window->ui, item->divider) ||
             !xui_get_visible_bounds(window->ui, item->divider, &bounds)))
@@ -165,7 +165,7 @@ void xui_lua_host_sync_controls(xui_lua_host *window)
     }
 }
 
-static void resize_layout(xui_lua_host *window)
+static void resize_layout(xui_window_host *window)
 {
     xui_d3d11_viewport viewport;
     if (!xui_d3d11_window_viewport(window->hwnd, &viewport)) return;
@@ -181,7 +181,7 @@ static void resize_layout(xui_lua_host *window)
             window->edit_font_dpi = viewport.dpi;
         }
     }
-    xui_lua_host_sync_controls(window);
+    _xui_window_host_sync_controls(window);
     if (previous_font) DeleteObject(previous_font);
 }
 
@@ -189,13 +189,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
 {
     if (message == WM_NCCREATE) {
         const CREATESTRUCTW *create = (const CREATESTRUCTW *)lparam;
-        xui_lua_host *window = create->lpCreateParams;
+        xui_window_host *window = create->lpCreateParams;
         window->hwnd = hwnd;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)window);
     }
-    xui_lua_host *window = (xui_lua_host *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    xui_window_host *window = (xui_window_host *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!window) return DefWindowProcW(hwnd, message, wparam, lparam);
-    for (lua_win32_splitter *item = window->splitters; item; item = item->next) {
+    for (window_win32_splitter *item = window->splitters; item; item = item->next) {
         xui_rect bounds = {0};
         if (message == WM_SETCURSOR || message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
             if (!xui_is_enabled(window->ui, item->divider) ||
@@ -221,7 +221,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         if (!control || GetParent(control) != hwnd) break;
         const unsigned code = HIWORD(wparam);
         if (code == EN_CHANGE) {
-            const lua_edit *state = edit_state(control);
+            const window_edit *state = edit_state(control);
             if (state && state->mode != XUI_EDIT_READ_ONLY && !state->composing) report_edit(state, control, false);
         } else if (code == BN_CLICKED || code == CBN_SELCHANGE) {
             window->control_event(window->control_context, (xui_widget_id)GetDlgCtrlID(control), false);
@@ -269,7 +269,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
-void xui_lua_host_destroy(xui_lua_host *window)
+void _xui_window_host_destroy(xui_window_host *window)
 {
     if (!window) return;
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
@@ -282,14 +282,14 @@ void xui_lua_host_destroy(xui_lua_host *window)
     xui_win32_surface_destroy(window->surface);
     if (window->edit_font) DeleteObject(window->edit_font);
     while (window->splitters) {
-        lua_win32_splitter *item = window->splitters;
+        window_win32_splitter *item = window->splitters;
         window->splitters = item->next;
         free(item);
     }
     free(window);
 }
 
-static HWND create_window(xui_lua_host *window, int width, int height, const wchar_t *title)
+static HWND create_window(xui_window_host *window, int width, int height, const wchar_t *title)
 {
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         window_class, &window->instance)) return NULL;
@@ -312,13 +312,13 @@ static HWND create_window(xui_lua_host *window, int width, int height, const wch
     return hwnd;
 }
 
-xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
-    xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event,
-    xui_lua_layout_update layout_update, xui_lua_context_menu context_menu, void *context)
+xui_window_host *_xui_window_host_create(xui_ui *ui, int width, int height, const char *title,
+    xui_window_control_event control_event, xui_window_shortcut_event shortcut_event,
+    xui_window_layout_update layout_update, xui_window_context_menu context_menu, void *context)
 {
     wchar_t *wide_title = xui_utf8_to_utf16_alloc(title, strlen(title));
     if (!wide_title) return NULL;
-    xui_lua_host *window = calloc(1, sizeof(*window));
+    xui_window_host *window = calloc(1, sizeof(*window));
     if (!window) { free(wide_title); return NULL; }
     window->ui = ui;
     window->control_event = control_event;
@@ -333,7 +333,7 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
     free(wide_title);
     if (!hwnd || FAILED(xui_win32_surface_create(hwnd, &window->surface))) {
         leave_dpi_context(previous);
-        xui_lua_host_destroy(window);
+        _xui_window_host_destroy(window);
         return NULL;
     }
     resize_layout(window);
@@ -342,19 +342,19 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
     return window;
 }
 
-bool xui_lua_host_closed(const xui_lua_host *window) { return !window || !window->hwnd; }
+bool _xui_window_host_closed(const xui_window_host *window) { return !window || !window->hwnd; }
 
-xui_text_layout xui_lua_host_text_layout(xui_lua_host *window)
+xui_text_layout _xui_window_host_text_layout(xui_window_host *window)
 {
     return xui_win32_surface_text_layout(window->surface);
 }
 
-void xui_lua_host_redraw(xui_lua_host *window)
+void _xui_window_host_redraw(xui_window_host *window)
 {
     if (window->hwnd) InvalidateRect(window->hwnd, NULL, FALSE);
 }
 
-bool xui_lua_host_step(xui_lua_host *window, int wait_ms, char *error, size_t capacity)
+bool _xui_window_host_step(xui_window_host *window, int wait_ms, char *error, size_t capacity)
 {
     if (window->hwnd) {
         if (wait_ms > 0 && MsgWaitForMultipleObjectsEx(0, NULL, (DWORD)wait_ms,
@@ -394,7 +394,7 @@ static wchar_t *native_edit_text(const char *text, bool multiline)
     return wide;
 }
 
-bool xui_lua_host_focus_edit(xui_lua_host *window, xui_widget_id slot)
+bool _xui_window_host_focus_edit(xui_window_host *window, xui_widget_id slot)
 {
     const HWND edit = GetDlgItem(window->hwnd, (int)slot);
     if (!edit_state(edit) || !IsWindowEnabled(edit) || !IsWindowVisible(edit)) return false;
@@ -402,29 +402,29 @@ bool xui_lua_host_focus_edit(xui_lua_host *window, xui_widget_id slot)
     return GetFocus() == edit;
 }
 
-xui_widget_id xui_lua_host_focused_edit(xui_lua_host *window)
+xui_widget_id _xui_window_host_focused_edit(xui_window_host *window)
 {
     const HWND edit = GetFocus();
     return edit && GetParent(edit) == window->hwnd && edit_state(edit)
         ? (xui_widget_id)GetDlgCtrlID(edit) : XUI_INVALID_WIDGET;
 }
 
-void xui_lua_host_focus_canvas(xui_lua_host *window)
+void _xui_window_host_focus_canvas(xui_window_host *window)
 {
     SetFocus(window->hwnd);
 }
 
-bool xui_lua_host_attach_splitter(xui_lua_host *window, xui_widget_id divider,
-    xui_splitter *state, xui_lua_splitter_drag drag, void *context)
+bool _xui_window_host_attach_splitter(xui_window_host *window, xui_widget_id divider,
+    xui_splitter *state, xui_window_splitter_drag drag, void *context)
 {
-    lua_win32_splitter *item = malloc(sizeof(*item));
+    window_win32_splitter *item = malloc(sizeof(*item));
     if (!item) return false;
-    *item = (lua_win32_splitter){window->splitters, divider, state, drag, context};
+    *item = (window_win32_splitter){window->splitters, divider, state, drag, context};
     window->splitters = item;
     return true;
 }
 
-bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const char *text, xui_edit_mode mode)
+bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, const char *text, xui_edit_mode mode)
 {
     if (GetDlgItem(window->hwnd, (int)slot)) return false;
     wchar_t *wide = native_edit_text(text, mode != XUI_EDIT_SINGLE_LINE);
@@ -436,7 +436,7 @@ bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const ch
     HWND edit = CreateWindowExW(0, L"EDIT", wide, style,
         0, 0, 0, 0, window->hwnd, (HMENU)(INT_PTR)slot, window->instance, NULL);
     free(wide);
-    lua_edit *state = edit ? calloc(1, sizeof(*state)) : NULL;
+    window_edit *state = edit ? calloc(1, sizeof(*state)) : NULL;
     if (!state || !SetWindowSubclass(edit, edit_proc, 0, (DWORD_PTR)state)) {
         free(state);
         if (edit) DestroyWindow(edit);
@@ -452,10 +452,10 @@ bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const ch
     return attached;
 }
 
-char *xui_lua_host_get_edit_text(xui_lua_host *window, xui_widget_id slot)
+char *_xui_window_host_get_edit_text(xui_window_host *window, xui_widget_id slot)
 {
     const HWND edit = GetDlgItem(window->hwnd, (int)slot);
-    if (!edit) return NULL;
+    if (!edit_state(edit)) return NULL;
     wchar_t *wide = xui_win32_read_control_text(edit);
     if (!wide) return NULL;
     char *text = xui_utf16_to_utf8_alloc(wide, wcslen(wide));
@@ -470,10 +470,10 @@ char *xui_lua_host_get_edit_text(xui_lua_host *window, xui_widget_id slot)
     return text;
 }
 
-bool xui_lua_host_set_edit_text(xui_lua_host *window, xui_widget_id slot, const char *text)
+bool _xui_window_host_set_edit_text(xui_window_host *window, xui_widget_id slot, const char *text)
 {
     const HWND edit = GetDlgItem(window->hwnd, (int)slot);
-    if (!edit) return false;
+    if (!edit_state(edit)) return false;
     const LONG style = GetWindowLongW(edit, GWL_STYLE);
     wchar_t *wide = native_edit_text(text, (style & ES_MULTILINE) != 0);
     if (!wide) return false;
@@ -512,10 +512,10 @@ static bool edit_offset(const wchar_t *text, size_t offset, bool from_bytes, siz
     return true;
 }
 
-bool xui_lua_host_get_edit_selection(xui_lua_host *window, xui_widget_id slot, size_t *start, size_t *end)
+bool _xui_window_host_get_edit_selection(xui_window_host *window, xui_widget_id slot, size_t *start, size_t *end)
 {
     const HWND edit = GetDlgItem(window->hwnd, (int)slot);
-    const lua_edit *state = edit_state(edit);
+    const window_edit *state = edit_state(edit);
     if (!state || state->composing) return false;
     DWORD first = 0, last = 0;
     SendMessageW(edit, EM_GETSEL, (WPARAM)&first, (LPARAM)&last);
@@ -525,10 +525,10 @@ bool xui_lua_host_get_edit_selection(xui_lua_host *window, xui_widget_id slot, s
     return ok;
 }
 
-bool xui_lua_host_set_edit_selection(xui_lua_host *window, xui_widget_id slot, size_t start, size_t end)
+bool _xui_window_host_set_edit_selection(xui_window_host *window, xui_widget_id slot, size_t start, size_t end)
 {
     const HWND edit = GetDlgItem(window->hwnd, (int)slot);
-    const lua_edit *state = edit_state(edit);
+    const window_edit *state = edit_state(edit);
     if (!state || state->composing) return false;
     wchar_t *text = xui_win32_read_control_text(edit);
     size_t first, last;
@@ -540,10 +540,10 @@ bool xui_lua_host_set_edit_selection(xui_lua_host *window, xui_widget_id slot, s
     return true;
 }
 
-bool xui_lua_host_replace_edit_selection(xui_lua_host *window, xui_widget_id slot, const char *text)
+bool _xui_window_host_replace_edit_selection(xui_window_host *window, xui_widget_id slot, const char *text)
 {
     const HWND edit = GetDlgItem(window->hwnd, (int)slot);
-    const lua_edit *state = edit_state(edit);
+    const window_edit *state = edit_state(edit);
     if (!state || state->mode == XUI_EDIT_READ_ONLY || state->composing || !IsWindowEnabled(edit)) return false;
     wchar_t *wide = native_edit_text(text, state->mode == XUI_EDIT_MULTILINE);
     if (!wide) return false;
@@ -563,7 +563,7 @@ bool xui_lua_host_replace_edit_selection(xui_lua_host *window, xui_widget_id slo
     return ok;
 }
 
-void xui_lua_host_remove_control(xui_lua_host *window, xui_widget_id slot)
+void _xui_window_host_remove_control(xui_window_host *window, xui_widget_id slot)
 {
     HWND control = GetDlgItem(window->hwnd, (int)slot);
     if (control) DestroyWindow(control);
@@ -575,7 +575,7 @@ static bool set_select_index(HWND native, int value)
     return index == value - 1;
 }
 
-static HWND create_select(xui_lua_host *window, xui_widget_id slot, const char *const *items,
+static HWND create_select(xui_window_host *window, xui_widget_id slot, const char *const *items,
     size_t count, int selected)
 {
     const DWORD style = WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL;
@@ -597,7 +597,7 @@ static HWND create_select(xui_lua_host *window, xui_widget_id slot, const char *
     return NULL;
 }
 
-static HWND create_checkbox(xui_lua_host *window, const xui_layout_control *control)
+static HWND create_checkbox(xui_window_host *window, const xui_layout_control *control)
 {
     wchar_t *caption = xui_utf8_to_utf16_alloc(control->text, strlen(control->text));
     if (!caption) return NULL;
@@ -608,7 +608,7 @@ static HWND create_checkbox(xui_lua_host *window, const xui_layout_control *cont
     return native;
 }
 
-bool xui_lua_host_attach_choice(xui_lua_host *window, const xui_layout_control *control)
+bool _xui_window_host_attach_choice(xui_window_host *window, const xui_layout_control *control)
 {
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
     HWND native = control->type == XUI_LAYOUT_CONTROL_CHECKBOX
@@ -620,7 +620,7 @@ bool xui_lua_host_attach_choice(xui_lua_host *window, const xui_layout_control *
     return attached;
 }
 
-bool xui_lua_host_get_choice(xui_lua_host *window, const xui_layout_control *control, int *value)
+bool _xui_window_host_get_choice(xui_window_host *window, const xui_layout_control *control, int *value)
 {
     HWND native = GetDlgItem(window->hwnd, (int)control->widget);
     if (!native) return false;
@@ -631,7 +631,7 @@ bool xui_lua_host_get_choice(xui_lua_host *window, const xui_layout_control *con
     return true;
 }
 
-bool xui_lua_host_set_choice(xui_lua_host *window, const xui_layout_control *control, int value)
+bool _xui_window_host_set_choice(xui_window_host *window, const xui_layout_control *control, int value)
 {
     HWND native = GetDlgItem(window->hwnd, (int)control->widget);
     if (!native) return false;
@@ -642,13 +642,13 @@ bool xui_lua_host_set_choice(xui_lua_host *window, const xui_layout_control *con
     return set_select_index(native, value);
 }
 
-int xui_lua_host_select_count(xui_lua_host *window, xui_widget_id slot)
+int _xui_window_host_select_count(xui_window_host *window, xui_widget_id slot)
 {
     const HWND native = GetDlgItem(window->hwnd, (int)slot);
     return native ? (int)SendMessageW(native, CB_GETCOUNT, 0, 0) : -1;
 }
 
-bool xui_lua_host_set_select_items(xui_lua_host *window, xui_widget_id slot,
+bool _xui_window_host_set_select_items(xui_window_host *window, xui_widget_id slot,
     const char *const *items, size_t count, int selected)
 {
     const HWND old = GetDlgItem(window->hwnd, (int)slot);
@@ -683,8 +683,8 @@ static wchar_t *optional_wide_string(const char *text)
     return text ? xui_utf8_to_utf16_alloc(text, strlen(text)) : NULL;
 }
 
-xui_lua_host_result xui_lua_host_pick_path(xui_lua_host *window, xui_lua_dialog_kind kind,
-    const xui_lua_dialog_options *options, char **path, char *error, size_t capacity)
+xui_window_result _xui_window_host_pick_path(xui_window_host *window, xui_dialog_kind kind,
+    const xui_dialog_options *options, char **path, char *error, size_t capacity)
 {
     *path = NULL;
     wchar_t *title = optional_wide_string(options->title);
@@ -704,26 +704,26 @@ xui_lua_host_result xui_lua_host_pick_path(xui_lua_host *window, xui_lua_dialog_
     free(name);
     if (result == S_OK && selected) *path = xui_utf16_to_utf8_alloc(selected, wcslen(selected));
     CoTaskMemFree(selected);
-    if (*path) return XUI_HOST_OK;
-    if (result == S_FALSE) return XUI_HOST_NO_RESULT;
+    if (*path) return XUI_WINDOW_OK;
+    if (result == S_FALSE) return XUI_WINDOW_NO_RESULT;
     if (result == S_OK) snprintf(error, capacity, "Could not convert the selected path to UTF-8");
     else snprintf(error, capacity, "Could not open the file dialog (0x%08lX)", (unsigned long)result);
-    return XUI_HOST_ERROR;
+    return XUI_WINDOW_ERROR;
 }
 
-xui_lua_host_result xui_lua_host_read_clipboard(xui_lua_host *window, char **text)
+xui_window_result _xui_window_host_read_clipboard(xui_window_host *window, char **text)
 {
     *text = NULL;
     wchar_t *wide = NULL;
     const HRESULT result = xui_win32_read_clipboard(window->hwnd, &wide);
-    if (result == S_FALSE) return XUI_HOST_NO_RESULT;
-    if (result != S_OK) return XUI_HOST_ERROR;
+    if (result == S_FALSE) return XUI_WINDOW_NO_RESULT;
+    if (result != S_OK) return XUI_WINDOW_ERROR;
     *text = xui_utf16_to_utf8_alloc(wide, wcslen(wide));
     free(wide);
-    return *text ? XUI_HOST_OK : XUI_HOST_ERROR;
+    return *text ? XUI_WINDOW_OK : XUI_WINDOW_ERROR;
 }
 
-bool xui_lua_host_write_clipboard(xui_lua_host *window, const char *text)
+bool _xui_window_host_write_clipboard(xui_window_host *window, const char *text)
 {
     wchar_t *wide = xui_utf8_to_utf16_alloc(text, strlen(text));
     if (!wide) return false;
@@ -732,7 +732,7 @@ bool xui_lua_host_write_clipboard(xui_lua_host *window, const char *text)
     return copied;
 }
 
-static bool append_popup_item(HMENU menu, const xui_lua_popup_item *item, UINT_PTR command)
+static bool append_popup_item(HMENU menu, const xui_popup_item *item, UINT_PTR command)
 {
     if (!item->label) return AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     wchar_t *label = xui_utf8_to_utf16_alloc(item->label, strlen(item->label));
@@ -756,21 +756,21 @@ static bool append_popup_item(HMENU menu, const xui_lua_popup_item *item, UINT_P
     return added;
 }
 
-xui_lua_host_result xui_lua_host_popup_menu(xui_lua_host *window, xui_point point,
-    const xui_lua_popup_item *items, size_t count, size_t *selected)
+xui_window_result _xui_window_host_popup_menu(xui_window_host *window, xui_point point,
+    const xui_popup_item *items, size_t count, size_t *selected)
 {
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
     const UINT dpi = GetDpiForWindow(window->hwnd);
     POINT anchor = {lroundf(point.x * dpi / 96.0f), lroundf(point.y * dpi / 96.0f)};
     HMENU menu = dpi && ClientToScreen(window->hwnd, &anchor) ? CreatePopupMenu() : NULL;
-    xui_lua_host_result result = XUI_HOST_ERROR;
+    xui_window_result result = XUI_WINDOW_ERROR;
     if (menu) {
         size_t i = 0;
         while (i < count && append_popup_item(menu, &items[i], i + 1)) ++i;
         if (i == count) {
             *selected = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                 anchor.x, anchor.y, window->hwnd, NULL);
-            result = *selected ? XUI_HOST_OK : XUI_HOST_NO_RESULT;
+            result = *selected ? XUI_WINDOW_OK : XUI_WINDOW_NO_RESULT;
         }
         DestroyMenu(menu);
     }

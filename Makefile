@@ -75,7 +75,10 @@ ifeq ($(OS),Windows_NT)
     DEMO_WIN32_RESOURCE := $(OBJ_DIR)/win32_manifest.o
     EMBED_LIB := $(BIN_DIR)/libxui_embed$(SUFFIX).a
     LUA_MODULE := $(BIN_DIR)/lua$(SUFFIX)/xui.dll
-    LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o $(LUA_OBJ_DIR)/lua_xui_win32.o
+    LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o
+    WINDOW_LIB := $(BIN_DIR)/libxui_window$(SUFFIX).a
+    WINDOW_EXAMPLE := $(BIN_DIR)/xui_window_example$(SUFFIX).exe
+    WINDOW_OBJECTS := $(OBJ_DIR)/window.o $(OBJ_DIR)/window_win32.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(WIN32_OBJECTS) $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o
     LUA_WIN32_RESOURCE := $(OBJ_DIR)/lua_manifest.o
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(WIN32_OBJECTS)
     OBJECTS += $(OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE)
@@ -92,9 +95,27 @@ ifeq ($(PLATFORM),macos)
     METAL_LIBS := -framework Foundation -framework CoreGraphics -framework CoreText -framework Metal
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX)
     LUA_MODULE := $(BIN_DIR)/lua$(SUFFIX)/xui.so
-    LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o $(LUA_OBJ_DIR)/lua_xui_appkit.o
+    LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o
+    WINDOW_LIB := $(BIN_DIR)/libxui_window$(SUFFIX).a
+    WINDOW_EXAMPLE := $(BIN_DIR)/xui_window_example$(SUFFIX)
+    WINDOW_OBJECTS := $(OBJ_DIR)/window.o $(OBJ_DIR)/window_appkit.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(OBJ_DIR)/appkit.o $(OBJ_DIR)/metal_renderer.o
     TARGETS += $(METAL_LIB) $(APPKIT_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/appkit.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(LUA_OBJECTS)
+endif
+
+ifneq ($(WINDOW_LIB),)
+TARGETS += $(WINDOW_LIB)
+OBJECTS += $(filter-out $(OBJECTS),$(WINDOW_OBJECTS))
+.PHONY: window window-example
+window: $(WINDOW_LIB)
+window-example: $(WINDOW_EXAMPLE)
+
+$(OBJ_DIR)/window.o: window.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
+
+$(WINDOW_LIB): $(WINDOW_OBJECTS) | $(BIN_DIR)
+	$(call remove_files,$@)
+	$(AR) rcs $@ $^
 endif
 
 .PHONY: all test clean
@@ -151,7 +172,7 @@ lua: $(LUA_MODULE)
 $(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
-$(LUA_OBJ_DIR)/lua_xui_win32.o: xlua/lua_xui_win32.c Makefile | $(LUA_OBJ_DIR)
+$(OBJ_DIR)/window_win32.o: window_win32.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/lua_chat.o: examples/lua_chat.c Makefile | $(OBJ_DIR)
@@ -161,10 +182,15 @@ $(EMBED_LIB): $(OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) Makefi
 	$(call remove_files,$@)
 	$(AR) rcs $@ $(filter %.o,$^)
 
-$(LUA_MODULE): $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(LUA_IMPORT_LIB)
+WINDOW_LIBS := $(WINDOWS_LIBS) -lcomctl32 -ldwmapi -lole32 -luuid
+
+$(LUA_MODULE): $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE) $(WINDOW_LIB) $(LUA_IMPORT_LIB)
 	$(if $(LUA_IMPORT_LIB),,$(error Set LUA_IMPORT_LIB to the import library for the selected Lua runtime))
 	$(call mkdir_if_needed,$(@D))
-	$(CC) $(LDFLAGS) -shared -static -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -ldwmapi -lole32 -luuid $(LDLIBS)
+	$(CC) $(LDFLAGS) -shared -static -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
+
+$(WINDOW_EXAMPLE): examples/window.c $(DEMO_WIN32_RESOURCE) $(WINDOW_LIB)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
 
 # DLLs use resource 2 to resolve Common Controls v6 in a generic host.
 $(LUA_WIN32_RESOURCE): examples/win32_manifest.rc examples/win32.manifest Makefile | $(OBJ_DIR)
@@ -206,17 +232,19 @@ $(OBJ_DIR)/d3d11_c_test.o: tests/d3d11_c_test.c Makefile | $(OBJ_DIR)
 $(D3D_TEST): $(OBJ_DIR)/d3d11_c_test.o $(RENDER_LIB) $(CORE_LIB)
 	$(CC) $(LDFLAGS) -o $@ $^ $(WINDOWS_LIBS) $(LDLIBS)
 
-test: $(DEMO) $(C_TEST) $(CHAT_TEST) $(D3D_TEST)
+test: $(DEMO) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(WINDOW_EXAMPLE)
 	$(subst /,\,$(C_TEST))
 	$(subst /,\,$(CHAT_TEST))
 	$(subst /,\,$(D3D_TEST))
 	$(subst /,\,$(DEMO)) --self-test
+	$(subst /,\,$(WINDOW_EXAMPLE)) --self-test
 else
-test: $(C_TEST) $(CHAT_TEST) $(METAL_TEST) $(DEMO)
+test: $(C_TEST) $(CHAT_TEST) $(METAL_TEST) $(DEMO) $(WINDOW_EXAMPLE)
 	./$(C_TEST)
 	./$(CHAT_TEST)
 ifeq ($(PLATFORM),macos)
 	./$(METAL_TEST)
+	./$(WINDOW_EXAMPLE) --self-test
 endif
 endif
 
@@ -227,12 +255,17 @@ lua: $(LUA_MODULE)
 $(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
-$(LUA_OBJ_DIR)/lua_xui_appkit.o: xlua/lua_xui_appkit.m Makefile | $(LUA_OBJ_DIR)
+$(OBJ_DIR)/window_appkit.o: window_appkit.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
-$(LUA_MODULE): $(LUA_OBJECTS) $(APPKIT_LIB) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(LUA_IMPORT_LIB)
+WINDOW_LIBS := $(METAL_LIBS) -framework AppKit -framework MetalKit
+
+$(LUA_MODULE): $(LUA_OBJECTS) $(WINDOW_LIB) $(LUA_IMPORT_LIB)
 	$(call mkdir_if_needed,$(@D))
-	$(CC) $(LDFLAGS) -bundle -undefined dynamic_lookup -o $@ $^ $(METAL_LIBS) -framework AppKit -framework MetalKit $(LDLIBS)
+	$(CC) $(LDFLAGS) -bundle -undefined dynamic_lookup -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
+
+$(WINDOW_EXAMPLE): examples/window.c $(WINDOW_LIB)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
 
 $(OBJ_DIR)/macos.o: examples/macos.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
@@ -264,7 +297,7 @@ $(METAL_TEST): $(OBJ_DIR)/metal_renderer_test.o $(METAL_LIB) $(CORE_LIB)
 endif
 
 clean:
-	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(LUA_MODULE) $(EMBED_LIB) $(OBJECTS) $(OBJECTS:.o=.d))
+	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(WINDOW_EXAMPLE) $(LUA_MODULE) $(EMBED_LIB) $(OBJECTS) $(OBJECTS:.o=.d))
 ifneq ($(LUA_MODULE),)
 	@$(call remove_empty_dir,$(dir $(LUA_MODULE)))
 	@$(call remove_empty_dir,$(LUA_OBJ_DIR))

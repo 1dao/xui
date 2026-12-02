@@ -1,0 +1,733 @@
+#include "window.h"
+#include "window_host.h"
+#include "ui.inl"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct window_shortcut {
+    struct window_shortcut *next;
+    xui_key key;
+    unsigned modifiers;
+    xui_widget_id edit;
+    char action[];
+} window_shortcut;
+
+typedef struct queued_event {
+    struct queued_event *next;
+    xui_window_event_kind kind;
+    xui_layout_event data;
+    xui_rect viewport;
+    char strings[];
+} queued_event;
+
+typedef struct window_splitter window_splitter;
+
+struct xui_window {
+    xui_ui *ui;
+    xui_layout *layout;
+    xui_window_host *host;
+    queued_event *first, *last, *current;
+    window_shortcut *shortcuts;
+    window_splitter *splitters;
+    size_t count;
+    xui_rect viewport;
+    bool queue_failed;
+    bool setting_control;
+    bool close_reported;
+};
+
+struct window_splitter {
+    window_splitter *next;
+    xui_window *window;
+    xui_splitter state;
+    xui_widget_id parent, first, second, divider;
+    float requested;
+};
+
+static void enqueue_control(void *context, xui_widget_id slot, bool submit);
+static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widget_id edit);
+static void layout_splitters(void *context);
+static void enqueue_context_menu(void *context, xui_point point);
+
+static bool window_error(char *error, size_t capacity, const char *message)
+{
+    if (error && capacity) snprintf(error, capacity, "%s", message);
+    return false;
+}
+
+void xui_window_destroy(xui_window *window)
+{
+    if (!window) return;
+    _xui_window_host_destroy(window->host);
+    xui_layout_free(window->layout);
+    xui_destroy(window->ui);
+    while (window->first) {
+        queued_event *event = window->first;
+        window->first = event->next;
+        free(event);
+    }
+    while (window->shortcuts) {
+        window_shortcut *shortcut = window->shortcuts;
+        window->shortcuts = shortcut->next;
+        free(shortcut);
+    }
+    while (window->splitters) {
+        window_splitter *splitter = window->splitters;
+        window->splitters = splitter->next;
+        free(splitter);
+    }
+    free(window->current);
+    free(window);
+}
+
+xui_window *xui_window_open(int width, int height, const char *title)
+{
+    if (width < 1 || width > 16384 || height < 1 || height > 16384) return NULL;
+    if (!title) title = "xui";
+    xui_window *window = calloc(1, sizeof(*window));
+    if (!window) return NULL;
+    window->ui = xui_create((xui_color){20, 27, 39, 255});
+    window->host = window->ui
+        ? _xui_window_host_create(window->ui, (int)width, (int)height, title,
+            enqueue_control, enqueue_shortcut, layout_splitters, enqueue_context_menu, window) : NULL;
+    if (!window->host) {
+        xui_window_destroy(window);
+        return NULL;
+    }
+    xui_get_bounds(window->ui, XUI_ROOT, &window->viewport);
+    return window;
+}
+
+static bool accept_event(void *context, xui_action_source source, xui_action_event type, const char *name)
+{
+    (void)context; (void)type; (void)name;
+    return source != XUI_ACTION_C;
+}
+
+static void queue_event(xui_window *window, xui_window_event_kind kind, const xui_layout_event *data,
+    xui_rect viewport)
+{
+    const xui_layout_event empty = {0};
+    if (!data) data = &empty;
+    const size_t name_size = data->name ? strlen(data->name) + 1 : 0;
+    const size_t id_size = data->node_id ? strlen(data->node_id) + 1 : 0;
+    const size_t label_size = data->node_label ? strlen(data->node_label) + 1 : 0;
+    const size_t widget_id_size = data->id ? strlen(data->id) + 1 : 0;
+    const size_t text_size = data->text ? strlen(data->text) + 1 : 0;
+    queued_event *event = window->count < 4096
+        ? malloc(sizeof(*event) + name_size + id_size + label_size + widget_id_size + text_size) : NULL;
+    if (!event) { window->queue_failed = true; return; }
+    event->next = NULL;
+    event->kind = kind;
+    event->data = *data;
+    event->viewport = viewport;
+    if (name_size) event->data.name = memcpy(event->strings, data->name, name_size);
+    if (id_size) event->data.node_id = memcpy(event->strings + name_size, data->node_id, id_size);
+    if (label_size) event->data.node_label = memcpy(event->strings + name_size + id_size, data->node_label, label_size);
+    if (widget_id_size) event->data.id = memcpy(event->strings + name_size + id_size + label_size,
+        data->id, widget_id_size);
+    if (text_size) event->data.text = memcpy(event->strings + name_size + id_size + label_size + widget_id_size,
+        data->text, text_size);
+    if (window->last) window->last->next = event;
+    else window->first = event;
+    window->last = event;
+    ++window->count;
+}
+
+static void enqueue_event(void *context, const xui_layout_event *data)
+{
+    queue_event(context, XUI_WINDOW_WIDGET, data, (xui_rect){0});
+}
+
+static void enqueue_context_menu(void *context, xui_point point)
+{
+    queue_event(context, XUI_WINDOW_CONTEXT_MENU, NULL, (xui_rect){.x = point.x, .y = point.y});
+}
+
+static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widget_id edit)
+{
+    xui_window *window = context;
+    const window_shortcut *match = NULL;
+    for (const window_shortcut *item = window->shortcuts; item; item = item->next) {
+        if (item->key != key->data.key.code || item->modifiers != key->modifiers) continue;
+        if (item->edit == XUI_INVALID_WIDGET) match = item;
+        else if (item->edit == edit) {
+            match = item;
+            break;
+        }
+    }
+    if (!match) return false;
+    if (!key->data.key.repeat) {
+        const xui_layout_event data = {.name = match->action,
+            .id = edit != XUI_INVALID_WIDGET ? xui_layout_widget_name(window->layout, edit) : NULL};
+        queue_event(window, XUI_WINDOW_SHORTCUT, &data, (xui_rect){0});
+    }
+    return true;
+}
+
+static bool is_choice(const xui_layout_control *control)
+{
+    return control && (control->type == XUI_LAYOUT_CONTROL_CHECKBOX || control->type == XUI_LAYOUT_CONTROL_SELECT);
+}
+
+static void enqueue_control(void *context, xui_widget_id slot, bool submit)
+{
+    xui_window *window = context;
+    if (window->setting_control || !xui_is_enabled(window->ui, slot)) return;
+    const char *id = xui_layout_widget_name(window->layout, slot);
+    if (!id) return;
+    xui_layout_event event = {
+        .type = submit ? XUI_ACTION_SUBMIT : XUI_ACTION_CHANGE, .source = XUI_ACTION_DEFAULT,
+        .widget = slot, .id = id,
+    };
+    const xui_layout_control *control = xui_layout_find_control(window->layout, id);
+    if (is_choice(control)) {
+        event.value_type = control->type;
+        if (_xui_window_host_get_choice(window->host, control, &event.value)) enqueue_event(window, &event);
+        else window->queue_failed = true;
+        return;
+    }
+    char *text = _xui_window_host_get_edit_text(window->host, slot);
+    if (!text) {
+        window->queue_failed = true;
+        return;
+    }
+    event.text = text;
+    enqueue_event(window, &event);
+    free(text);
+}
+
+bool xui_window_load_layout(xui_window *window, const char *json, size_t length, char *message, size_t capacity)
+{
+    if (xui_window_closed(window) || !json) return window_error(message, capacity, "The xui window is closed or the layout is missing");
+    if (window->layout) return window_error(message, capacity, "This window already has a layout");
+    const xui_layout_events events = {accept_event, enqueue_event, window};
+    xui_layout_error error = {0};
+    const size_t checkpoint = _xui_widget_checkpoint(window->ui);
+    window->layout = xui_layout_load_events(window->ui, XUI_ROOT, json, length, &events, &error);
+    if (!window->layout) return window_error(message, capacity, error.message[0] ? error.message : "Could not load the xui layout");
+    const size_t count = xui_layout_widget_count(window->layout);
+    window->setting_control = true;
+    for (size_t i = 0; i < count; ++i) {
+        const xui_layout_control *control = xui_layout_control_at(window->layout, i);
+        if (!control) continue;
+        const bool attached = control->type == XUI_LAYOUT_CONTROL_EDIT
+            ? _xui_window_host_attach_edit(window->host, control->widget, control->text, control->mode)
+            : _xui_window_host_attach_choice(window->host, control);
+        if (!attached) {
+            /* Native controls must be detached before their slot widgets are discarded. */
+            char detail[168];
+            snprintf(detail, sizeof(detail), "Could not attach native control '%.128s'", control->id);
+            for (size_t j = 0; j < i; ++j) {
+                const xui_layout_control *prior = xui_layout_control_at(window->layout, j);
+                if (prior) _xui_window_host_remove_control(window->host, prior->widget);
+            }
+            xui_layout_free(window->layout);
+            window->layout = NULL;
+            _xui_rollback_widgets(window->ui, checkpoint);
+            window->setting_control = false;
+            _xui_window_host_redraw(window->host);
+            return window_error(message, capacity, detail);
+        }
+    }
+    window->setting_control = false;
+    _xui_window_host_redraw(window->host);
+    return true;
+}
+
+bool xui_window_closed(const xui_window *window)
+{
+    return !window || _xui_window_host_closed(window->host);
+}
+
+bool xui_window_step(xui_window *window, int wait_ms, char *error, size_t capacity)
+{
+    if (!window) return true;
+    if (wait_ms < 0) return window_error(error, capacity, "Invalid timeout");
+    char unused[1];
+    if (!error || !capacity) { error = unused; capacity = sizeof(unused); }
+    if (window->queue_failed) return window_error(error, capacity, "Could not enqueue the xui event");
+    /* Return to the caller immediately when there are already events to consume. */
+    if (window->first) wait_ms = 0;
+    if (!_xui_window_host_step(window->host, wait_ms, error, capacity)) return false;
+    if (window->host && !window->close_reported) {
+        xui_rect viewport;
+        if (xui_get_bounds(window->ui, XUI_ROOT, &viewport) && viewport.width > 0 && viewport.height > 0 &&
+            (viewport.width != window->viewport.width || viewport.height != window->viewport.height)) {
+            queue_event(window, XUI_WINDOW_RESIZE, NULL, viewport);
+            window->viewport = viewport;
+        }
+        if (_xui_window_host_closed(window->host)) {
+            queue_event(window, XUI_WINDOW_CLOSE, NULL, (xui_rect){0});
+            window->close_reported = true;
+        }
+    }
+    if (window->queue_failed) return window_error(error, capacity, "Could not enqueue the xui event");
+    return true;
+}
+
+bool xui_window_poll_event(xui_window *window, xui_window_event *event)
+{
+    if (!window || !event) return false;
+    free(window->current);
+    window->current = window->first;
+    if (!window->current) return false;
+    const queued_event *entry = window->current;
+    window->first = entry->next;
+    if (!window->first) window->last = NULL;
+    --window->count;
+    *event = (xui_window_event){entry->kind, entry->data, entry->viewport};
+    return true;
+}
+
+xui_widget_id xui_window_find(const xui_window *window, const char *id)
+{
+    return xui_window_closed(window) ? XUI_INVALID_WIDGET : xui_layout_find(window->layout, id);
+}
+
+xui_widget_id xui_window_find_slot(const xui_window *window, const char *id)
+{
+    return xui_window_closed(window) ? XUI_INVALID_WIDGET : xui_layout_find_slot(window->layout, id);
+}
+
+bool xui_window_is_slot(const xui_window *window, xui_widget_id id)
+{
+    if (xui_window_closed(window) || id == XUI_INVALID_WIDGET) return false;
+    return xui_layout_find_slot(window->layout, xui_layout_widget_name(window->layout, id)) == id;
+}
+
+bool xui_window_size(const xui_window *window, float *width, float *height)
+{
+    if (xui_window_closed(window) || !width || !height) return false;
+    xui_rect viewport;
+    if (!xui_get_bounds(window->ui, XUI_ROOT, &viewport) || viewport.width <= 0 || viewport.height <= 0)
+        viewport = window->viewport;
+    *width = viewport.width;
+    *height = viewport.height;
+    return true;
+}
+
+bool xui_window_bounds(const xui_window *window, xui_widget_id id, xui_rect *bounds)
+{
+    return !xui_window_closed(window) && bounds && xui_get_bounds(window->ui, id, bounds);
+}
+
+static bool redraw(xui_window *window, bool changed)
+{
+    if (changed) _xui_window_host_redraw(window->host);
+    return changed;
+}
+
+bool xui_window_set_visible(xui_window *window, xui_widget_id id, bool visible)
+{
+    if (xui_window_closed(window) || !xui_set_visible(window->ui, id, visible)) return false;
+    _xui_window_host_sync_controls(window->host);
+    return redraw(window, true);
+}
+
+bool xui_window_set_enabled(xui_window *window, xui_widget_id id, bool enabled)
+{
+    if (xui_window_closed(window) || !xui_set_enabled(window->ui, id, enabled)) return false;
+    _xui_window_host_sync_controls(window->host);
+    return redraw(window, true);
+}
+
+bool xui_window_is_enabled(const xui_window *window, xui_widget_id id)
+{
+    return !xui_window_closed(window) && xui_is_enabled(window->ui, id);
+}
+
+bool xui_window_focus(xui_window *window, xui_widget_id id)
+{
+    if (xui_window_closed(window)) return false;
+    if (xui_window_is_slot(window, id)) {
+        if (!_xui_window_host_focus_edit(window->host, id)) return false;
+        xui_focus(window->ui, XUI_INVALID_WIDGET);
+    } else {
+        if (!xui_focus(window->ui, id)) return false;
+        _xui_window_host_focus_canvas(window->host);
+    }
+    return redraw(window, true);
+}
+
+bool xui_window_has_focus(const xui_window *window, xui_widget_id id)
+{
+    if (xui_window_closed(window) || id == XUI_INVALID_WIDGET) return false;
+    const xui_widget_id edit = _xui_window_host_focused_edit(window->host);
+    return xui_window_is_slot(window, id) ? edit == id :
+        edit == XUI_INVALID_WIDGET && xui_focused_widget(window->ui) == id;
+}
+
+bool xui_window_set_focus_enabled(xui_window *window, xui_widget_id id, bool enabled)
+{
+    return !xui_window_closed(window) && redraw(window, xui_set_focus_enabled(window->ui, id, enabled));
+}
+
+const char *xui_window_get_text(const xui_window *window, xui_widget_id id)
+{
+    return xui_window_closed(window) ? NULL : xui_get_text(window->ui, id);
+}
+
+bool xui_window_set_text(xui_window *window, xui_widget_id id, const char *text)
+{
+    return !xui_window_closed(window) && text && redraw(window, xui_set_text(window->ui, id, text));
+}
+
+bool xui_window_attach_edit(xui_window *window, xui_widget_id slot, const char *text, xui_edit_mode mode)
+{
+    return xui_window_is_slot(window, slot) && text && mode >= XUI_EDIT_SINGLE_LINE && mode <= XUI_EDIT_READ_ONLY &&
+        _xui_window_host_attach_edit(window->host, slot, text, mode);
+}
+
+char *xui_window_get_edit_text(xui_window *window, xui_widget_id slot)
+{
+    return xui_window_is_slot(window, slot) ? _xui_window_host_get_edit_text(window->host, slot) : NULL;
+}
+
+void xui_window_free_text(char *text) { free(text); }
+
+bool xui_window_set_edit_text(xui_window *window, xui_widget_id slot, const char *text)
+{
+    if (!text || !xui_window_is_slot(window, slot)) return false;
+    window->setting_control = true;
+    const bool changed = _xui_window_host_set_edit_text(window->host, slot, text);
+    window->setting_control = false;
+    return changed;
+}
+
+bool xui_window_get_edit_selection(xui_window *window, xui_widget_id slot, size_t *start, size_t *end)
+{
+    return start && end && xui_window_is_slot(window, slot) &&
+        _xui_window_host_get_edit_selection(window->host, slot, start, end);
+}
+
+bool xui_window_set_edit_selection(xui_window *window, xui_widget_id slot, size_t start, size_t end)
+{
+    return start <= end && xui_window_is_slot(window, slot) &&
+        _xui_window_host_set_edit_selection(window->host, slot, start, end);
+}
+
+bool xui_window_replace_selection(xui_window *window, xui_widget_id slot, const char *text)
+{
+    if (!text || !xui_window_is_slot(window, slot)) return false;
+    window->setting_control = true;
+    const bool changed = _xui_window_host_replace_edit_selection(window->host, slot, text);
+    window->setting_control = false;
+    return changed;
+}
+
+static const xui_layout_control *find_control(const xui_window *window, xui_widget_id id)
+{
+    return xui_window_closed(window) ? NULL :
+        xui_layout_find_control(window->layout, xui_layout_widget_name(window->layout, id));
+}
+
+xui_layout_control_type xui_window_control_type(const xui_window *window, xui_widget_id id)
+{
+    const xui_layout_control *control = find_control(window, id);
+    return control ? control->type : XUI_LAYOUT_CONTROL_NONE;
+}
+
+bool xui_window_get_value(xui_window *window, xui_widget_id id, int *value)
+{
+    const xui_layout_control *control = find_control(window, id);
+    return value && is_choice(control) && _xui_window_host_get_choice(window->host, control, value);
+}
+
+bool xui_window_set_value(xui_window *window, xui_widget_id id, int value)
+{
+    const xui_layout_control *control = find_control(window, id);
+    if (!is_choice(control) || value < 0) return false;
+    const int count = control->type == XUI_LAYOUT_CONTROL_CHECKBOX ? 1 : _xui_window_host_select_count(window->host, id);
+    if (value > count) return false;
+    window->setting_control = true;
+    const bool changed = _xui_window_host_set_choice(window->host, control, value);
+    window->setting_control = false;
+    return changed;
+}
+
+int xui_window_select_count(xui_window *window, xui_widget_id id)
+{
+    return xui_window_control_type(window, id) == XUI_LAYOUT_CONTROL_SELECT ?
+        _xui_window_host_select_count(window->host, id) : -1;
+}
+
+static void discard_select_changes(xui_window *window, xui_widget_id widget)
+{
+    window->last = NULL;
+    queued_event **link = &window->first;
+    while (*link) {
+        queued_event *event = *link;
+        if (event->kind == XUI_WINDOW_WIDGET && event->data.type == XUI_ACTION_CHANGE &&
+            event->data.value_type == XUI_LAYOUT_CONTROL_SELECT && event->data.widget == widget) {
+            *link = event->next;
+            free(event);
+            --window->count;
+        } else {
+            window->last = event;
+            link = &event->next;
+        }
+    }
+}
+
+bool xui_window_set_items(xui_window *window, xui_widget_id id, const char *const *items, size_t count, int selected)
+{
+    if (xui_window_control_type(window, id) != XUI_LAYOUT_CONTROL_SELECT ||
+        count > XUI_LAYOUT_MAX_SELECT_ITEMS || (count && !items) || selected < 0 || (size_t)selected > count)
+        return false;
+    for (size_t i = 0; i < count; ++i) if (!items[i]) return false;
+    window->setting_control = true;
+    const bool changed = _xui_window_host_set_select_items(window->host, id, items, count, selected);
+    window->setting_control = false;
+    if (changed) discard_select_changes(window, id);
+    return changed;
+}
+
+bool xui_window_set_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count, bool refresh)
+{
+    if (xui_window_closed(window)) return false;
+    if (refresh) {
+        const char *selection, *label;
+        return xui_tree_get_selection(window->ui, id, &selection, &label) &&
+            redraw(window, xui_refresh_tree_nodes(window->ui, id, nodes, count, selection));
+    }
+    return redraw(window, xui_set_tree_nodes(window->ui, id, nodes, count, false));
+}
+
+bool xui_window_set_rich_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count,
+    const xui_text_style *styles, xui_window_scroll_mode mode)
+{
+    if (xui_window_closed(window) || mode < XUI_WINDOW_SCROLL_TOP || mode > XUI_WINDOW_SCROLL_FOLLOW)
+        return false;
+    const bool end = mode == XUI_WINDOW_SCROLL_END ||
+        (mode == XUI_WINDOW_SCROLL_FOLLOW && xui_tree_at_end(window->ui, id));
+    const bool preserve = mode == XUI_WINDOW_SCROLL_PRESERVE || (mode == XUI_WINDOW_SCROLL_FOLLOW && !end);
+    if (!xui_set_tree_styled_nodes(window->ui, id, nodes, count, styles, preserve, end)) return false;
+    if (!window->ui->widgets[id].text_layout.height) {
+        const xui_text_layout layout = _xui_window_host_text_layout(window->host);
+        if (!xui_tree_set_text_layout(window->ui, id, &layout)) return false;
+    }
+    return redraw(window, true);
+}
+
+bool xui_window_get_scroll(const xui_window *window, xui_widget_id id, float *position, float *limit)
+{
+    return !xui_window_closed(window) && position && limit && xui_tree_get_scroll(window->ui, id, position, limit);
+}
+
+bool xui_window_set_scroll(xui_window *window, xui_widget_id id, float position)
+{
+    return !xui_window_closed(window) && redraw(window, xui_tree_set_scroll(window->ui, id, position));
+}
+
+bool xui_window_get_tree_selection(const xui_window *window, xui_widget_id id, const char **node, const char **label)
+{
+    return !xui_window_closed(window) && node && label && xui_tree_get_selection(window->ui, id, node, label);
+}
+
+bool xui_window_set_tree_selection(xui_window *window, xui_widget_id id, const char *node)
+{
+    return !xui_window_closed(window) && redraw(window, xui_tree_set_selection(window->ui, id, node));
+}
+
+bool xui_window_read_tree_selection(const xui_window *window, xui_widget_id id, char **text)
+{
+    return !xui_window_closed(window) && text && xui_tree_read_selection(window->ui, id, text);
+}
+
+bool xui_window_get_theme(const xui_window *window, xui_theme *theme)
+{
+    if (xui_window_closed(window) || !theme) return false;
+    *theme = xui_get_theme(window->ui);
+    return true;
+}
+
+bool xui_window_set_theme(xui_window *window, const xui_theme *theme)
+{
+    return !xui_window_closed(window) && redraw(window, xui_set_theme(window->ui, theme));
+}
+
+unsigned xui_window_primary_modifier(void)
+{
+#ifdef _WIN32
+    return XUI_MOD_CONTROL;
+#else
+    return XUI_MOD_SUPER;
+#endif
+}
+
+bool xui_window_set_shortcut(xui_window *window, xui_key key, unsigned modifiers, const char *action, xui_widget_id edit)
+{
+    if (xui_window_closed(window) || (action && !*action) ||
+        (edit != XUI_INVALID_WIDGET && !xui_window_is_slot(window, edit))) return false;
+    window_shortcut **entry = &window->shortcuts;
+    while (*entry && ((*entry)->key != key || (*entry)->modifiers != modifiers || (*entry)->edit != edit))
+        entry = &(*entry)->next;
+    window_shortcut *prior = *entry;
+    window_shortcut *next = prior ? prior->next : NULL;
+    if (action) {
+        const size_t size = strlen(action) + 1;
+        window_shortcut *item = malloc(sizeof(*item) + size);
+        if (!item) return false;
+        *item = (window_shortcut){next, key, modifiers, edit};
+        memcpy(item->action, action, size);
+        *entry = item;
+    } else {
+        *entry = next;
+    }
+    free(prior);
+    return true;
+}
+
+static bool splitter_space(const window_splitter *splitter, xui_rect *parent, float *gap, float *space)
+{
+    if (!xui_get_bounds(splitter->window->ui, splitter->parent, parent)) return false;
+    const float extent = splitter->state.axis == XUI_SPLIT_X ? parent->width : parent->height;
+    *gap = fminf(splitter->state.hit_size, extent);
+    *space = extent - *gap;
+    return true;
+}
+
+static void layout_splitters(void *context)
+{
+    xui_window *window = context;
+    for (const window_splitter *item = window->splitters; item; item = item->next) {
+        xui_rect parent;
+        float gap, space;
+        if (!splitter_space(item, &parent, &gap, &space)) continue;
+        const float first = xui_splitter_clamp(&item->state, item->requested, space);
+        if (item->state.axis == XUI_SPLIT_X) {
+            xui_set_bounds(window->ui, item->first, (xui_rect){0, 0, first, parent.height});
+            xui_set_bounds(window->ui, item->divider, (xui_rect){first, 0, gap, parent.height});
+            xui_set_bounds(window->ui, item->second, (xui_rect){first + gap, 0, space - first, parent.height});
+        } else {
+            xui_set_bounds(window->ui, item->first, (xui_rect){0, 0, parent.width, first});
+            xui_set_bounds(window->ui, item->divider, (xui_rect){0, first, parent.width, gap});
+            xui_set_bounds(window->ui, item->second, (xui_rect){0, first + gap, parent.width, space - first});
+        }
+    }
+}
+
+static void apply_splitters(xui_window *window)
+{
+    layout_splitters(window);
+    _xui_window_host_sync_controls(window->host);
+    _xui_window_host_redraw(window->host);
+}
+
+static void drag_splitter(void *context, xui_point point)
+{
+    window_splitter *item = context;
+    xui_rect parent;
+    float center, gap, space;
+    if (!xui_splitter_move(&item->state, point, &center) ||
+        !splitter_space(item, &parent, &gap, &space)) return;
+    const float origin = item->state.axis == XUI_SPLIT_X ? parent.x : parent.y;
+    const float position = xui_splitter_clamp(&item->state, center - origin - gap / 2, space);
+    if (item->requested != position) {
+        item->requested = position;
+        apply_splitters(item->window);
+    }
+}
+
+bool xui_window_attach_splitter(xui_window *window, xui_widget_id divider, xui_widget_id first,
+    xui_widget_id second, const xui_window_splitter *options, float position)
+{
+    if (xui_window_closed(window) || !options ||
+        (options->axis != XUI_SPLIT_X && options->axis != XUI_SPLIT_Y) ||
+        !isfinite(options->size) || options->size <= 0 ||
+        !isfinite(options->first_min) || options->first_min < 0 ||
+        !isfinite(options->second_min) || options->second_min < 0 ||
+        !isfinite(position) || position < 0) return false;
+    const xui_widget_id ids[] = {divider, first, second};
+    for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+        if (ids[i] >= window->ui->count || ids[i] == XUI_ROOT ||
+            window->ui->widgets[ids[i]].kind != PANEL || xui_window_is_slot(window, ids[i])) return false;
+    }
+    const xui_splitter state = {.axis = options->axis, .hit_size = options->size,
+        .first_min = options->first_min, .second_min = options->second_min};
+    const xui_widget_id parent = window->ui->widgets[divider].parent;
+    if (first == second || first == divider || second == divider ||
+        window->ui->widgets[divider].first_child != XUI_INVALID_WIDGET ||
+        window->ui->widgets[first].parent != parent || window->ui->widgets[second].parent != parent)
+        return false;
+
+    /* Parents precede their descendants in the widget table. */
+    window_splitter **entry = &window->splitters;
+    while (*entry && (*entry)->parent < parent) entry = &(*entry)->next;
+    if (*entry && (*entry)->parent == parent) return false;
+    window_splitter *item = malloc(sizeof(*item));
+    if (!item) return false;
+    *item = (window_splitter){.next = *entry, .window = window, .state = state, .parent = parent,
+        .first = first, .second = second, .divider = divider, .requested = position};
+    if (!_xui_window_host_attach_splitter(window->host, divider, &item->state, drag_splitter, item)) {
+        free(item);
+        return false;
+    }
+    *entry = item;
+    apply_splitters(window);
+    return true;
+}
+
+bool xui_window_set_splitter_position(xui_window *window, xui_widget_id divider, float position)
+{
+    if (xui_window_closed(window) || !isfinite(position) || position < 0) return false;
+    for (window_splitter *item = window->splitters; item; item = item->next) {
+        if (item->divider != divider) continue;
+        item->requested = position;
+        apply_splitters(window);
+        return true;
+    }
+    return false;
+}
+
+xui_window_result xui_window_popup_menu(xui_window *window, xui_point point, const xui_popup_item *items,
+    size_t count, size_t *selected)
+{
+    float width, height;
+    if (!selected) return XUI_WINDOW_ERROR;
+    *selected = 0;
+    if (!items || !count || count > 256 || !xui_window_size(window, &width, &height) ||
+        !isfinite(point.x) || point.x < 0 || point.x > width ||
+        !isfinite(point.y) || point.y < 0 || point.y > height) return XUI_WINDOW_ERROR;
+    for (size_t i = 0; i < count; ++i) if (items[i].label && !*items[i].label) return XUI_WINDOW_ERROR;
+    return _xui_window_host_popup_menu(window->host, point, items, count, selected);
+}
+
+xui_window_result xui_window_pick_path(xui_window *window, xui_dialog_kind kind,
+    const xui_dialog_options *options, char **path, char *error, size_t capacity)
+{
+    if (path) *path = NULL;
+    if (xui_window_closed(window) || !path || kind < XUI_DIALOG_OPEN || kind > XUI_DIALOG_FOLDER) {
+        window_error(error, capacity, "The xui window is closed or the file dialog arguments are invalid");
+        return XUI_WINDOW_ERROR;
+    }
+    char unused[1];
+    if (!error || !capacity) { error = unused; capacity = sizeof(unused); }
+    const xui_dialog_options defaults = {0};
+    return _xui_window_host_pick_path(window->host, kind, options ? options : &defaults, path, error, capacity);
+}
+
+xui_window_result xui_window_get_clipboard(xui_window *window, char **text)
+{
+    if (!text) return XUI_WINDOW_ERROR;
+    *text = NULL;
+    if (xui_window_closed(window)) return XUI_WINDOW_ERROR;
+    const xui_window_result result = _xui_window_host_read_clipboard(window->host, text);
+    if (result == XUI_WINDOW_OK) {
+        char *out = *text;
+        for (const char *in = *text; *in; ++in) {
+            if (*in != '\r' || in[1] != '\n') *out++ = *in;
+        }
+        *out = '\0';
+    }
+    return result;
+}
+
+bool xui_window_set_clipboard(xui_window *window, const char *text)
+{
+    return !xui_window_closed(window) && text && _xui_window_host_write_clipboard(window->host, text);
+}

@@ -1,36 +1,36 @@
 #import "appkit.h"
-#include "lua_xui_host.h"
+#include "window_host.h"
 #include "utils.h"
 
 #include <stdio.h>
 #include <string.h>
 
-@interface XUILuaTextArea : NSScrollView
+@interface XUIWindowTextArea : NSScrollView
 @property(nonatomic, assign) NSInteger tag;
 @property(nonatomic, assign) BOOL readOnly;
 @property(nonatomic, assign) BOOL inputDisabled;
 @end
 
-@implementation XUILuaTextArea
+@implementation XUIWindowTextArea
 - (NSView *)hitTest:(NSPoint)point
 {
     return self.inputDisabled ? nil : [super hitTest:point];
 }
 @end
 
-@interface XUILuaSplitterView : XUIAppKitSplitterView
+@interface XUIWindowSplitterView : XUIAppKitSplitterView
 @property(nonatomic, assign) NSInteger tag;
 @end
 
-@implementation XUILuaSplitterView
+@implementation XUIWindowSplitterView
 @end
 
-@interface XUILuaCanvas : XUIAppKitMetalView
-@property(nonatomic, assign) xui_lua_context_menu contextMenuEvent;
+@interface XUIWindowCanvas : XUIAppKitMetalView
+@property(nonatomic, assign) xui_window_context_menu contextMenuEvent;
 @property(nonatomic, assign) void *contextMenuContext;
 @end
 
-@implementation XUILuaCanvas
+@implementation XUIWindowCanvas
 - (NSMenu *)menuForEvent:(NSEvent *)event
 {
     if (self.contextMenuEvent)
@@ -39,15 +39,15 @@
 }
 @end
 
-@interface XUILuaWindow : NSObject <NSWindowDelegate, MTKViewDelegate, NSTextFieldDelegate, NSTextViewDelegate>
+@interface XUIWindowHost : NSObject <NSWindowDelegate, MTKViewDelegate, NSTextFieldDelegate, NSTextViewDelegate>
 @property(nonatomic, strong) NSWindow *window;
-@property(nonatomic, strong) XUILuaCanvas *canvas;
+@property(nonatomic, strong) XUIWindowCanvas *canvas;
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, assign) xui_metal_renderer *renderer;
 @property(nonatomic, assign) BOOL closed;
-@property(nonatomic, assign) xui_lua_control_event controlEvent;
-@property(nonatomic, assign) xui_lua_shortcut_event shortcutEvent;
-@property(nonatomic, assign) xui_lua_layout_update layoutUpdate;
+@property(nonatomic, assign) xui_window_control_event controlEvent;
+@property(nonatomic, assign) xui_window_shortcut_event shortcutEvent;
+@property(nonatomic, assign) xui_window_layout_update layoutUpdate;
 @property(nonatomic, assign) void *controlContext;
 @property(nonatomic, assign) NSInteger popupSelection;
 - (void)syncControls;
@@ -56,7 +56,7 @@
 - (void)popupItemChosen:(NSMenuItem *)item;
 @end
 
-@implementation XUILuaWindow
+@implementation XUIWindowHost
 
 - (void)dealloc
 {
@@ -81,21 +81,21 @@
 - (void)syncControls
 {
     for (NSView *view in self.canvas.subviews) {
-        if ([view isKindOfClass:XUILuaSplitterView.class]) {
+        if ([view isKindOfClass:XUIWindowSplitterView.class]) {
             const xui_widget_id divider = (xui_widget_id)view.tag;
             xui_appkit_sync_slot(view, self.canvas.ui, divider);
             if (!xui_is_enabled(self.canvas.ui, divider)) view.hidden = YES;
             continue;
         }
-        if (![view isKindOfClass:NSControl.class] && ![view isKindOfClass:XUILuaTextArea.class]) continue;
+        if (![view isKindOfClass:NSControl.class] && ![view isKindOfClass:XUIWindowTextArea.class]) continue;
         const xui_widget_id slot = (xui_widget_id)view.tag;
         const BOOL enabled = xui_is_enabled(self.canvas.ui, slot);
         if ([view isKindOfClass:NSTextField.class]) {
             NSTextField *edit = (NSTextField *)view;
             if (!enabled && edit.currentEditor) [self.window makeFirstResponder:nil];
             edit.enabled = enabled;
-        } else if ([view isKindOfClass:XUILuaTextArea.class]) {
-            XUILuaTextArea *area = (XUILuaTextArea *)view;
+        } else if ([view isKindOfClass:XUIWindowTextArea.class]) {
+            XUIWindowTextArea *area = (XUIWindowTextArea *)view;
             NSTextView *edit = (NSTextView *)area.documentView;
             if (!enabled && self.window.firstResponder == edit) [self.window makeFirstResponder:nil];
             area.inputDisabled = !enabled;
@@ -155,7 +155,7 @@
 - (void)textDidChange:(NSNotification *)notification
 {
     NSTextView *editor = notification.object;
-    XUILuaTextArea *area = (XUILuaTextArea *)editor.enclosingScrollView;
+    XUIWindowTextArea *area = (XUIWindowTextArea *)editor.enclosingScrollView;
     if (area && editor.editable && !editor.hasMarkedText)
         self.controlEvent(self.controlContext, (xui_widget_id)area.tag, false);
 }
@@ -181,17 +181,17 @@
 
 @end
 
-static XUILuaWindow *native_window(const xui_lua_host *host)
+static XUIWindowHost *native_window(const xui_window_host *host)
 {
-    return (__bridge XUILuaWindow *)host;
+    return (__bridge XUIWindowHost *)host;
 }
 
-static xui_widget_id focused_edit(XUILuaWindow *window)
+static xui_widget_id focused_edit(XUIWindowHost *window)
 {
     NSResponder *responder = window.window.firstResponder;
     if (![responder isKindOfClass:NSTextView.class]) return XUI_INVALID_WIDGET;
     for (NSView *view in window.canvas.subviews) {
-        if ([view isKindOfClass:XUILuaTextArea.class] && ((XUILuaTextArea *)view).documentView == responder)
+        if ([view isKindOfClass:XUIWindowTextArea.class] && ((XUIWindowTextArea *)view).documentView == responder)
             return (xui_widget_id)view.tag;
         if ([view isKindOfClass:NSTextField.class] && ((NSTextField *)view).currentEditor == responder)
             return (xui_widget_id)view.tag;
@@ -234,8 +234,8 @@ static bool dispatch_shortcut(NSEvent *event, NSApplication *app)
 {
     if (event.type != NSEventTypeKeyDown || app.modalWindow) return false;
     NSWindow *target = event.window ?: app.keyWindow;
-    if (!target.isKeyWindow || ![target.delegate isKindOfClass:XUILuaWindow.class]) return false;
-    XUILuaWindow *window = (XUILuaWindow *)target.delegate;
+    if (!target.isKeyWindow || ![target.delegate isKindOfClass:XUIWindowHost.class]) return false;
+    XUIWindowHost *window = (XUIWindowHost *)target.delegate;
     NSResponder *responder = target.firstResponder;
     if ([responder isKindOfClass:NSTextView.class] && ((NSTextView *)responder).hasMarkedText) return false;
     const xui_key code = shortcut_key(event);
@@ -251,9 +251,9 @@ static bool dispatch_shortcut(NSEvent *event, NSApplication *app)
     return window.shortcutEvent(window.controlContext, &key, focused_edit(window));
 }
 
-xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
-    xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event,
-    xui_lua_layout_update layout_update, xui_lua_context_menu context_menu, void *context)
+xui_window_host *_xui_window_host_create(xui_ui *ui, int width, int height, const char *title,
+    xui_window_control_event control_event, xui_window_shortcut_event shortcut_event,
+    xui_window_layout_update layout_update, xui_window_context_menu context_menu, void *context)
 {
     if (!NSThread.isMainThread) return NULL;
     @autoreleasepool {
@@ -270,7 +270,7 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
             launched = YES;
         }
 
-        XUILuaWindow *host = [[XUILuaWindow alloc] init];
+        XUIWindowHost *host = [[XUIWindowHost alloc] init];
         host.controlEvent = control_event;
         host.shortcutEvent = shortcut_event;
         host.layoutUpdate = layout_update;
@@ -284,7 +284,7 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                 NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
             backing:NSBackingStoreBuffered defer:NO];
-        host.canvas = [[XUILuaCanvas alloc] initWithFrame:bounds device:device];
+        host.canvas = [[XUIWindowCanvas alloc] initWithFrame:bounds device:device];
         if (!host.window || !host.canvas) return NULL;
         host.window.releasedWhenClosed = NO;
         host.window.title = caption;
@@ -303,18 +303,18 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
         [host.window center];
         [host.window makeKeyAndOrderFront:nil];
         [app activateIgnoringOtherApps:YES];
-        return (xui_lua_host *)(__bridge_retained void *)host;
+        return (xui_window_host *)(__bridge_retained void *)host;
     }
 }
 
-void xui_lua_host_destroy(xui_lua_host *host)
+void _xui_window_host_destroy(xui_window_host *host)
 {
     if (!host) return;
     @autoreleasepool {
-        XUILuaWindow *window = (__bridge_transfer XUILuaWindow *)(void *)host;
+        XUIWindowHost *window = (__bridge_transfer XUIWindowHost *)(void *)host;
         for (NSView *view in window.canvas.subviews) {
-            if (![view isKindOfClass:XUILuaSplitterView.class]) continue;
-            XUILuaSplitterView *splitter = (XUILuaSplitterView *)view;
+            if (![view isKindOfClass:XUIWindowSplitterView.class]) continue;
+            XUIWindowSplitterView *splitter = (XUIWindowSplitterView *)view;
             splitter.splitter = NULL;
             splitter.onDrag = nil;
         }
@@ -326,23 +326,23 @@ void xui_lua_host_destroy(xui_lua_host *host)
     }
 }
 
-bool xui_lua_host_closed(const xui_lua_host *host)
+bool _xui_window_host_closed(const xui_window_host *host)
 {
     return !host || native_window(host).closed;
 }
 
-xui_text_layout xui_lua_host_text_layout(xui_lua_host *host)
+xui_text_layout _xui_window_host_text_layout(xui_window_host *host)
 {
     return xui_metal_text_layout(native_window(host).renderer);
 }
 
-bool xui_lua_host_step(xui_lua_host *host, int wait_ms, char *error, size_t capacity)
+bool _xui_window_host_step(xui_window_host *host, int wait_ms, char *error, size_t capacity)
 {
     if (!NSThread.isMainThread) {
         snprintf(error, capacity, "xui must run on the AppKit main thread");
         return false;
     }
-    if (xui_lua_host_closed(host)) return true;
+    if (_xui_window_host_closed(host)) return true;
     @autoreleasepool {
         NSApplication *app = NSApp;
         NSDate *deadline = wait_ms > 0 ? [NSDate dateWithTimeIntervalSinceNow:wait_ms / 1000.0] : NSDate.distantPast;
@@ -354,50 +354,50 @@ bool xui_lua_host_step(xui_lua_host *host, int wait_ms, char *error, size_t capa
             deadline = NSDate.distantPast;
         }
         [app updateWindows];
-        if (!xui_lua_host_closed(host)) [native_window(host).window displayIfNeeded];
+        if (!_xui_window_host_closed(host)) [native_window(host).window displayIfNeeded];
     }
     return true;
 }
 
-void xui_lua_host_redraw(xui_lua_host *host)
+void _xui_window_host_redraw(xui_window_host *host)
 {
     [native_window(host).canvas setNeedsDisplay:YES];
 }
 
-void xui_lua_host_sync_controls(xui_lua_host *host)
+void _xui_window_host_sync_controls(xui_window_host *host)
 {
     [native_window(host) syncControls];
 }
 
-bool xui_lua_host_focus_edit(xui_lua_host *host, xui_widget_id slot)
+bool _xui_window_host_focus_edit(xui_window_host *host, xui_widget_id slot)
 {
-    XUILuaWindow *window = native_window(host);
+    XUIWindowHost *window = native_window(host);
     NSView *control = [window.canvas viewWithTag:(NSInteger)slot];
     if (!control || control.isHiddenOrHasHiddenAncestor || !xui_is_enabled(window.canvas.ui, slot)) return false;
     if ([control isKindOfClass:NSTextField.class])
         return [window.window makeFirstResponder:control];
-    if ([control isKindOfClass:XUILuaTextArea.class])
-        return [window.window makeFirstResponder:((XUILuaTextArea *)control).documentView];
+    if ([control isKindOfClass:XUIWindowTextArea.class])
+        return [window.window makeFirstResponder:((XUIWindowTextArea *)control).documentView];
     return false;
 }
 
-xui_widget_id xui_lua_host_focused_edit(xui_lua_host *host)
+xui_widget_id _xui_window_host_focused_edit(xui_window_host *host)
 {
     return focused_edit(native_window(host));
 }
 
-void xui_lua_host_focus_canvas(xui_lua_host *host)
+void _xui_window_host_focus_canvas(xui_window_host *host)
 {
-    XUILuaWindow *window = native_window(host);
+    XUIWindowHost *window = native_window(host);
     if (![window.window makeFirstResponder:window.canvas])
         [window.window makeFirstResponder:nil];
 }
 
-bool xui_lua_host_attach_splitter(xui_lua_host *host, xui_widget_id divider,
-    xui_splitter *state, xui_lua_splitter_drag drag, void *context)
+bool _xui_window_host_attach_splitter(xui_window_host *host, xui_widget_id divider,
+    xui_splitter *state, xui_window_splitter_drag drag, void *context)
 {
-    XUILuaWindow *window = native_window(host);
-    XUILuaSplitterView *view = [[XUILuaSplitterView alloc] initWithFrame:NSZeroRect];
+    XUIWindowHost *window = native_window(host);
+    XUIWindowSplitterView *view = [[XUIWindowSplitterView alloc] initWithFrame:NSZeroRect];
     if (!view) return false;
     view.tag = (NSInteger)divider;
     view.splitter = state;
@@ -406,10 +406,10 @@ bool xui_lua_host_attach_splitter(xui_lua_host *host, xui_widget_id divider,
     return true;
 }
 
-bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char *text, xui_edit_mode mode)
+bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, const char *text, xui_edit_mode mode)
 {
     @autoreleasepool {
-        XUILuaWindow *window = native_window(host);
+        XUIWindowHost *window = native_window(host);
         if ([window.canvas viewWithTag:(NSInteger)slot]) return false;
         NSString *value = [NSString stringWithUTF8String:text];
         if (!value) return false;
@@ -421,7 +421,7 @@ bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char
             edit.delegate = window;
             control = edit;
         } else {
-            XUILuaTextArea *scroll = [[XUILuaTextArea alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
+            XUIWindowTextArea *scroll = [[XUIWindowTextArea alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
             scroll.tag = (NSInteger)slot;
             scroll.readOnly = mode == XUI_EDIT_READ_ONLY;
             scroll.hasVerticalScroller = YES;
@@ -445,13 +445,13 @@ bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char
     }
 }
 
-char *xui_lua_host_get_edit_text(xui_lua_host *host, xui_widget_id slot)
+char *_xui_window_host_get_edit_text(xui_window_host *host, xui_widget_id slot)
 {
     @autoreleasepool {
         NSView *control = [native_window(host).canvas viewWithTag:(NSInteger)slot];
         NSString *value;
-        if ([control isKindOfClass:XUILuaTextArea.class]) {
-            value = ((NSTextView *)((XUILuaTextArea *)control).documentView).string;
+        if ([control isKindOfClass:XUIWindowTextArea.class]) {
+            value = ((NSTextView *)((XUIWindowTextArea *)control).documentView).string;
         } else if ([control isKindOfClass:NSTextField.class]) {
             NSTextField *edit = (NSTextField *)control;
             value = edit.currentEditor.string ?: edit.stringValue;
@@ -463,14 +463,14 @@ char *xui_lua_host_get_edit_text(xui_lua_host *host, xui_widget_id slot)
     }
 }
 
-bool xui_lua_host_set_edit_text(xui_lua_host *host, xui_widget_id slot, const char *text)
+bool _xui_window_host_set_edit_text(xui_window_host *host, xui_widget_id slot, const char *text)
 {
     @autoreleasepool {
         NSView *control = [native_window(host).canvas viewWithTag:(NSInteger)slot];
         NSString *value = [NSString stringWithUTF8String:text];
         if (!control || !value) return false;
-        if ([control isKindOfClass:XUILuaTextArea.class]) {
-            NSTextView *edit = (NSTextView *)((XUILuaTextArea *)control).documentView;
+        if ([control isKindOfClass:XUIWindowTextArea.class]) {
+            NSTextView *edit = (NSTextView *)((XUIWindowTextArea *)control).documentView;
             edit.string = value;
             if (!edit.editable) [edit scrollRangeToVisible:NSMakeRange(value.length, 0)];
         } else if ([control isKindOfClass:NSTextField.class]) {
@@ -485,11 +485,11 @@ bool xui_lua_host_set_edit_text(xui_lua_host *host, xui_widget_id slot, const ch
     }
 }
 
-static NSTextView *slot_text_view(xui_lua_host *host, xui_widget_id slot)
+static NSTextView *slot_text_view(xui_window_host *host, xui_widget_id slot)
 {
     NSView *control = [native_window(host).canvas viewWithTag:(NSInteger)slot];
-    if ([control isKindOfClass:XUILuaTextArea.class])
-        return (NSTextView *)((XUILuaTextArea *)control).documentView;
+    if ([control isKindOfClass:XUIWindowTextArea.class])
+        return (NSTextView *)((XUIWindowTextArea *)control).documentView;
     if ([control isKindOfClass:NSTextField.class]) {
         NSText *editor = ((NSTextField *)control).currentEditor;
         if ([editor isKindOfClass:NSTextView.class]) return (NSTextView *)editor;
@@ -508,7 +508,7 @@ static bool text_view_selection(NSTextView *edit, size_t *start, size_t *end)
         xui_utf8_offset_from_utf16(text, length, NSMaxRange(range), false, end);
 }
 
-bool xui_lua_host_get_edit_selection(xui_lua_host *host, xui_widget_id slot, size_t *start, size_t *end)
+bool _xui_window_host_get_edit_selection(xui_window_host *host, xui_widget_id slot, size_t *start, size_t *end)
 {
     @autoreleasepool {
         NSTextView *edit = slot_text_view(host, slot);
@@ -517,7 +517,7 @@ bool xui_lua_host_get_edit_selection(xui_lua_host *host, xui_widget_id slot, siz
     }
 }
 
-bool xui_lua_host_set_edit_selection(xui_lua_host *host, xui_widget_id slot, size_t start, size_t end)
+bool _xui_window_host_set_edit_selection(xui_window_host *host, xui_widget_id slot, size_t start, size_t end)
 {
     @autoreleasepool {
         NSTextView *edit = slot_text_view(host, slot);
@@ -534,7 +534,7 @@ bool xui_lua_host_set_edit_selection(xui_lua_host *host, xui_widget_id slot, siz
     }
 }
 
-bool xui_lua_host_replace_edit_selection(xui_lua_host *host, xui_widget_id slot, const char *text)
+bool _xui_window_host_replace_edit_selection(xui_window_host *host, xui_widget_id slot, const char *text)
 {
     @autoreleasepool {
         NSTextView *edit = slot_text_view(host, slot);
@@ -549,13 +549,13 @@ bool xui_lua_host_replace_edit_selection(xui_lua_host *host, xui_widget_id slot,
     }
 }
 
-void xui_lua_host_remove_control(xui_lua_host *host, xui_widget_id slot)
+void _xui_window_host_remove_control(xui_window_host *host, xui_widget_id slot)
 {
     NSView *native = [native_window(host).canvas viewWithTag:(NSInteger)slot];
     [native removeFromSuperview];
 }
 
-static bool set_popup_items(XUILuaWindow *window, NSPopUpButton *popup, xui_widget_id slot,
+static bool set_popup_items(XUIWindowHost *window, NSPopUpButton *popup, xui_widget_id slot,
     const char *const *labels, size_t count, int selected)
 {
     NSMutableArray<NSMenuItem *> *items = [NSMutableArray arrayWithCapacity:count];
@@ -574,10 +574,10 @@ static bool set_popup_items(XUILuaWindow *window, NSPopUpButton *popup, xui_widg
     return true;
 }
 
-bool xui_lua_host_attach_choice(xui_lua_host *host, const xui_layout_control *control)
+bool _xui_window_host_attach_choice(xui_window_host *host, const xui_layout_control *control)
 {
     @autoreleasepool {
-        XUILuaWindow *window = native_window(host);
+        XUIWindowHost *window = native_window(host);
         NSControl *native;
         if (control->type == XUI_LAYOUT_CONTROL_CHECKBOX) {
             NSString *caption = [NSString stringWithUTF8String:control->text];
@@ -600,24 +600,24 @@ bool xui_lua_host_attach_choice(xui_lua_host *host, const xui_layout_control *co
     }
 }
 
-int xui_lua_host_select_count(xui_lua_host *host, xui_widget_id slot)
+int _xui_window_host_select_count(xui_window_host *host, xui_widget_id slot)
 {
     NSView *native = [native_window(host).canvas viewWithTag:(NSInteger)slot];
     return [native isKindOfClass:NSPopUpButton.class] ? (int)((NSPopUpButton *)native).numberOfItems : -1;
 }
 
-bool xui_lua_host_set_select_items(xui_lua_host *host, xui_widget_id slot,
+bool _xui_window_host_set_select_items(xui_window_host *host, xui_widget_id slot,
     const char *const *items, size_t count, int selected)
 {
     @autoreleasepool {
-        XUILuaWindow *window = native_window(host);
+        XUIWindowHost *window = native_window(host);
         NSView *native = [window.canvas viewWithTag:(NSInteger)slot];
         return [native isKindOfClass:NSPopUpButton.class] &&
             set_popup_items(window, (NSPopUpButton *)native, slot, items, count, selected);
     }
 }
 
-bool xui_lua_host_get_choice(xui_lua_host *host, const xui_layout_control *control, int *value)
+bool _xui_window_host_get_choice(xui_window_host *host, const xui_layout_control *control, int *value)
 {
     NSView *native = [native_window(host).canvas viewWithTag:(NSInteger)control->widget];
     if (!native) return false;
@@ -628,7 +628,7 @@ bool xui_lua_host_get_choice(xui_lua_host *host, const xui_layout_control *contr
     return true;
 }
 
-bool xui_lua_host_set_choice(xui_lua_host *host, const xui_layout_control *control, int value)
+bool _xui_window_host_set_choice(xui_window_host *host, const xui_layout_control *control, int value)
 {
     NSView *native = [native_window(host).canvas viewWithTag:(NSInteger)control->widget];
     if (!native) return false;
@@ -646,8 +646,8 @@ static NSString *optional_string(const char *text)
     return text ? [NSString stringWithUTF8String:text] : nil;
 }
 
-xui_lua_host_result xui_lua_host_pick_path(xui_lua_host *host, xui_lua_dialog_kind kind,
-    const xui_lua_dialog_options *options, char **path, char *error, size_t capacity)
+xui_window_result _xui_window_host_pick_path(xui_window_host *host, xui_dialog_kind kind,
+    const xui_dialog_options *options, char **path, char *error, size_t capacity)
 {
     *path = NULL;
     @autoreleasepool {
@@ -656,43 +656,43 @@ xui_lua_host_result xui_lua_host_pick_path(xui_lua_host *host, xui_lua_dialog_ki
         NSString *name = optional_string(options->name);
         if ((options->title && !title) || (options->directory && !directory) || (options->name && !name)) {
             snprintf(error, capacity, "File dialog options must contain valid UTF-8");
-            return XUI_HOST_ERROR;
+            return XUI_WINDOW_ERROR;
         }
         if (native_window(host).window.attachedSheet) {
             snprintf(error, capacity, "The xui window already has a modal sheet");
-            return XUI_HOST_ERROR;
+            return XUI_WINDOW_ERROR;
         }
         const bool save = kind == XUI_DIALOG_SAVE;
         NSURL *initial = directory.length ? [NSURL fileURLWithPath:directory isDirectory:YES] : nil;
         NSURL *selected;
         const NSModalResponse result = xui_appkit_run_path_dialog(title, initial, name,
             kind == XUI_DIALOG_FOLDER, save, &selected);
-        if (result == NSModalResponseCancel) return XUI_HOST_NO_RESULT;
+        if (result == NSModalResponseCancel) return XUI_WINDOW_NO_RESULT;
         if (result == NSModalResponseOK) {
             const char *text = selected.path.UTF8String;
             if (text) *path = strdup(text);
-            if (*path) return XUI_HOST_OK;
+            if (*path) return XUI_WINDOW_OK;
         }
         snprintf(error, capacity, "Could not read the file dialog result");
-        return XUI_HOST_ERROR;
+        return XUI_WINDOW_ERROR;
     }
 }
 
-xui_lua_host_result xui_lua_host_read_clipboard(xui_lua_host *host, char **text)
+xui_window_result _xui_window_host_read_clipboard(xui_window_host *host, char **text)
 {
     (void)host;
     *text = NULL;
     @autoreleasepool {
         NSString *value = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-        if (!value) return XUI_HOST_NO_RESULT;
+        if (!value) return XUI_WINDOW_NO_RESULT;
         const char *utf8 = value.UTF8String;
-        if (!utf8 || strlen(utf8) != [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) return XUI_HOST_ERROR;
+        if (!utf8 || strlen(utf8) != [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) return XUI_WINDOW_ERROR;
         *text = strdup(utf8);
-        return *text ? XUI_HOST_OK : XUI_HOST_ERROR;
+        return *text ? XUI_WINDOW_OK : XUI_WINDOW_ERROR;
     }
 }
 
-bool xui_lua_host_write_clipboard(xui_lua_host *host, const char *text)
+bool _xui_window_host_write_clipboard(xui_window_host *host, const char *text)
 {
     (void)host;
     @autoreleasepool {
@@ -700,22 +700,22 @@ bool xui_lua_host_write_clipboard(xui_lua_host *host, const char *text)
     }
 }
 
-xui_lua_host_result xui_lua_host_popup_menu(xui_lua_host *host, xui_point point,
-    const xui_lua_popup_item *items, size_t count, size_t *selected)
+xui_window_result _xui_window_host_popup_menu(xui_window_host *host, xui_point point,
+    const xui_popup_item *items, size_t count, size_t *selected)
 {
     @autoreleasepool {
-        XUILuaWindow *window = native_window(host);
+        XUIWindowHost *window = native_window(host);
         NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
-        if (!menu) return XUI_HOST_ERROR;
+        if (!menu) return XUI_WINDOW_ERROR;
         menu.autoenablesItems = NO;
         for (size_t i = 0; i < count; ++i) {
-            const xui_lua_popup_item *item = &items[i];
+            const xui_popup_item *item = &items[i];
             if (!item->label) {
                 [menu addItem:NSMenuItem.separatorItem];
                 continue;
             }
             NSString *title = [NSString stringWithUTF8String:item->label];
-            if (!title) return XUI_HOST_ERROR;
+            if (!title) return XUI_WINDOW_ERROR;
             NSMenuItem *entry = [menu addItemWithTitle:title action:@selector(popupItemChosen:) keyEquivalent:@""];
             entry.target = window;
             entry.enabled = item->enabled;
@@ -727,6 +727,6 @@ xui_lua_host_result xui_lua_host_popup_menu(xui_lua_host *host, xui_point point,
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(bounds) + point.x,
             NSMinY(bounds) + point.y) inView:window.canvas];
         *selected = (size_t)window.popupSelection;
-        return *selected ? XUI_HOST_OK : XUI_HOST_NO_RESULT;
+        return *selected ? XUI_WINDOW_OK : XUI_WINDOW_NO_RESULT;
     }
 }
