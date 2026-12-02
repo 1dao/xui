@@ -1011,6 +1011,10 @@ static const theme_field tree_fields[] = {
     THEME_NUMBER(xui_tree_style, indent), THEME_NUMBER(xui_tree_style, text_size),
     {NULL, 0, false},
 };
+static const theme_field control_fields[] = {
+    THEME_COLOR(xui_control_style, outline),
+    {NULL, 0, false},
+};
 #undef THEME_COLOR
 #undef THEME_NUMBER
 
@@ -1021,6 +1025,7 @@ static const struct {
 } theme_groups[] = {
     {"button", offsetof(xui_theme, button), button_fields},
     {"tree", offsetof(xui_theme, tree), tree_fields},
+    {"control", offsetof(xui_theme, control), control_fields},
 };
 
 static bool theme_key(lua_State *L, int index, const char *name)
@@ -1073,7 +1078,7 @@ static int window_get_theme(lua_State *L)
     if (xui_window_closed(window)) return fail(L, "The xui window is closed");
     xui_theme theme;
     if (!xui_window_get_theme(window, &theme)) return fail(L, "Could not read the window theme");
-    lua_createtable(L, 0, 2);
+    lua_createtable(L, 0, sizeof(theme_groups) / sizeof(theme_groups[0]));
     for (size_t i = 0; i < sizeof(theme_groups) / sizeof(theme_groups[0]); ++i) {
         const unsigned char *style = (const unsigned char *)&theme + theme_groups[i].offset;
         lua_newtable(L);

@@ -655,8 +655,9 @@ static xui_win32_combo_style combo_style(const xui_window_host *window)
 {
     const xui_theme theme = xui_get_theme(window->ui);
     const xui_color background = window->ui->widgets[XUI_ROOT].color;
-    return (xui_win32_combo_style){background, background, theme.tree.indicator, theme.tree.text,
-        theme.tree.indicator, theme.tree.selected, theme.tree.indicator, 7};
+    const xui_color outline = _xui_control_outline(&theme);
+    return (xui_win32_combo_style){background, background, outline, theme.tree.text,
+        theme.tree.indicator, theme.tree.selected, outline, 7};
 }
 
 void _xui_window_host_update_theme(xui_window_host *window)
@@ -853,7 +854,7 @@ xui_window_result _xui_window_host_popup_menu(xui_window_host *window, xui_point
         if (i == count) {
             const UINT placement = alignment == XUI_POPUP_ALIGN_RIGHT ? TPM_RIGHTALIGN : TPM_LEFTALIGN;
             const xui_theme theme = xui_get_theme(window->ui);
-            const xui_win32_popup_menu_style style = {{7, window->ui->widgets[XUI_ROOT].color, theme.tree.indicator},
+            const xui_win32_popup_menu_style style = {{7, window->ui->widgets[XUI_ROOT].color, _xui_control_outline(&theme)},
                 theme.tree.selected, theme.tree.hover, theme.tree.text};
             UINT command;
             if (_xui_win32_popup_menu_show(window->hwnd, window->hwnd, anchor, TPM_RIGHTBUTTON | placement,

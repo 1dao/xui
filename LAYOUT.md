@@ -171,8 +171,8 @@ event. Drain the queue after stepping even when `should_close()` is true
 if you need that notification. Calling `window:close()` explicitly
 releases the window and clears its queue.
 
-`window:get_theme()` returns a snapshot of the current button and tree
-styles. `window:set_theme(theme)` updates only the fields supplied and
+`window:get_theme()` returns a snapshot of the current button, tree, and
+control styles. `window:set_theme(theme)` updates only the fields supplied and
 schedules a redraw. Pass `nil` to restore the xui defaults.
 
 ```lua
@@ -191,6 +191,9 @@ Tree fields are `background`, `hover`, `selected`, `text`, `indicator`,
 are logical units. Text sizes must be positive, row height must be at
 least 1, and indentation can be zero. Unknown fields or invalid values
 raise a Lua error before any theme changes are applied.
+
+`control.outline` sets the button focus outline and the Win32 dropdown
+and popup menu outlines. A color with zero alpha inherits `tree.indicator`.
 
 On Windows 11, `window:set_frame_colors{caption = "#253040", text = "#FFFFFF",
 border = "#456780"}` sets the native title bar, title text and border colors.

@@ -101,6 +101,8 @@ if self_test then
     assert(profile:set_items({'新选项'}) and profile:get_value() == 0)
     assert(profile:set_value(1) and profile:get_value() == 1)
     local original = assert(window:get_theme())
+    assert(window:set_theme{control = {outline = '#D0D8D7'}})
+    assert(window:get_theme().control.outline == '#D0D8D7FF')
     assert(original.button.normal:match('^#%x%x%x%x%x%x%x%x$'))
     local copy = assert(window:get_theme())
     copy.button.normal = 'changed snapshot'
@@ -153,6 +155,7 @@ if self_test then
         assert(other:get_edit_text('output') == 'one\ntwo')
     end
     assert(window:set_theme(nil))
+    assert(window:get_theme().control.outline == original.control.outline)
     assert(window:get_theme().button.normal == original.button.normal)
     assert(window:get_theme().tree.selected == original.tree.selected and window:get_theme().tree.indent == original.tree.indent)
     assert(window:step())

@@ -319,7 +319,12 @@ bool xui_measure_text(const xui_renderer *renderer, const char *text, float size
 
 static xui_theme _xui_default_theme(void)
 {
-    return (xui_theme){xui_default_button_style(), xui_default_tree_style()};
+    return (xui_theme){.button = xui_default_button_style(), .tree = xui_default_tree_style()};
+}
+
+xui_color _xui_control_outline(const xui_theme *theme)
+{
+    return theme->control.outline.a ? theme->control.outline : theme->tree.indicator;
 }
 
 xui_ui *xui_create(xui_color background)
@@ -487,12 +492,12 @@ static void draw_button(const xui_ui *ui, xui_widget_id id, const widget *value,
     if (id == ui->focused && value->corner_radius > 1 && renderer->fill_rounded_rectangle &&
         fill.a == 255 && bounds.width >= 4 && bounds.height >= 4) {
         const float radius = fminf(value->corner_radius, fminf(bounds.width, bounds.height) / 2);
-        renderer->fill_rounded_rectangle(context, bounds, radius, ui->theme.tree.indicator);
+        renderer->fill_rounded_rectangle(context, bounds, radius, _xui_control_outline(&ui->theme));
         const xui_rect inner = {bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2};
         renderer->fill_rounded_rectangle(context, inner, radius - 1, fill);
     } else {
         _xui_fill_widget(renderer, bounds, value->corner_radius, fill);
-        if (id == ui->focused) _xui_draw_focus(renderer, bounds, ui->theme.tree.indicator);
+        if (id == ui->focused) _xui_draw_focus(renderer, bounds, _xui_control_outline(&ui->theme));
     }
     renderer->draw_text(context, bounds, value->text, style->text_size, text, XUI_TEXT_CENTER);
 }
@@ -570,7 +575,7 @@ static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *
         break;
     }
     if (id == ui->focused && value->kind != TREE && value->kind != BUTTON)
-        _xui_draw_focus(renderer, bounds, ui->theme.tree.indicator);
+        _xui_draw_focus(renderer, bounds, _xui_control_outline(&ui->theme));
     for (xui_widget_id child = value->first_child; child != NONE; child = ui->widgets[child].next) {
         draw_widget(ui, child, renderer, bounds, clip);
     }

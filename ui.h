@@ -52,8 +52,13 @@ typedef struct {
 } xui_tree_style;
 
 typedef struct {
+    xui_color outline; /* Zero alpha inherits tree.indicator. */
+} xui_control_style;
+
+typedef struct {
     xui_button_style button;
     xui_tree_style tree;
+    xui_control_style control;
 } xui_theme;
 
 /* Supply nodes in preorder, starting at depth zero. IDs are unique within a tree. */
