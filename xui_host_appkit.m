@@ -445,6 +445,31 @@ bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, con
     }
 }
 
+bool _xui_window_host_set_edit_colors(xui_window_host *host, xui_widget_id slot, xui_color background, xui_color text)
+{
+    @autoreleasepool {
+        NSView *control = [native_window(host).canvas viewWithTag:(NSInteger)slot];
+        NSColor *fill = [NSColor colorWithSRGBRed:background.r / 255.0 green:background.g / 255.0 blue:background.b / 255.0 alpha:1];
+        NSColor *foreground = [NSColor colorWithSRGBRed:text.r / 255.0 green:text.g / 255.0 blue:text.b / 255.0 alpha:1];
+        if ([control isKindOfClass:XUIWindowTextArea.class]) {
+            XUIWindowTextArea *scroll = (XUIWindowTextArea *)control;
+            NSTextView *edit = (NSTextView *)scroll.documentView;
+            scroll.backgroundColor = fill;
+            edit.backgroundColor = fill;
+            edit.textColor = foreground;
+            edit.insertionPointColor = foreground;
+        } else if ([control isKindOfClass:NSTextField.class]) {
+            NSTextField *edit = (NSTextField *)control;
+            edit.drawsBackground = YES;
+            edit.backgroundColor = fill;
+            edit.textColor = foreground;
+        } else {
+            return false;
+        }
+        return true;
+    }
+}
+
 char *_xui_window_host_get_edit_text(xui_window_host *host, xui_widget_id slot)
 {
     @autoreleasepool {

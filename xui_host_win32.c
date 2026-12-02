@@ -43,6 +43,7 @@ struct xui_window_host {
 typedef struct {
     xui_window_host *window;
     xui_edit_mode mode;
+    COLORREF background, text;
     bool composing;
     wchar_t *composition_start;
 } window_edit;
@@ -79,7 +80,7 @@ static LRESULT CALLBACK edit_proc(HWND edit, UINT message, WPARAM wparam, LPARAM
     return result;
 }
 
-static const window_edit *edit_state(HWND edit)
+static window_edit *edit_state(HWND edit)
 {
     DWORD_PTR state;
     return edit && GetWindowSubclass(edit, edit_proc, 0, &state) ? (window_edit *)state : NULL;
@@ -236,8 +237,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC: {
         const HDC dc = (HDC)wparam;
-        const COLORREF background = RGB(26, 36, 50);
-        SetTextColor(dc, xui_win32_color(xui_default_tree_style().text));
+        const window_edit *state = edit_state((HWND)lparam);
+        const COLORREF background = state ? state->background : RGB(26, 36, 50);
+        SetTextColor(dc, state ? state->text : xui_win32_color(xui_default_tree_style().text));
         SetBkColor(dc, background);
         SetDCBrushColor(dc, background);
         return (LRESULT)GetStockObject(DC_BRUSH);
@@ -445,11 +447,24 @@ bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, c
     }
     state->window = window;
     state->mode = mode;
+    state->background = RGB(26, 36, 50);
+    state->text = xui_win32_color(xui_default_tree_style().text);
     if (mode != XUI_EDIT_SINGLE_LINE) SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
     const bool attached = sync_control(window, edit, GetDpiForWindow(window->hwnd));
     if (!attached) DestroyWindow(edit);
     leave_dpi_context(previous);
     return attached;
+}
+
+bool _xui_window_host_set_edit_colors(xui_window_host *window, xui_widget_id slot, xui_color background, xui_color text)
+{
+    const HWND edit = GetDlgItem(window->hwnd, (int)slot);
+    window_edit *state = edit_state(edit);
+    if (!state) return false;
+    state->background = xui_win32_color(background);
+    state->text = xui_win32_color(text);
+    InvalidateRect(edit, NULL, TRUE);
+    return true;
 }
 
 char *_xui_window_host_get_edit_text(xui_window_host *window, xui_widget_id slot)

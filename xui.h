@@ -53,6 +53,7 @@ bool xui_window_is_slot(const xui_window *window, xui_widget_id id);
 bool xui_window_size(const xui_window *window, float *width, float *height);
 
 bool xui_window_bounds(const xui_window *window, xui_widget_id id, xui_rect *bounds);
+bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color);
 bool xui_window_set_visible(xui_window *window, xui_widget_id id, bool visible);
 bool xui_window_set_enabled(xui_window *window, xui_widget_id id, bool enabled);
 bool xui_window_is_enabled(const xui_window *window, xui_widget_id id);
@@ -63,6 +64,8 @@ bool xui_window_set_focus_enabled(xui_window *window, xui_widget_id id, bool ena
 const char *xui_window_get_text(const xui_window *window, xui_widget_id id);
 bool xui_window_set_text(xui_window *window, xui_widget_id id, const char *text);
 bool xui_window_attach_edit(xui_window *window, xui_widget_id slot, const char *text, xui_edit_mode mode);
+/* Set the opaque background and text colors of an attached native edit. */
+bool xui_window_set_edit_colors(xui_window *window, xui_widget_id slot, xui_color background, xui_color text);
 /* Release owned text returned by edit, tree, dialog or clipboard calls with xui_window_free_text. */
 char *xui_window_get_edit_text(xui_window *window, xui_widget_id slot);
 void xui_window_free_text(char *text);

@@ -321,6 +321,11 @@ static bool redraw(xui_window *window, bool changed)
     return changed;
 }
 
+bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color)
+{
+    return !xui_window_closed(window) && redraw(window, xui_set_color(window->ui, id, color));
+}
+
 bool xui_window_set_visible(xui_window *window, xui_widget_id id, bool visible)
 {
     if (xui_window_closed(window) || !xui_set_visible(window->ui, id, visible)) return false;
@@ -385,6 +390,11 @@ bool xui_window_attach_edit(xui_window *window, xui_widget_id slot, const char *
 char *xui_window_get_edit_text(xui_window *window, xui_widget_id slot)
 {
     return xui_window_is_slot(window, slot) ? _xui_window_host_get_edit_text(window->host, slot) : NULL;
+}
+
+bool xui_window_set_edit_colors(xui_window *window, xui_widget_id slot, xui_color background, xui_color text)
+{
+    return xui_window_is_slot(window, slot) && _xui_window_host_set_edit_colors(window->host, slot, background, text);
 }
 
 void xui_window_free_text(char *text) { free(text); }
