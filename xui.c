@@ -244,7 +244,7 @@ bool xui_window_load_layout(xui_window *window, const char *json, size_t length,
         const xui_layout_control *control = xui_layout_control_at(window->layout, i);
         if (!control) continue;
         const bool attached = control->type == XUI_LAYOUT_CONTROL_EDIT
-            ? _xui_window_host_attach_edit(window->host, control->widget, control->text, control->mode)
+            ? _xui_window_host_attach_edit(window->host, control->widget, control->text, control->mode, NULL)
             : _xui_window_host_attach_choice(window->host, control);
         if (!attached) {
             /* Native controls must be detached before their slot widgets are discarded. */
@@ -412,8 +412,17 @@ bool xui_window_set_text(xui_window *window, xui_widget_id id, const char *text)
 
 bool xui_window_attach_edit(xui_window *window, xui_widget_id slot, const char *text, xui_edit_mode mode)
 {
+    return xui_window_attach_edit_with_options(window, slot, text, mode, NULL);
+}
+
+bool xui_window_attach_edit_with_options(xui_window *window, xui_widget_id slot, const char *text,
+    xui_edit_mode mode, const xui_edit_options *options)
+{
+    if (options && (options->scrollbar < XUI_EDIT_SCROLLBAR_DEFAULT || options->scrollbar > XUI_EDIT_SCROLLBAR_HIDDEN ||
+        (mode == XUI_EDIT_SINGLE_LINE && options->scrollbar != XUI_EDIT_SCROLLBAR_DEFAULT) ||
+        (options->placeholder && (mode != XUI_EDIT_MULTILINE || strpbrk(options->placeholder, "\r\n"))))) return false;
     return xui_window_is_slot(window, slot) && text && mode >= XUI_EDIT_SINGLE_LINE && mode <= XUI_EDIT_READ_ONLY &&
-        _xui_window_host_attach_edit(window->host, slot, text, mode);
+        _xui_window_host_attach_edit(window->host, slot, text, mode, options);
 }
 
 char *xui_window_get_edit_text(xui_window *window, xui_widget_id slot)

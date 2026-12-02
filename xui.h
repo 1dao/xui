@@ -22,6 +22,11 @@ typedef struct {
 
 typedef enum { XUI_WINDOW_OK, XUI_WINDOW_NO_RESULT, XUI_WINDOW_ERROR } xui_window_result;
 typedef enum { XUI_DIALOG_OPEN, XUI_DIALOG_SAVE, XUI_DIALOG_FOLDER } xui_dialog_kind;
+typedef enum { XUI_EDIT_SCROLLBAR_DEFAULT, XUI_EDIT_SCROLLBAR_AUTO, XUI_EDIT_SCROLLBAR_HIDDEN } xui_edit_scrollbar;
+typedef struct {
+    const char *placeholder; /* Optional UTF-8 cue for an empty editable multiline control. */
+    xui_edit_scrollbar scrollbar;
+} xui_edit_options;
 typedef struct { const char *title, *directory, *name; } xui_dialog_options;
 typedef struct {
     const char *label; /* NULL represents a separator. */
@@ -64,6 +69,10 @@ bool xui_window_set_focus_enabled(xui_window *window, xui_widget_id id, bool ena
 const char *xui_window_get_text(const xui_window *window, xui_widget_id id);
 bool xui_window_set_text(xui_window *window, xui_widget_id id, const char *text);
 bool xui_window_attach_edit(xui_window *window, xui_widget_id slot, const char *text, xui_edit_mode mode);
+/* Multiline and read-only edits support auto and hidden vertical scrollbars.
+ * Hidden scrollbars still allow scrolling. Options and strings are copied as needed. */
+bool xui_window_attach_edit_with_options(xui_window *window, xui_widget_id slot, const char *text,
+    xui_edit_mode mode, const xui_edit_options *options);
 /* Set the opaque background and text colors of an attached native edit. */
 bool xui_window_set_edit_colors(xui_window *window, xui_widget_id slot, xui_color background, xui_color text);
 /* Release owned text returned by edit, tree, dialog or clipboard calls with xui_window_free_text. */

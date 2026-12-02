@@ -46,6 +46,8 @@ typedef struct {
     COLORREF background, text;
     bool composing;
     wchar_t *composition_start;
+    wchar_t *placeholder;
+    xui_win32_edit_scrollbar *scrollbar;
 } window_edit;
 
 static void report_edit(const window_edit *state, HWND edit, bool submit)
@@ -59,9 +61,12 @@ static LRESULT CALLBACK edit_proc(HWND edit, UINT message, WPARAM wparam, LPARAM
     window_edit *state = (window_edit *)context;
     if (message == WM_NCDESTROY) {
         RemoveWindowSubclass(edit, edit_proc, id);
+        xui_win32_edit_scrollbar_destroy(state->scrollbar);
+        const LRESULT result = DefSubclassProc(edit, message, wparam, lparam);
         free(state->composition_start);
+        free(state->placeholder);
         free(state);
-        return DefSubclassProc(edit, message, wparam, lparam);
+        return result;
     }
     if (message == WM_IME_STARTCOMPOSITION && !state->composing) {
         state->composing = true;
@@ -127,9 +132,11 @@ static bool sync_control(xui_window_host *window, HWND control, UINT dpi)
 {
     if (window->edit_font && (HFONT)SendMessageW(control, WM_GETFONT, 0, 0) != window->edit_font)
         SendMessageW(control, WM_SETFONT, (WPARAM)window->edit_font, TRUE);
-    if (edit_state(control)) {
+    const window_edit *edit = edit_state(control);
+    if (edit) {
         const int margin = MulDiv(8, dpi, 96);
-        SendMessageW(control, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(margin, margin));
+        const int gutter = xui_win32_edit_scrollbar_window(edit->scrollbar) ? MulDiv(XUI_SCROLLBAR_GUTTER, dpi, 96) : 0;
+        SendMessageW(control, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(margin, margin + gutter));
     }
     const xui_widget_id slot = (xui_widget_id)GetDlgCtrlID(control);
     EnableWindow(control, xui_is_enabled(window->ui, slot));
@@ -147,7 +154,9 @@ static bool sync_control(xui_window_host *window, HWND control, UINT dpi)
             return xui_win32_place_control(control, bounds, dpi, true);
         }
     }
-    return xui_win32_sync_slot(control, window->ui, slot, dpi);
+    const bool synced = xui_win32_sync_slot(control, window->ui, slot, dpi);
+    if (synced && edit && edit->scrollbar) xui_win32_edit_scrollbar_layout(edit->scrollbar);
+    return synced;
 }
 
 void _xui_window_host_sync_controls(xui_window_host *window)
@@ -431,31 +440,62 @@ bool _xui_window_host_attach_splitter(xui_window_host *window, xui_widget_id div
     return true;
 }
 
-bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, const char *text, xui_edit_mode mode)
+bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, const char *text, xui_edit_mode mode,
+    const xui_edit_options *options)
 {
     if (GetDlgItem(window->hwnd, (int)slot)) return false;
     wchar_t *wide = native_edit_text(text, mode != XUI_EDIT_SINGLE_LINE);
     if (!wide) return false;
+    wchar_t *placeholder = NULL;
+    if (options && options->placeholder && *options->placeholder) {
+        placeholder = native_edit_text(options->placeholder, false);
+        if (!placeholder) {
+            free(wide);
+            return false;
+        }
+    }
+    const xui_edit_scrollbar scrollbar = options ? options->scrollbar : XUI_EDIT_SCROLLBAR_DEFAULT;
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
-    DWORD style = WS_CHILD | WS_TABSTOP;
-    style |= mode == XUI_EDIT_SINGLE_LINE ? ES_AUTOHSCROLL : ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
+    DWORD style = mode == XUI_EDIT_SINGLE_LINE ? ES_AUTOHSCROLL : ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN;
+    if (mode != XUI_EDIT_SINGLE_LINE && scrollbar == XUI_EDIT_SCROLLBAR_DEFAULT) style |= WS_VSCROLL;
     if (mode == XUI_EDIT_READ_ONLY) style |= ES_READONLY;
-    HWND edit = CreateWindowExW(0, L"EDIT", wide, style,
-        0, 0, 0, 0, window->hwnd, (HMENU)(INT_PTR)slot, window->instance, NULL);
+    HWND edit;
+    if (placeholder) {
+        wchar_t name[32];
+        swprintf(name, sizeof(name) / sizeof(*name), L"%zu", slot);
+        const xui_win32_edit_spec spec = {.name = name, .text = wide, .style = style, .id = (UINT)slot};
+        edit = xui_win32_edit_create(window->hwnd, window->instance, (RECT){0}, &spec);
+    } else {
+        edit = CreateWindowExW(0, L"EDIT", wide, WS_CHILD | WS_TABSTOP | style,
+            0, 0, 0, 0, window->hwnd, (HMENU)(INT_PTR)slot, window->instance, NULL);
+    }
     free(wide);
     window_edit *state = edit ? calloc(1, sizeof(*state)) : NULL;
     if (!state || !SetWindowSubclass(edit, edit_proc, 0, (DWORD_PTR)state)) {
         free(state);
+        free(placeholder);
         if (edit) DestroyWindow(edit);
         leave_dpi_context(previous);
         return false;
     }
     state->window = window;
     state->mode = mode;
-    state->background = RGB(26, 36, 50);
-    state->text = xui_win32_color(xui_default_tree_style().text);
+    const xui_color background = {26, 36, 50, 255};
+    const xui_tree_style tree = xui_default_tree_style();
+    state->background = xui_win32_color(background);
+    state->text = xui_win32_color(tree.text);
+    state->placeholder = placeholder;
+    if (placeholder)
+        xui_win32_edit_set_multiline_placeholder(edit, placeholder, (xui_color){145, 157, 173, 255}, 22);
+    if (scrollbar == XUI_EDIT_SCROLLBAR_AUTO) {
+        state->scrollbar = xui_win32_edit_scrollbar_create(edit, window->instance,
+            (xui_win32_scrollbar_colors){background, tree.indicator, tree.hover});
+    } else if (scrollbar == XUI_EDIT_SCROLLBAR_HIDDEN) {
+        state->scrollbar = _xui_win32_edit_scrollbar_attach_wheel(edit);
+    }
     if (mode != XUI_EDIT_SINGLE_LINE) SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
-    const bool attached = sync_control(window, edit, GetDpiForWindow(window->hwnd));
+    const bool attached = (scrollbar == XUI_EDIT_SCROLLBAR_DEFAULT || state->scrollbar) &&
+        sync_control(window, edit, GetDpiForWindow(window->hwnd));
     if (!attached) DestroyWindow(edit);
     leave_dpi_context(previous);
     return attached;
@@ -468,6 +508,8 @@ bool _xui_window_host_set_edit_colors(xui_window_host *window, xui_widget_id slo
     if (!state) return false;
     state->background = xui_win32_color(background);
     state->text = xui_win32_color(text);
+    const xui_tree_style tree = xui_default_tree_style();
+    xui_win32_edit_scrollbar_set_colors(state->scrollbar, (xui_win32_scrollbar_colors){background, tree.indicator, tree.hover});
     InvalidateRect(edit, NULL, TRUE);
     return true;
 }

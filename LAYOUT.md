@@ -301,6 +301,12 @@ focus navigation while allowing mouse text selection and scrolling.
 to a JSON `slot`. The default mode is `single_line`. Use `multiline` for
 editable text or `read_only` for a selectable, scrollable text display.
 The control follows the slot on resize.
+Pass an optional options table after the mode, either on the window or the slot.
+For example, `slot:attach_edit("", "multiline", {placeholder = "Write a note", scrollbar = "auto"})`.
+The placeholder is a single line of hint text and is shown while the edit is
+empty (on Windows, while it is also unfocused). Multiline and read-only edits
+accept `scrollbar = "default"` for the platform default, `"auto"` for an
+overflow scrollbar, or `"hidden"` to hide the bar while keeping the text scrollable.
 `window:get_edit_text(slot_id)` reads its current UTF-8 text and
 `window:set_edit_text(slot_id, text)` replaces it. A slot can have one edit.
 These methods and `set_tree_nodes` return `nil` and an error string when an

@@ -420,13 +420,19 @@ bool _xui_window_host_attach_splitter(xui_window_host *host, xui_widget_id divid
     return true;
 }
 
-bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, const char *text, xui_edit_mode mode)
+bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, const char *text, xui_edit_mode mode,
+    const xui_edit_options *options)
 {
     @autoreleasepool {
         XUIWindowHost *window = native_window(host);
         if ([window.canvas viewWithTag:(NSInteger)slot]) return false;
         NSString *value = [NSString stringWithUTF8String:text];
         if (!value) return false;
+        NSString *placeholder = nil;
+        if (options && options->placeholder) {
+            placeholder = [NSString stringWithUTF8String:options->placeholder];
+            if (!placeholder) return false;
+        }
         NSView *control;
         if (mode == XUI_EDIT_SINGLE_LINE) {
             NSTextField *edit = [NSTextField textFieldWithString:value];
@@ -438,9 +444,11 @@ bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, con
             XUIWindowTextArea *scroll = [[XUIWindowTextArea alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
             scroll.tag = (NSInteger)slot;
             scroll.readOnly = mode == XUI_EDIT_READ_ONLY;
-            scroll.hasVerticalScroller = YES;
+            const xui_edit_scrollbar scrollbar = options ? options->scrollbar : XUI_EDIT_SCROLLBAR_DEFAULT;
+            scroll.hasVerticalScroller = scrollbar != XUI_EDIT_SCROLLBAR_HIDDEN;
+            scroll.autohidesScrollers = scrollbar == XUI_EDIT_SCROLLBAR_AUTO;
             scroll.borderType = NSBezelBorder;
-            NSTextView *edit = [[NSTextView alloc] initWithFrame:scroll.contentView.bounds];
+            XUIAppKitTextView *edit = [[XUIAppKitTextView alloc] initWithFrame:scroll.contentView.bounds];
             edit.richText = NO;
             edit.allowsUndo = mode != XUI_EDIT_READ_ONLY;
             edit.editable = mode != XUI_EDIT_READ_ONLY;
@@ -449,6 +457,7 @@ bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, con
             edit.textContainer.widthTracksTextView = YES;
             edit.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];
             edit.string = value;
+            edit.placeholder = placeholder;
             edit.delegate = window;
             scroll.documentView = edit;
             control = scroll;
@@ -511,6 +520,7 @@ bool _xui_window_host_set_edit_text(xui_window_host *host, xui_widget_id slot, c
         if ([control isKindOfClass:XUIWindowTextArea.class]) {
             NSTextView *edit = (NSTextView *)((XUIWindowTextArea *)control).documentView;
             edit.string = value;
+            [edit setNeedsDisplay:YES];
             if (!edit.editable) [edit scrollRangeToVisible:NSMakeRange(value.length, 0)];
         } else if ([control isKindOfClass:NSTextField.class]) {
             if (strpbrk(text, "\r\n")) return false;

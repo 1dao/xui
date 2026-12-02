@@ -154,6 +154,8 @@ typedef struct {
  * and reserves XUI_SCROLLBAR_GUTTER in the editor's right text margin. */
 xui_win32_edit_scrollbar *xui_win32_edit_scrollbar_create(HWND editor, HINSTANCE instance,
                                                          xui_win32_scrollbar_colors colors);
+/* Reuse the EDIT wheel scrolling without creating a visible scrollbar. */
+xui_win32_edit_scrollbar *_xui_win32_edit_scrollbar_attach_wheel(HWND editor);
 void xui_win32_edit_scrollbar_destroy(xui_win32_edit_scrollbar *scrollbar);
 void xui_win32_edit_scrollbar_set_colors(xui_win32_edit_scrollbar *scrollbar, xui_win32_scrollbar_colors colors);
 void xui_win32_edit_scrollbar_layout(xui_win32_edit_scrollbar *scrollbar);

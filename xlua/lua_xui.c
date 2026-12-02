@@ -471,11 +471,24 @@ static int widget_set_selection(lua_State *L)
 static int attach_slot_edit(lua_State *L, xui_window *window, xui_widget_id slot, int text_index)
 {
     static const char *const modes[] = {"single_line", "multiline", "read_only", NULL};
+    static const char *const scrollbars[] = {"default", "auto", "hidden", NULL};
     const char *text = lua_isnoneornil(L, text_index) ? "" : c_string(L, text_index);
     const xui_edit_mode mode = (xui_edit_mode)luaL_checkoption(L, text_index + 1, "single_line", modes);
     luaL_argcheck(L, mode != XUI_EDIT_SINGLE_LINE || !strpbrk(text, "\r\n"), text_index, "expected single-line text");
+    const int options_index = text_index + 2;
+    xui_edit_options options = {0};
+    if (!lua_isnoneornil(L, options_index)) {
+        luaL_checktype(L, options_index, LUA_TTABLE);
+        lua_getfield(L, options_index, "placeholder");
+        if (!lua_isnil(L, -1)) {
+            luaL_checktype(L, -1, LUA_TSTRING);
+            options.placeholder = c_string(L, -1);
+        }
+        lua_getfield(L, options_index, "scrollbar");
+        options.scrollbar = (xui_edit_scrollbar)luaL_checkoption(L, -1, "default", scrollbars);
+    }
     if (xui_window_closed(window)) return fail(L, "The xui window is closed");
-    if (slot == XUI_INVALID_WIDGET || !xui_window_attach_edit(window, slot, text, mode))
+    if (slot == XUI_INVALID_WIDGET || !xui_window_attach_edit_with_options(window, slot, text, mode, &options))
         return fail(L, "Could not attach an edit to the xui slot");
     lua_pushboolean(L, true);
     return 1;

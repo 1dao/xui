@@ -21,7 +21,8 @@ void _xui_window_host_redraw(xui_window_host *host);
 xui_text_layout _xui_window_host_text_layout(xui_window_host *host);
 void _xui_window_host_sync_controls(xui_window_host *host);
 void _xui_window_host_remove_control(xui_window_host *host, xui_widget_id slot);
-bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, const char *text, xui_edit_mode mode);
+bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, const char *text,
+    xui_edit_mode mode, const xui_edit_options *options);
 bool _xui_window_host_set_edit_colors(xui_window_host *host, xui_widget_id slot, xui_color background, xui_color text);
 /* Returns a malloc-owned UTF-8 string, or NULL on failure. */
 char *_xui_window_host_get_edit_text(xui_window_host *host, xui_widget_id slot);

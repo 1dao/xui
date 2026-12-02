@@ -119,6 +119,23 @@ if self_test then
     do
         local other <close> = assert(xui.open{width = 320, height = 160})
         assert(other:get_theme().button.normal == original.button.normal)
+        assert(other:load_layout([[
+            {"type":"panel","id":"root","width":320,"height":160,"children":[
+                {"type":"slot","id":"notes","left":8,"top":8,"width":280,"height":60},
+                {"type":"slot","id":"output","left":8,"top":80,"width":280,"height":60}
+            ]}
+        ]]))
+        local notes = assert(other:find('notes'))
+        assert(not notes:attach_edit('', 'single_line', {scrollbar = 'hidden'}))
+        assert(not notes:attach_edit('', 'multiline', {placeholder = 'two\nlines'}))
+        assert(not pcall(notes.attach_edit, notes, '', 'multiline', {scrollbar = 'invalid'}))
+        assert(notes:attach_edit('', 'multiline', {placeholder = '写点什么…', scrollbar = 'auto'}))
+        collectgarbage()
+        assert(notes:get_text() == '')
+        assert(notes:set_text(('一行\n'):rep(20)) and other:step())
+        assert(notes:set_text('') and other:step())
+        assert(other:attach_edit('output', 'one\ntwo', 'read_only', {scrollbar = 'hidden'}))
+        assert(other:get_edit_text('output') == 'one\ntwo')
     end
     assert(window:set_theme(nil))
     assert(window:get_theme().button.normal == original.button.normal)

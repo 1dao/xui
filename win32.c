@@ -787,13 +787,15 @@ struct xui_win32_edit_scrollbar {
 
 void xui_win32_edit_scrollbar_layout(xui_win32_edit_scrollbar *scrollbar)
 {
-    if (!scrollbar || !scrollbar->bar) return;
+    if (!scrollbar || !scrollbar->editor) return;
     scrollbar->dpi = GetDpiForWindow(scrollbar->editor);
     RECT area = {0};
-    GetClientRect(scrollbar->editor, &area);
-    const int width = larger(0L, area.right - 2);
-    const int gutter = smaller(width, MulDiv(XUI_SCROLLBAR_GUTTER, scrollbar->dpi, 96));
-    MoveWindow(scrollbar->bar, 1 + width - gutter, 1, gutter, larger(0L, area.bottom - 2), TRUE);
+    if (scrollbar->bar) {
+        GetClientRect(scrollbar->editor, &area);
+        const int width = larger(0L, area.right - 2);
+        const int gutter = smaller(width, MulDiv(XUI_SCROLLBAR_GUTTER, scrollbar->dpi, 96));
+        MoveWindow(scrollbar->bar, 1 + width - gutter, 1, gutter, larger(0L, area.bottom - 2), TRUE);
+    }
 
     SendMessageW(scrollbar->editor, EM_GETRECT, 0, (LPARAM)&area);
     HDC dc = GetDC(scrollbar->editor);
@@ -812,14 +814,16 @@ void xui_win32_edit_scrollbar_layout(xui_win32_edit_scrollbar *scrollbar)
 
 void xui_win32_edit_scrollbar_sync(xui_win32_edit_scrollbar *scrollbar)
 {
-    if (!scrollbar || !scrollbar->bar) return;
+    if (!scrollbar || !scrollbar->editor) return;
     const int count = Edit_GetLineCount(scrollbar->editor);
     const int first = Edit_GetFirstVisibleLine(scrollbar->editor);
-    const bool visible = (GetWindowLongW(scrollbar->bar, GWL_STYLE) & WS_VISIBLE) != 0;
     const bool overflow = count > scrollbar->page;
-    if (count != scrollbar->count || first != scrollbar->first) InvalidateRect(scrollbar->bar, NULL, FALSE);
+    if (scrollbar->bar && (count != scrollbar->count || first != scrollbar->first))
+        InvalidateRect(scrollbar->bar, NULL, FALSE);
     scrollbar->count = count;
     scrollbar->first = first;
+    if (!scrollbar->bar) return;
+    const bool visible = (GetWindowLongW(scrollbar->bar, GWL_STYLE) & WS_VISIBLE) != 0;
     if (visible != overflow) {
         if (!overflow && GetCapture() == scrollbar->bar) ReleaseCapture();
         ShowWindow(scrollbar->bar, overflow ? SW_SHOWNA : SW_HIDE);
@@ -963,24 +967,38 @@ static LRESULT CALLBACK scrollbar_bar_proc(HWND window, UINT message, WPARAM wpa
     return DefSubclassProc(window, message, wparam, lparam);
 }
 
-xui_win32_edit_scrollbar *xui_win32_edit_scrollbar_create(HWND editor, HINSTANCE instance,
-    xui_win32_scrollbar_colors colors)
+static xui_win32_edit_scrollbar *attach_scrollbar(HWND editor, HINSTANCE instance,
+    const xui_win32_scrollbar_colors *colors)
 {
     xui_win32_edit_scrollbar *scrollbar = calloc(1, sizeof(*scrollbar));
     if (!scrollbar) return NULL;
     scrollbar->editor = editor;
-    scrollbar->colors = colors;
     scrollbar->dpi = 96;
     scrollbar->page = scrollbar->count = 1;
-    scrollbar->bar = CreateWindowExW(0, L"STATIC", NULL, WS_CHILD | SS_NOTIFY,
-        0, 0, 0, 0, editor, NULL, instance, NULL);
-    if (!scrollbar->bar || !SetWindowSubclass(scrollbar->bar, scrollbar_bar_proc, 0, (DWORD_PTR)scrollbar) ||
-        !SetWindowSubclass(editor, scrollbar_editor_proc, 0, (DWORD_PTR)scrollbar)) {
-        if (scrollbar->bar) DestroyWindow(scrollbar->bar);
-        free(scrollbar);
-        return NULL;
+    if (colors) {
+        scrollbar->colors = *colors;
+        scrollbar->bar = CreateWindowExW(0, L"STATIC", NULL, WS_CHILD | SS_NOTIFY,
+            0, 0, 0, 0, editor, NULL, instance, NULL);
+        if (!scrollbar->bar || !SetWindowSubclass(scrollbar->bar, scrollbar_bar_proc, 0, (DWORD_PTR)scrollbar))
+            goto failed;
     }
+    if (!SetWindowSubclass(editor, scrollbar_editor_proc, 0, (DWORD_PTR)scrollbar)) goto failed;
     return scrollbar;
+failed:
+    if (scrollbar->bar) DestroyWindow(scrollbar->bar);
+    free(scrollbar);
+    return NULL;
+}
+
+xui_win32_edit_scrollbar *xui_win32_edit_scrollbar_create(HWND editor, HINSTANCE instance,
+    xui_win32_scrollbar_colors colors)
+{
+    return attach_scrollbar(editor, instance, &colors);
+}
+
+xui_win32_edit_scrollbar *_xui_win32_edit_scrollbar_attach_wheel(HWND editor)
+{
+    return attach_scrollbar(editor, NULL, NULL);
 }
 
 void xui_win32_edit_scrollbar_destroy(xui_win32_edit_scrollbar *scrollbar)
