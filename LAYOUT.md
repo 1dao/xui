@@ -303,6 +303,20 @@ Matched keys queue a `shortcut` event with `action` and, if an edit has
 focus, its slot `id`. Held keys are consumed without queuing repeats.
 Keys handled by the input method during composition stay with the editor.
 
+`window:attach_splitter(divider_id, first_id, second_id[, options])` arranges
+three sibling panels within their parent and makes the empty divider panel
+draggable. The two pane panels keep their children's layout rules. Use
+`axis = 'x'` (left and right, the default) or `axis = 'y'` (top and bottom).
+`size` is the divider thickness in logical units and defaults to 8.
+`first_min` and `second_min` default to 0. `position` is the requested
+size of the first pane and defaults to its current width or height.
+When available space falls below both minimums, the first pane takes
+priority. The requested size is restored as available space returns.
+Each parent can contain one splitter.
+
+`window:set_splitter_position(divider_id, position)` changes the requested
+first pane size. Read the current clamped size via `first:bounds()`.
+
 On Windows, `mingw32-make embed XNET_ROOT=../core` separately builds libraries for
 embedding the native C chat example. A host using the same minilua can
 register `luaopen_xui_native_chat` in its main Lua state's

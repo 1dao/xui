@@ -41,18 +41,29 @@ typedef struct queued_event {
     char strings[];
 } queued_event;
 
+typedef struct lua_splitter lua_splitter;
+
 typedef struct {
     xui_ui *ui;
     xui_layout *layout;
     xui_lua_host *host;
     queued_event *first, *last;
     lua_shortcut *shortcuts;
+    lua_splitter *splitters;
     size_t count;
     xui_rect viewport;
     bool queue_failed;
     bool setting_control;
     bool close_reported;
 } lua_window;
+
+struct lua_splitter {
+    lua_splitter *next;
+    lua_window *window;
+    xui_splitter state;
+    xui_widget_id parent, first, second, divider;
+    float requested;
+};
 
 typedef struct {
     xui_widget_id id;
@@ -62,6 +73,7 @@ typedef struct {
 
 static void enqueue_control(void *context, xui_widget_id slot, bool submit);
 static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widget_id edit);
+static void layout_splitters(void *context);
 
 static int fail(lua_State *L, const char *message)
 {
@@ -84,6 +96,11 @@ static void cleanup(lua_window *window)
         lua_shortcut *shortcut = window->shortcuts;
         window->shortcuts = shortcut->next;
         free(shortcut);
+    }
+    while (window->splitters) {
+        lua_splitter *splitter = window->splitters;
+        window->splitters = splitter->next;
+        free(splitter);
     }
     memset(window, 0, sizeof(*window));
 }
@@ -125,7 +142,8 @@ static int open_window(lua_State *L)
     luaL_setmetatable(L, window_type);
     window->ui = xui_create((xui_color){20, 27, 39, 255});
     window->host = window->ui
-        ? xui_lua_host_create(window->ui, (int)width, (int)height, title, enqueue_control, enqueue_shortcut, window) : NULL;
+        ? xui_lua_host_create(window->ui, (int)width, (int)height, title,
+            enqueue_control, enqueue_shortcut, layout_splitters, window) : NULL;
     if (!window->host) {
         cleanup(window);
         return fail(L, "Could not initialize the xui window and renderer");
@@ -401,6 +419,136 @@ static int widget_is_enabled(lua_State *L)
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
     lua_pushboolean(L, xui_is_enabled(window->ui, widget.id));
     return 1;
+}
+
+static bool splitter_space(const lua_splitter *splitter, xui_rect *parent, float *gap, float *space)
+{
+    if (!xui_get_bounds(splitter->window->ui, splitter->parent, parent)) return false;
+    const float extent = splitter->state.axis == XUI_SPLIT_X ? parent->width : parent->height;
+    *gap = fminf(splitter->state.hit_size, extent);
+    *space = extent - *gap;
+    return true;
+}
+
+static void layout_splitters(void *context)
+{
+    lua_window *window = context;
+    for (const lua_splitter *item = window->splitters; item; item = item->next) {
+        xui_rect parent;
+        float gap, space;
+        if (!splitter_space(item, &parent, &gap, &space)) continue;
+        const float first = xui_splitter_clamp(&item->state, item->requested, space);
+        if (item->state.axis == XUI_SPLIT_X) {
+            xui_set_bounds(window->ui, item->first, (xui_rect){0, 0, first, parent.height});
+            xui_set_bounds(window->ui, item->divider, (xui_rect){first, 0, gap, parent.height});
+            xui_set_bounds(window->ui, item->second, (xui_rect){first + gap, 0, space - first, parent.height});
+        } else {
+            xui_set_bounds(window->ui, item->first, (xui_rect){0, 0, parent.width, first});
+            xui_set_bounds(window->ui, item->divider, (xui_rect){0, first, parent.width, gap});
+            xui_set_bounds(window->ui, item->second, (xui_rect){0, first + gap, parent.width, space - first});
+        }
+    }
+}
+
+static void apply_splitters(lua_window *window)
+{
+    layout_splitters(window);
+    xui_lua_host_sync_controls(window->host);
+    xui_lua_host_redraw(window->host);
+}
+
+static void drag_splitter(void *context, xui_point point)
+{
+    lua_splitter *item = context;
+    xui_rect parent;
+    float center, gap, space;
+    if (!xui_splitter_move(&item->state, point, &center) ||
+        !splitter_space(item, &parent, &gap, &space)) return;
+    const float origin = item->state.axis == XUI_SPLIT_X ? parent.x : parent.y;
+    const float position = xui_splitter_clamp(&item->state, center - origin - gap / 2, space);
+    if (item->requested != position) {
+        item->requested = position;
+        apply_splitters(item->window);
+    }
+}
+
+static float splitter_option(lua_State *L, const char *key, float fallback)
+{
+    if (lua_isnoneornil(L, 5)) return fallback;
+    lua_getfield(L, 5, key);
+    const float value = (float)luaL_optnumber(L, -1, fallback);
+    luaL_argcheck(L, isfinite(value) && value >= 0, 5, key);
+    lua_pop(L, 1);
+    return value;
+}
+
+static int attach_splitter(lua_State *L)
+{
+    static const char *const axes[] = {"x", "y", NULL};
+    lua_window *window = get_window(L);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    xui_widget_id ids[3];
+    for (int i = 0; i < 3; ++i) {
+        const char *name = c_string(L, i + 2);
+        ids[i] = xui_layout_find(window->layout, name);
+        if (ids[i] == XUI_INVALID_WIDGET || window->ui->widgets[ids[i]].kind != PANEL ||
+            xui_layout_find_slot(window->layout, name) == ids[i]) return fail(L, "Expected a layout panel");
+    }
+    const xui_widget_id divider = ids[0], first = ids[1], second = ids[2];
+    const xui_widget_id parent = window->ui->widgets[divider].parent;
+    if (first == second || first == divider || second == divider ||
+        window->ui->widgets[divider].first_child != XUI_INVALID_WIDGET ||
+        window->ui->widgets[first].parent != parent || window->ui->widgets[second].parent != parent)
+        return fail(L, "Expected distinct sibling panels and an empty divider");
+
+    /* Parents precede their descendants in the widget table. */
+    lua_splitter **entry = &window->splitters;
+    while (*entry && (*entry)->parent < parent) entry = &(*entry)->next;
+    if (*entry && (*entry)->parent == parent) return fail(L, "This parent already has a splitter");
+    xui_splitter state = {.axis = XUI_SPLIT_X};
+    if (!lua_isnoneornil(L, 5)) {
+        luaL_checktype(L, 5, LUA_TTABLE);
+        lua_getfield(L, 5, "axis");
+        state.axis = luaL_checkoption(L, -1, "x", axes) ? XUI_SPLIT_Y : XUI_SPLIT_X;
+        lua_pop(L, 1);
+    }
+    state.hit_size = splitter_option(L, "size", 8);
+    luaL_argcheck(L, state.hit_size > 0, 5, "size must be positive");
+    state.first_min = splitter_option(L, "first_min", 0);
+    state.second_min = splitter_option(L, "second_min", 0);
+    const xui_rect bounds = window->ui->widgets[first].bounds;
+    const float position = splitter_option(L, "position", state.axis == XUI_SPLIT_X ? bounds.width : bounds.height);
+
+    lua_splitter *item = malloc(sizeof(*item));
+    if (!item) return fail(L, "Could not allocate splitter");
+    *item = (lua_splitter){.next = *entry, .window = window, .state = state, .parent = parent,
+        .first = first, .second = second, .divider = divider, .requested = position};
+    if (!xui_lua_host_attach_splitter(window->host, divider, &item->state, drag_splitter, item)) {
+        free(item);
+        return fail(L, "Could not attach splitter");
+    }
+    *entry = item;
+    apply_splitters(window);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int set_splitter_position(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    const char *name = c_string(L, 2);
+    const float position = (float)luaL_checknumber(L, 3);
+    luaL_argcheck(L, isfinite(position) && position >= 0, 3, "invalid splitter position");
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    const xui_widget_id divider = xui_layout_find(window->layout, name);
+    for (lua_splitter *item = window->splitters; item; item = item->next) {
+        if (item->divider != divider) continue;
+        item->requested = position;
+        apply_splitters(window);
+        lua_pushboolean(L, true);
+        return 1;
+    }
+    return fail(L, "Unknown splitter");
 }
 
 typedef enum {
@@ -1154,6 +1302,7 @@ int luaopen_xui(lua_State *L)
         {"load_layout", load_layout}, {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
         {"set_edit_text", set_edit_text}, {"set_shortcut", set_shortcut},
+        {"attach_splitter", attach_splitter}, {"set_splitter_position", set_splitter_position},
         {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
         {"open_file", window_open_file}, {"save_file", window_save_file}, {"select_folder", window_select_folder},
         {"get_clipboard", window_get_clipboard}, {"set_clipboard", window_set_clipboard},

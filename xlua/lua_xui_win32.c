@@ -12,6 +12,14 @@
 static const wchar_t window_class[] = L"xui.lua.window";
 static SRWLOCK class_lock = SRWLOCK_INIT;
 
+typedef struct lua_win32_splitter {
+    struct lua_win32_splitter *next;
+    xui_widget_id divider;
+    xui_splitter *state;
+    xui_lua_splitter_drag drag;
+    void *context;
+} lua_win32_splitter;
+
 struct xui_lua_host {
     HWND hwnd;
     HWND choice_popup;
@@ -24,6 +32,8 @@ struct xui_lua_host {
     UINT edit_font_dpi;
     xui_lua_control_event control_event;
     xui_lua_shortcut_event shortcut_event;
+    xui_lua_layout_update layout_update;
+    lua_win32_splitter *splitters;
     void *control_context;
 };
 
@@ -144,6 +154,12 @@ void xui_lua_host_sync_controls(xui_lua_host *window)
     const HWND focused = GetFocus();
     if (focused && GetParent(focused) == window->hwnd &&
         (!IsWindowVisible(focused) || !IsWindowEnabled(focused))) SetFocus(window->hwnd);
+    for (lua_win32_splitter *item = window->splitters; item; item = item->next) {
+        xui_rect bounds;
+        if (item->state->dragging && (!xui_is_enabled(window->ui, item->divider) ||
+            !xui_get_visible_bounds(window->ui, item->divider, &bounds)))
+            xui_win32_splitter_cancel(window->hwnd, item->state);
+    }
 }
 
 static void resize_layout(xui_lua_host *window)
@@ -151,6 +167,7 @@ static void resize_layout(xui_lua_host *window)
     xui_d3d11_viewport viewport;
     if (!xui_d3d11_window_viewport(window->hwnd, &viewport)) return;
     xui_resize(window->ui, viewport.logical_width, viewport.logical_height);
+    window->layout_update(window->control_context);
     HFONT previous_font = NULL;
     if (window->edit_font_dpi != viewport.dpi) {
         HFONT font = CreateFontW(-MulDiv(14, viewport.dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -175,6 +192,15 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     }
     xui_lua_host *window = (xui_lua_host *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!window) return DefWindowProcW(hwnd, message, wparam, lparam);
+    for (lua_win32_splitter *item = window->splitters; item; item = item->next) {
+        xui_rect bounds = {0};
+        if (message == WM_SETCURSOR || message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
+            if (!xui_is_enabled(window->ui, item->divider) ||
+                !xui_get_visible_bounds(window->ui, item->divider, &bounds)) continue;
+        } else if (!item->state->dragging) continue;
+        if (xui_win32_splitter_message(hwnd, item->state, bounds, message, wparam, lparam,
+                item->drag, item->context)) return message == WM_SETCURSOR ? TRUE : 0;
+    }
     LRESULT result;
     if (xui_win32_input_message(window->input, hwnd, message, wparam, lparam, false,
         dispatch_input, window, &result)) return result;
@@ -244,6 +270,11 @@ void xui_lua_host_destroy(xui_lua_host *window)
     xui_win32_input_destroy(window->input);
     xui_win32_surface_destroy(window->surface);
     if (window->edit_font) DeleteObject(window->edit_font);
+    while (window->splitters) {
+        lua_win32_splitter *item = window->splitters;
+        window->splitters = item->next;
+        free(item);
+    }
     free(window);
 }
 
@@ -271,7 +302,8 @@ static HWND create_window(xui_lua_host *window, int width, int height, const wch
 }
 
 xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
-    xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event, void *context)
+    xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event,
+    xui_lua_layout_update layout_update, void *context)
 {
     wchar_t *wide_title = xui_utf8_to_utf16_alloc(title, strlen(title));
     if (!wide_title) return NULL;
@@ -280,6 +312,7 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
     window->ui = ui;
     window->control_event = control_event;
     window->shortcut_event = shortcut_event;
+    window->layout_update = layout_update;
     window->control_context = context;
     window->input = xui_win32_input_create();
     /* DXGI sizes and child window positions must use the same physical pixels. */
@@ -367,6 +400,16 @@ xui_widget_id xui_lua_host_focused_edit(xui_lua_host *window)
 void xui_lua_host_focus_canvas(xui_lua_host *window)
 {
     SetFocus(window->hwnd);
+}
+
+bool xui_lua_host_attach_splitter(xui_lua_host *window, xui_widget_id divider,
+    xui_splitter *state, xui_lua_splitter_drag drag, void *context)
+{
+    lua_win32_splitter *item = malloc(sizeof(*item));
+    if (!item) return false;
+    *item = (lua_win32_splitter){window->splitters, divider, state, drag, context};
+    window->splitters = item;
+    return true;
 }
 
 bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const char *text, xui_edit_mode mode)

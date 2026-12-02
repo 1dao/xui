@@ -17,6 +17,13 @@
 }
 @end
 
+@interface XUILuaSplitterView : XUIAppKitSplitterView
+@property(nonatomic, assign) NSInteger tag;
+@end
+
+@implementation XUILuaSplitterView
+@end
+
 @interface XUILuaWindow : NSObject <NSWindowDelegate, MTKViewDelegate, NSTextFieldDelegate, NSTextViewDelegate>
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) XUIAppKitMetalView *canvas;
@@ -25,6 +32,7 @@
 @property(nonatomic, assign) BOOL closed;
 @property(nonatomic, assign) xui_lua_control_event controlEvent;
 @property(nonatomic, assign) xui_lua_shortcut_event shortcutEvent;
+@property(nonatomic, assign) xui_lua_layout_update layoutUpdate;
 @property(nonatomic, assign) void *controlContext;
 - (void)syncControls;
 - (void)choiceChanged:(NSControl *)control;
@@ -49,12 +57,19 @@
 {
     const NSSize size = self.canvas.bounds.size;
     xui_resize(self.canvas.ui, size.width, size.height);
+    self.layoutUpdate(self.controlContext);
     [self syncControls];
 }
 
 - (void)syncControls
 {
     for (NSView *view in self.canvas.subviews) {
+        if ([view isKindOfClass:XUILuaSplitterView.class]) {
+            const xui_widget_id divider = (xui_widget_id)view.tag;
+            xui_appkit_sync_slot(view, self.canvas.ui, divider);
+            if (!xui_is_enabled(self.canvas.ui, divider)) view.hidden = YES;
+            continue;
+        }
         if (![view isKindOfClass:NSControl.class] && ![view isKindOfClass:XUILuaTextArea.class]) continue;
         const xui_widget_id slot = (xui_widget_id)view.tag;
         const BOOL enabled = xui_is_enabled(self.canvas.ui, slot);
@@ -215,7 +230,8 @@ static bool dispatch_shortcut(NSEvent *event, NSApplication *app)
 }
 
 xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
-    xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event, void *context)
+    xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event,
+    xui_lua_layout_update layout_update, void *context)
 {
     if (!NSThread.isMainThread) return NULL;
     @autoreleasepool {
@@ -235,6 +251,7 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
         XUILuaWindow *host = [[XUILuaWindow alloc] init];
         host.controlEvent = control_event;
         host.shortcutEvent = shortcut_event;
+        host.layoutUpdate = layout_update;
         host.controlContext = context;
         host.queue = [device newCommandQueue];
         host.renderer = xui_metal_create((__bridge void *)device);
@@ -271,6 +288,12 @@ void xui_lua_host_destroy(xui_lua_host *host)
     if (!host) return;
     @autoreleasepool {
         XUILuaWindow *window = (__bridge_transfer XUILuaWindow *)(void *)host;
+        for (NSView *view in window.canvas.subviews) {
+            if (![view isKindOfClass:XUILuaSplitterView.class]) continue;
+            XUILuaSplitterView *splitter = (XUILuaSplitterView *)view;
+            splitter.splitter = NULL;
+            splitter.onDrag = nil;
+        }
         window.canvas.delegate = nil;
         window.canvas.ui = NULL;
         window.window.delegate = nil;
@@ -343,6 +366,19 @@ void xui_lua_host_focus_canvas(xui_lua_host *host)
     XUILuaWindow *window = native_window(host);
     if (![window.window makeFirstResponder:window.canvas])
         [window.window makeFirstResponder:nil];
+}
+
+bool xui_lua_host_attach_splitter(xui_lua_host *host, xui_widget_id divider,
+    xui_splitter *state, xui_lua_splitter_drag drag, void *context)
+{
+    XUILuaWindow *window = native_window(host);
+    XUILuaSplitterView *view = [[XUILuaSplitterView alloc] initWithFrame:NSZeroRect];
+    if (!view) return false;
+    view.tag = (NSInteger)divider;
+    view.splitter = state;
+    view.onDrag = ^(xui_point point) { drag(context, point); };
+    [window.canvas addSubview:view positioned:NSWindowAbove relativeTo:nil];
+    return true;
 }
 
 bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char *text, xui_edit_mode mode)
