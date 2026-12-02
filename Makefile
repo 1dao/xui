@@ -78,7 +78,7 @@ ifeq ($(OS),Windows_NT)
     LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o $(LUA_OBJ_DIR)/lua_xui_win32.o
     LUA_WIN32_RESOURCE := $(OBJ_DIR)/lua_manifest.o
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(WIN32_OBJECTS)
-    OBJECTS += $(LUA_OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE)
+    OBJECTS += $(OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
@@ -154,10 +154,10 @@ $(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c Makefile | $(LUA_OBJ_DIR)
 $(LUA_OBJ_DIR)/lua_xui_win32.o: xlua/lua_xui_win32.c Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
-$(LUA_OBJ_DIR)/lua_chat.o: xlua/lua_chat.c Makefile | $(LUA_OBJ_DIR)
+$(OBJ_DIR)/lua_chat.o: examples/lua_chat.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
 
-$(EMBED_LIB): $(LUA_OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) Makefile | $(BIN_DIR)
+$(EMBED_LIB): $(OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) Makefile | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $(filter %.o,$^)
 

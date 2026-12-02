@@ -2,7 +2,7 @@
 #define LUA_BUILD_AS_DLL
 #endif
 #include "minilua.h"
-#include "examples/win32_chat.h"
+#include "win32_chat.h"
 
 static const char chat_type[] = "xui.chat";
 

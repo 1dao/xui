@@ -354,7 +354,8 @@ end
 ```
 
 On Windows, `mingw32-make embed XNET_ROOT=../core` separately builds libraries for
-embedding the native C chat example. A host using the same minilua can
+embedding the native C chat example and its [Lua bridge](examples/lua_chat.c).
+A host using the same minilua can
 register `luaopen_xui_native_chat` in its main Lua state's
 `package.preload.xui_native_chat` to expose `open_chat`.
 
