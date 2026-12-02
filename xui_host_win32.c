@@ -165,6 +165,8 @@ static bool sync_control(xui_window_host *window, HWND control, UINT dpi)
 
 void _xui_window_host_sync_controls(xui_window_host *window)
 {
+    /* Layout coordinates are scaled to physical pixels in sync_control. */
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
     const UINT dpi = GetDpiForWindow(window->hwnd);
     for (HWND control = GetWindow(window->hwnd, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT))
         sync_control(window, control, dpi);
@@ -177,6 +179,7 @@ void _xui_window_host_sync_controls(xui_window_host *window)
             !xui_get_visible_bounds(window->ui, item->divider, &bounds)))
             xui_win32_splitter_cancel(window->hwnd, item->state);
     }
+    leave_dpi_context(previous);
 }
 
 static void resize_layout(xui_window_host *window)
