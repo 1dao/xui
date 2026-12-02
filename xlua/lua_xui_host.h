@@ -36,6 +36,9 @@ bool xui_lua_host_attach_splitter(xui_lua_host *host, xui_widget_id divider,
 bool xui_lua_host_attach_choice(xui_lua_host *host, const xui_layout_control *control);
 bool xui_lua_host_get_choice(xui_lua_host *host, const xui_layout_control *control, int *value);
 bool xui_lua_host_set_choice(xui_lua_host *host, const xui_layout_control *control, int value);
+int xui_lua_host_select_count(xui_lua_host *host, xui_widget_id slot);
+bool xui_lua_host_set_select_items(xui_lua_host *host, xui_widget_id slot,
+    const char *const *items, size_t count, int selected);
 
 typedef enum { XUI_HOST_OK, XUI_HOST_NO_RESULT, XUI_HOST_ERROR } xui_lua_host_result;
 typedef struct {

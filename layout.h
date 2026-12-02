@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 #define XUI_LAYOUT_MAX_BYTES (1024u * 1024u)
+#define XUI_LAYOUT_MAX_SELECT_ITEMS 4096u
 
 typedef struct xui_layout xui_layout;
 typedef enum {

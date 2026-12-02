@@ -555,6 +555,25 @@ void xui_lua_host_remove_control(xui_lua_host *host, xui_widget_id slot)
     [native removeFromSuperview];
 }
 
+static bool set_popup_items(XUILuaWindow *window, NSPopUpButton *popup, xui_widget_id slot,
+    const char *const *labels, size_t count, int selected)
+{
+    NSMutableArray<NSMenuItem *> *items = [NSMutableArray arrayWithCapacity:count];
+    for (size_t i = 0; i < count; ++i) {
+        NSString *label = [NSString stringWithUTF8String:labels[i]];
+        if (!label) return false;
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:label action:@selector(menuChoiceChanged:) keyEquivalent:@""];
+        if (!item) return false;
+        item.target = window;
+        item.tag = (NSInteger)slot;
+        [items addObject:item];
+    }
+    [popup removeAllItems];
+    for (NSMenuItem *item in items) [popup.menu addItem:item];
+    [popup selectItem:selected ? [popup itemAtIndex:selected - 1] : nil];
+    return true;
+}
+
 bool xui_lua_host_attach_choice(xui_lua_host *host, const xui_layout_control *control)
 {
     @autoreleasepool {
@@ -567,25 +586,34 @@ bool xui_lua_host_attach_choice(xui_lua_host *host, const xui_layout_control *co
             if (@available(macOS 10.14, *)) native.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         } else {
             NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-            for (size_t i = 0; i < control->item_count; ++i) {
-                NSString *label = [NSString stringWithUTF8String:control->items[i]];
-                if (!label) return false;
-                NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:label action:@selector(menuChoiceChanged:) keyEquivalent:@""];
-                item.target = window;
-                item.tag = (NSInteger)control->widget;
-                [popup.menu addItem:item];
-            }
+            if (!popup || !set_popup_items(window, popup, control->widget, control->items,
+                    control->item_count, control->value)) return false;
             native = popup;
         }
         if (!native) return false;
         native.tag = (NSInteger)control->widget;
         [window.canvas addSubview:native];
-        if (!xui_lua_host_set_choice(host, control, control->value)) {
-            [native removeFromSuperview];
-            return false;
-        }
+        if (control->type == XUI_LAYOUT_CONTROL_CHECKBOX)
+            ((NSButton *)native).state = control->value ? NSControlStateValueOn : NSControlStateValueOff;
         [window syncControls];
         return true;
+    }
+}
+
+int xui_lua_host_select_count(xui_lua_host *host, xui_widget_id slot)
+{
+    NSView *native = [native_window(host).canvas viewWithTag:(NSInteger)slot];
+    return [native isKindOfClass:NSPopUpButton.class] ? (int)((NSPopUpButton *)native).numberOfItems : -1;
+}
+
+bool xui_lua_host_set_select_items(xui_lua_host *host, xui_widget_id slot,
+    const char *const *items, size_t count, int selected)
+{
+    @autoreleasepool {
+        XUILuaWindow *window = native_window(host);
+        NSView *native = [window.canvas viewWithTag:(NSInteger)slot];
+        return [native isKindOfClass:NSPopUpButton.class] &&
+            set_popup_items(window, (NSPopUpButton *)native, slot, items, count, selected);
     }
 }
 

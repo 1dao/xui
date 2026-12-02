@@ -569,28 +569,52 @@ void xui_lua_host_remove_control(xui_lua_host *window, xui_widget_id slot)
     if (control) DestroyWindow(control);
 }
 
+static bool set_select_index(HWND native, int value)
+{
+    const LRESULT index = SendMessageW(native, CB_SETCURSEL, (WPARAM)(INT_PTR)(value - 1), 0);
+    return index == value - 1;
+}
+
+static HWND create_select(xui_lua_host *window, xui_widget_id slot, const char *const *items,
+    size_t count, int selected)
+{
+    const DWORD style = WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL;
+    HWND native = CreateWindowExW(0, L"COMBOBOX", L"", style,
+        0, 0, 1, 200, window->hwnd, (HMENU)(INT_PTR)slot, window->instance, NULL);
+    if (!native) return NULL;
+    for (size_t i = 0; i < count; ++i) {
+        wchar_t *wide = xui_utf8_to_utf16_alloc(items[i], strlen(items[i]));
+        const bool added = wide && SendMessageW(native, CB_ADDSTRING, 0, (LPARAM)wide) >= 0;
+        free(wide);
+        if (!added) {
+            DestroyWindow(native);
+            return NULL;
+        }
+    }
+    SendMessageW(native, CB_SETMINVISIBLE, 8, 0);
+    if (set_select_index(native, selected)) return native;
+    DestroyWindow(native);
+    return NULL;
+}
+
+static HWND create_checkbox(xui_lua_host *window, const xui_layout_control *control)
+{
+    wchar_t *caption = xui_utf8_to_utf16_alloc(control->text, strlen(control->text));
+    if (!caption) return NULL;
+    HWND native = CreateWindowExW(0, L"BUTTON", caption, WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+        0, 0, 1, 1, window->hwnd, (HMENU)(INT_PTR)control->widget, window->instance, NULL);
+    free(caption);
+    if (native) SendMessageW(native, BM_SETCHECK, control->value ? BST_CHECKED : BST_UNCHECKED, 0);
+    return native;
+}
+
 bool xui_lua_host_attach_choice(xui_lua_host *window, const xui_layout_control *control)
 {
-    const bool checkbox = control->type == XUI_LAYOUT_CONTROL_CHECKBOX;
-    wchar_t *caption = xui_utf8_to_utf16_alloc(control->text, strlen(control->text));
-    if (!caption) return false;
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
-    const DWORD style = WS_CHILD | WS_TABSTOP | (checkbox ? BS_AUTOCHECKBOX : CBS_DROPDOWNLIST | WS_VSCROLL);
-    HWND native = CreateWindowExW(0, checkbox ? L"BUTTON" : L"COMBOBOX", caption, style,
-        0, 0, 1, 200, window->hwnd, (HMENU)(INT_PTR)control->widget, window->instance, NULL);
-    free(caption);
-    bool attached = native != NULL;
-    for (size_t i = 0; attached && i < control->item_count; ++i) {
-        const char *label = control->items[i];
-        wchar_t *wide = xui_utf8_to_utf16_alloc(label, strlen(label));
-        attached = wide && SendMessageW(native, CB_ADDSTRING, 0, (LPARAM)wide) >= 0;
-        free(wide);
-    }
-    if (attached) {
-        if (!checkbox) SendMessageW(native, CB_SETMINVISIBLE, 8, 0);
-        attached = xui_lua_host_set_choice(window, control, control->value) &&
-            sync_control(window, native, GetDpiForWindow(window->hwnd));
-    }
+    HWND native = control->type == XUI_LAYOUT_CONTROL_CHECKBOX
+        ? create_checkbox(window, control)
+        : create_select(window, control->widget, control->items, control->item_count, control->value);
+    const bool attached = native && sync_control(window, native, GetDpiForWindow(window->hwnd));
     if (!attached && native) DestroyWindow(native);
     leave_dpi_context(previous);
     return attached;
@@ -615,8 +639,43 @@ bool xui_lua_host_set_choice(xui_lua_host *window, const xui_layout_control *con
         SendMessageW(native, BM_SETCHECK, value ? BST_CHECKED : BST_UNCHECKED, 0);
         return true;
     }
-    const LRESULT index = SendMessageW(native, CB_SETCURSEL, (WPARAM)(INT_PTR)(value - 1), 0);
-    return index == value - 1;
+    return set_select_index(native, value);
+}
+
+int xui_lua_host_select_count(xui_lua_host *window, xui_widget_id slot)
+{
+    const HWND native = GetDlgItem(window->hwnd, (int)slot);
+    return native ? (int)SendMessageW(native, CB_GETCOUNT, 0, 0) : -1;
+}
+
+bool xui_lua_host_set_select_items(xui_lua_host *window, xui_widget_id slot,
+    const char *const *items, size_t count, int selected)
+{
+    const HWND old = GetDlgItem(window->hwnd, (int)slot);
+    if (!old) return false;
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
+    const bool focused = GetFocus() == old;
+    /* Prepare the full replacement before retiring the old, usable control. */
+    const HWND native = create_select(window, XUI_ROOT, items, count, selected);
+    bool updated = false;
+    if (native) {
+        SetWindowLongPtrW(native, GWLP_ID, (LONG_PTR)slot);
+        updated = (xui_widget_id)GetDlgCtrlID(native) == slot &&
+            SetWindowPos(native, old, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) &&
+            sync_control(window, native, GetDpiForWindow(window->hwnd));
+        if (updated) {
+            COMBOBOXINFO info = {.cbSize = sizeof(info)};
+            if (GetComboBoxInfo(old, &info) && window->choice_popup == info.hwndList)
+                window->choice_popup = NULL;
+            SendMessageW(old, CB_SHOWDROPDOWN, FALSE, 0);
+            if (focused) SetFocus(native);
+            DestroyWindow(old);
+        } else {
+            DestroyWindow(native);
+        }
+    }
+    leave_dpi_context(previous);
+    return updated;
 }
 
 static wchar_t *optional_wide_string(const char *text)

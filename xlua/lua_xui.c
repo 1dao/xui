@@ -937,13 +937,61 @@ static int widget_set_value(lua_State *L)
         value = lua_toboolean(L, 2);
     } else {
         const lua_Integer index = luaL_checkinteger(L, 2);
-        luaL_argcheck(L, index >= 0 && index <= (lua_Integer)widget.control->item_count, 2, "index out of range");
+        const int count = xui_lua_host_select_count(window->host, widget.id);
+        if (count < 0) return fail(L, "Could not read the select items");
+        luaL_argcheck(L, index >= 0 && index <= count, 2, "index out of range");
         value = (int)index;
     }
     window->setting_control = true;
     const bool changed = xui_lua_host_set_choice(window->host, widget.control, value);
     window->setting_control = false;
     if (!changed) return fail(L, "Could not set the choice value");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static void discard_select_changes(lua_window *window, xui_widget_id widget)
+{
+    window->last = NULL;
+    queued_event **link = &window->first;
+    while (*link) {
+        queued_event *event = *link;
+        if (event->kind == EVENT_WIDGET && event->data.type == XUI_ACTION_CHANGE &&
+            event->data.value_type == XUI_LAYOUT_CONTROL_SELECT && event->data.widget == widget) {
+            *link = event->next;
+            free(event);
+            --window->count;
+        } else {
+            window->last = event;
+            link = &event->next;
+        }
+    }
+}
+
+static int widget_set_items(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    if (!widget.control || widget.control->type != XUI_LAYOUT_CONTROL_SELECT)
+        return fail(L, "The widget is not a select");
+    luaL_checktype(L, 2, LUA_TTABLE);
+    const lua_Unsigned count = lua_rawlen(L, 2);
+    luaL_argcheck(L, count <= XUI_LAYOUT_MAX_SELECT_ITEMS, 2, "too many select items");
+    const lua_Integer selected = luaL_optinteger(L, 3, 0);
+    luaL_argcheck(L, selected >= 0 && (lua_Unsigned)selected <= count, 3, "index out of range");
+
+    const char **items = lua_newuserdatauv(L, (size_t)count * sizeof(*items), 0);
+    for (lua_Unsigned i = 0; i < count; ++i) {
+        luaL_argcheck(L, lua_rawgeti(L, 2, (lua_Integer)i + 1) == LUA_TSTRING, 2, "expected string select items");
+        items[i] = c_string(L, -1);
+        lua_pop(L, 1);
+    }
+    window->setting_control = true;
+    const bool changed = xui_lua_host_set_select_items(window->host, widget.id, items, (size_t)count, (int)selected);
+    window->setting_control = false;
+    if (!changed) return fail(L, "Could not replace the select items");
+    discard_select_changes(window, widget.id);
     lua_pushboolean(L, true);
     return 1;
 }
@@ -1427,7 +1475,7 @@ int luaopen_xui(lua_State *L)
         {"get_text", widget_get_text}, {"set_text", widget_set_text}, {"attach_edit", widget_attach_edit},
         {"get_edit_selection", widget_get_edit_selection}, {"set_edit_selection", widget_set_edit_selection},
         {"replace_selection", widget_replace_selection},
-        {"get_value", widget_get_value}, {"set_value", widget_set_value},
+        {"get_value", widget_get_value}, {"set_value", widget_set_value}, {"set_items", widget_set_items},
         {"set_nodes", widget_set_nodes}, {"refresh_nodes", widget_refresh_nodes},
         {"set_rich_nodes", widget_set_rich_nodes}, {"scroll_position", widget_scroll_position},
         {"scroll_to", widget_scroll_to}, {"get_selected_text", widget_get_selected_text},

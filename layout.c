@@ -143,16 +143,17 @@ static bool read_control(xui_layout_control *control, yyjson_val **values, xui_l
             return fail(error, control->id, "expected a boolean checked value");
         control->value = yyjson_get_bool(values[CHECKED]);
     } else if (control->type == XUI_LAYOUT_CONTROL_SELECT) {
-        if (!yyjson_is_arr(values[ITEMS])) return fail(error, control->id, "expected an array of select items");
-        const size_t count = yyjson_arr_size(values[ITEMS]);
-        if (count > MAX_WIDGETS) return fail(error, control->id, "too many select items");
+        yyjson_val *items = values[ITEMS];
+        if (items && !yyjson_is_arr(items)) return fail(error, control->id, "expected an array of select items");
+        const size_t count = items ? yyjson_arr_size(items) : 0;
+        if (count > XUI_LAYOUT_MAX_SELECT_ITEMS) return fail(error, control->id, "too many select items");
         if (values[SELECTED] && (!yyjson_is_uint(values[SELECTED]) || yyjson_get_uint(values[SELECTED]) > count))
             return fail(error, control->id, "selected index is out of range");
         control->value = (int)yyjson_get_uint(values[SELECTED]);
         control->items = count ? calloc(count, sizeof(*control->items)) : NULL;
         if (count && !control->items) return fail(error, control->id, "could not allocate select items");
         control->item_count = count;
-        yyjson_arr_iter iterator = yyjson_arr_iter_with(values[ITEMS]);
+        yyjson_arr_iter iterator = yyjson_arr_iter_with(items);
         for (size_t i = 0; i < count; ++i) {
             control->items[i] = string_value(yyjson_arr_iter_next(&iterator));
             if (!control->items[i]) return fail(error, control->id, "expected string select items");

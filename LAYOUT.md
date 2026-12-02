@@ -231,12 +231,19 @@ The Lua host also accepts native controls directly in the layout.
 
 `edit` accepts optional `text` and `mode`, using the same modes as
 `attach_edit`. `checkbox` accepts optional `text` and boolean `checked`
-(default false). `select` accepts an array of string `items` and
-optional integer `selected` (one-based, with 0 for no selection).
+(default false). `select` accepts an optional array of string `items`
+(empty when omitted) and an optional integer `selected` (one-based, with
+0 for no selection).
 Checkbox and select handles expose `get_value()` and `set_value(value)`.
 A user change queues `{type = "change", id = ..., widget = ..., value = ...}`
 with a boolean for a checkbox and an index for a select. Programmatic
 updates are silent. See [the standalone settings example](examples/window_standalone.lua).
+
+`select:set_items(items[, selected])` replaces the options in the open
+window. The optional selection defaults to 0, and duplicate labels are
+allowed. Later `get_value()` and `set_value(value)` use the new list.
+Invalid input leaves the prior list and selection in place. A successful
+update discards queued change events for the old list of this control.
 
 `window:set_tree_nodes(id, nodes)` replaces a tree's rows. Supply an array
 in preorder. Each row has string `id` and `label` fields, an optional
