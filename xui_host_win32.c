@@ -1,6 +1,7 @@
 #include "xui_host.h"
 
 #include "d3d11_renderer.h"
+#include "ui.inl"
 #include "utils.h"
 #include "win32.h"
 
@@ -144,6 +145,9 @@ static bool sync_control(xui_window_host *window, HWND control, UINT dpi)
     if (dpi && GetComboBoxInfo(control, &combo)) {
         xui_rect bounds;
         if (xui_get_visible_bounds(window->ui, slot, &bounds)) {
+            const int pixels = MulDiv(26, dpi, 96);
+            if (SendMessageW(control, CB_GETITEMHEIGHT, 0, 0) != pixels)
+                SendMessageW(control, CB_SETITEMHEIGHT, 0, pixels);
             const LRESULT count = SendMessageW(control, CB_GETCOUNT, 0, 0);
             const LRESULT row_height = SendMessageW(control, CB_GETITEMHEIGHT, 0, 0);
             if (count > 0 && row_height > 0) {
@@ -218,6 +222,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     if (xui_win32_input_message(window->input, hwnd, message, wparam, lparam, false,
         dispatch_input, window, &result)) return result;
     switch (message) {
+    case WM_DRAWITEM:
+        if (xui_win32_paint_combo_item((const DRAWITEMSTRUCT *)lparam)) return TRUE;
+        break;
     case WM_CONTEXTMENU: {
         if ((HWND)wparam != hwnd || lparam == -1) break;
         POINT point = {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
@@ -644,13 +651,36 @@ static bool set_select_index(HWND native, int value)
     return index == value - 1;
 }
 
+static xui_win32_combo_style combo_style(const xui_window_host *window)
+{
+    const xui_theme theme = xui_get_theme(window->ui);
+    const xui_color background = window->ui->widgets[XUI_ROOT].color;
+    return (xui_win32_combo_style){background, background, theme.tree.indicator, theme.tree.text,
+        theme.tree.indicator, theme.tree.selected, theme.tree.indicator, 7};
+}
+
+void _xui_window_host_update_theme(xui_window_host *window)
+{
+    const xui_win32_combo_style style = combo_style(window);
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
+    for (HWND control = GetWindow(window->hwnd, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT)) {
+        COMBOBOXINFO info = {.cbSize = sizeof(info)};
+        if (GetComboBoxInfo(control, &info)) xui_win32_attach_combo(control, style);
+    }
+    leave_dpi_context(previous);
+}
+
 static HWND create_select(xui_window_host *window, xui_widget_id slot, const char *const *items,
     size_t count, int selected)
 {
-    const DWORD style = WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL;
+    const DWORD style = WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL;
     HWND native = CreateWindowExW(0, L"COMBOBOX", L"", style,
         0, 0, 1, 200, window->hwnd, (HMENU)(INT_PTR)slot, window->instance, NULL);
     if (!native) return NULL;
+    if (!xui_win32_attach_combo(native, combo_style(window))) {
+        DestroyWindow(native);
+        return NULL;
+    }
     for (size_t i = 0; i < count; ++i) {
         wchar_t *wide = xui_utf8_to_utf16_alloc(items[i], strlen(items[i]));
         const bool added = wide && SendMessageW(native, CB_ADDSTRING, 0, (LPARAM)wide) >= 0;
@@ -801,48 +831,39 @@ bool _xui_window_host_write_clipboard(xui_window_host *window, const char *text)
     return copied;
 }
 
-static bool append_popup_item(HMENU menu, const xui_popup_item *item, UINT_PTR command)
-{
-    if (!item->label) return AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    wchar_t *label = xui_utf8_to_utf16_alloc(item->label, strlen(item->label));
-    if (!label) return false;
-    wchar_t *escaped = label;
-    if (wcschr(label, L'&')) {
-        escaped = malloc((wcslen(label) * 2 + 1) * sizeof(*escaped));
-        if (!escaped) { free(label); return false; }
-        wchar_t *out = escaped;
-        for (const wchar_t *p = label; *p; ++p) {
-            if (*p == L'&') *out++ = L'&';
-            *out++ = *p;
-        }
-        *out = 0;
-    }
-    const UINT options = (item->enabled ? MF_ENABLED : MF_GRAYED) |
-        (item->checked ? MF_CHECKED : MF_UNCHECKED);
-    const bool added = AppendMenuW(menu, options, command, escaped);
-    if (escaped != label) free(escaped);
-    free(label);
-    return added;
-}
-
 xui_window_result _xui_window_host_popup_menu(xui_window_host *window, xui_point point, xui_popup_alignment alignment,
-    const xui_popup_item *items, size_t count, size_t *selected)
+    const xui_rect *widget, const xui_popup_item *items, size_t count, size_t *selected)
 {
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
     const UINT dpi = GetDpiForWindow(window->hwnd);
     POINT anchor = {lroundf(point.x * dpi / 96.0f), lroundf(point.y * dpi / 96.0f)};
-    HMENU menu = dpi && ClientToScreen(window->hwnd, &anchor) ? CreatePopupMenu() : NULL;
+    POINT field_top = {anchor.x, widget ? lroundf(widget->y * dpi / 96.0f) : 0};
     xui_window_result result = XUI_WINDOW_ERROR;
-    if (menu) {
+    xui_win32_popup_menu_item *native = dpi && ClientToScreen(window->hwnd, &anchor) &&
+        (!widget || ClientToScreen(window->hwnd, &field_top))
+        ? calloc(count, sizeof(*native)) : NULL;
+    if (native) {
         size_t i = 0;
-        while (i < count && append_popup_item(menu, &items[i], i + 1)) ++i;
+        for (; i < count; ++i) {
+            const char *label = items[i].label;
+            wchar_t *wide = label ? xui_utf8_to_utf16_alloc(label, strlen(label)) : NULL;
+            if (label && !wide) break;
+            native[i] = (xui_win32_popup_menu_item){(UINT)i + 1, wide, items[i].checked, !items[i].enabled};
+        }
         if (i == count) {
             const UINT placement = alignment == XUI_POPUP_ALIGN_RIGHT ? TPM_RIGHTALIGN : TPM_LEFTALIGN;
-            *selected = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | placement,
-                anchor.x, anchor.y, window->hwnd, NULL);
-            result = *selected ? XUI_WINDOW_OK : XUI_WINDOW_NO_RESULT;
+            const xui_theme theme = xui_get_theme(window->ui);
+            const xui_win32_popup_menu_style style = {{7, window->ui->widgets[XUI_ROOT].color, theme.tree.indicator},
+                theme.tree.selected, theme.tree.hover, theme.tree.text};
+            UINT command;
+            if (_xui_win32_popup_menu_show(window->hwnd, window->hwnd, anchor, TPM_RIGHTBUTTON | placement,
+                    widget ? &field_top : NULL, native, count, style, &command)) {
+                *selected = command;
+                result = command ? XUI_WINDOW_OK : XUI_WINDOW_NO_RESULT;
+            }
         }
-        DestroyMenu(menu);
+        while (i) free((void *)native[--i].label);
+        free(native);
     }
     leave_dpi_context(previous);
     return result;

@@ -129,8 +129,8 @@ bool xui_win32_paint_combo_item(const DRAWITEMSTRUCT *item);
 
 typedef struct {
     UINT command;
-    const wchar_t *label;
-    bool checked;
+    const wchar_t *label; /* NULL inserts a separator. */
+    bool checked, disabled;
 } xui_win32_popup_menu_item;
 
 typedef struct {
@@ -143,6 +143,9 @@ typedef struct {
 UINT xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT alignment,
                               const xui_win32_popup_menu_item *items, size_t count,
                               xui_win32_popup_menu_style style);
+bool _xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT flags,
+    const POINT *field_top, const xui_win32_popup_menu_item *items, size_t count,
+    xui_win32_popup_menu_style style, UINT *chosen);
 
 /* The tooltip follows the owner's lifetime. Keep its text valid until then. */
 HWND xui_win32_create_tooltip(HWND owner, HWND control, HINSTANCE instance, const wchar_t *text);

@@ -28,6 +28,7 @@ typedef struct {
     xui_widget_id tree;
     int clicks, selections, tree_rows;
     int textures;
+    unsigned rounded_focus_paints;
     xui_color button, override;
     xui_rect clip;
 } fixture;
@@ -105,6 +106,34 @@ static void test_button_shortcut(void)
     CHECK(xui_dispatch_button_shortcut(&action, &event, true) && test.clicks == 1);
     xui_invoke_button_action(&action);
     CHECK(test.clicks == 2);
+}
+
+static void rounded_focus_fill(void *context, xui_rect bounds, float radius, xui_color color)
+{
+    fixture *test = context;
+    const xui_theme theme = xui_get_theme(test->ui);
+    if (test->rounded_focus_paints++ == 0) {
+        CHECK(bounds.x == 4 && bounds.y == 8 && bounds.width == 60 && bounds.height == 28 && radius == 6);
+        CHECK(memcmp(&theme.tree.indicator, &color, sizeof(color)) == 0);
+    } else {
+        CHECK(bounds.x == 5 && bounds.y == 9 && bounds.width == 58 && bounds.height == 26 && radius == 5);
+        CHECK(memcmp(&theme.button.normal, &color, sizeof(color)) == 0);
+    }
+}
+
+static void test_rounded_button_focus(void)
+{
+    fixture test = {0};
+    test.ui = xui_create((xui_color){0, 0, 0, 255});
+    CHECK(test.ui);
+    xui_resize(test.ui, 128, 64);
+    const xui_widget_id button = xui_add_button(test.ui, XUI_ROOT, (xui_rect){4, 8, 60, 28}, "Click", NULL, NULL, NULL);
+    CHECK(xui_set_corner_radius(test.ui, button, 6) && xui_focus(test.ui, button));
+    const xui_renderer renderer = {.context = &test, .set_clip = set_clip, .fill_rectangle = fill,
+        .draw_text = draw_text, .fill_rounded_rectangle = rounded_focus_fill};
+    xui_draw(test.ui, &renderer);
+    CHECK(test.rounded_focus_paints == 2);
+    xui_destroy(test.ui);
 }
 
 static void select_node(void *context, const char *id, const char *label)
@@ -850,6 +879,7 @@ static void test_atomic_write(void)
 
 int main(void)
 {
+    test_rounded_button_focus();
     const xui_color black = {0, 0, 0, 255};
     fixture test = {.ui = xui_create(black)};
     CHECK(test.ui);

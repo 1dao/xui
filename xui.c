@@ -359,7 +359,11 @@ bool xui_window_set_bounds(xui_window *window, xui_widget_id id, xui_rect bounds
 
 bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color)
 {
-    return !xui_window_closed(window) && redraw(window, xui_set_color(window->ui, id, color));
+    if (xui_window_closed(window) || !xui_set_color(window->ui, id, color)) return false;
+#ifdef _WIN32
+    if (id == XUI_ROOT) _xui_window_host_update_theme(window->host);
+#endif
+    return redraw(window, true);
 }
 
 bool xui_window_set_button_style(xui_window *window, xui_widget_id id, const xui_button_style *style)
@@ -619,7 +623,11 @@ bool xui_window_get_theme(const xui_window *window, xui_theme *theme)
 
 bool xui_window_set_theme(xui_window *window, const xui_theme *theme)
 {
-    return !xui_window_closed(window) && redraw(window, xui_set_theme(window->ui, theme));
+    if (xui_window_closed(window) || !xui_set_theme(window->ui, theme)) return false;
+#ifdef _WIN32
+    _xui_window_host_update_theme(window->host);
+#endif
+    return redraw(window, true);
 }
 
 bool xui_window_set_frame_colors(xui_window *window, const xui_color *caption,
@@ -768,7 +776,7 @@ bool xui_window_set_splitter_position(xui_window *window, xui_widget_id divider,
 }
 
 static xui_window_result show_popup_menu(xui_window *window, xui_point point, xui_popup_alignment alignment,
-    const xui_popup_item *items, size_t count, size_t *selected)
+    const xui_rect *anchor, const xui_popup_item *items, size_t count, size_t *selected)
 {
     float width, height;
     if (!selected) return XUI_WINDOW_ERROR;
@@ -777,13 +785,13 @@ static xui_window_result show_popup_menu(xui_window *window, xui_point point, xu
         !isfinite(point.x) || point.x < 0 || point.x > width ||
         !isfinite(point.y) || point.y < 0 || point.y > height) return XUI_WINDOW_ERROR;
     for (size_t i = 0; i < count; ++i) if (items[i].label && !*items[i].label) return XUI_WINDOW_ERROR;
-    return _xui_window_host_popup_menu(window->host, point, alignment, items, count, selected);
+    return _xui_window_host_popup_menu(window->host, point, alignment, anchor, items, count, selected);
 }
 
 xui_window_result xui_window_popup_menu(xui_window *window, xui_point point, const xui_popup_item *items,
     size_t count, size_t *selected)
 {
-    return show_popup_menu(window, point, XUI_POPUP_ALIGN_LEFT, items, count, selected);
+    return show_popup_menu(window, point, XUI_POPUP_ALIGN_LEFT, NULL, items, count, selected);
 }
 
 xui_window_result xui_window_popup_menu_at(xui_window *window, xui_widget_id widget, xui_popup_alignment alignment,
@@ -795,7 +803,7 @@ xui_window_result xui_window_popup_menu_at(xui_window *window, xui_widget_id wid
         !xui_get_visible_bounds(window->ui, widget, &bounds) || bounds.width <= 0 || bounds.height <= 0)
         return XUI_WINDOW_ERROR;
     const float x = alignment == XUI_POPUP_ALIGN_RIGHT ? bounds.x + bounds.width : bounds.x;
-    return show_popup_menu(window, (xui_point){x, bounds.y + bounds.height}, alignment, items, count, selected);
+    return show_popup_menu(window, (xui_point){x, bounds.y + bounds.height}, alignment, &bounds, items, count, selected);
 }
 
 xui_window_result xui_window_pick_path(xui_window *window, xui_dialog_kind kind,

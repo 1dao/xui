@@ -19,6 +19,7 @@ bool _xui_window_host_closed(const xui_window_host *host);
 bool _xui_window_host_step(xui_window_host *host, int wait_ms, char *error, size_t capacity);
 void _xui_window_host_redraw(xui_window_host *host);
 #ifdef _WIN32
+void _xui_window_host_update_theme(xui_window_host *host);
 bool _xui_window_host_set_frame_colors(xui_window_host *host, const xui_color *caption,
     const xui_color *text, const xui_color *border);
 #endif
@@ -48,7 +49,7 @@ bool _xui_window_host_set_select_items(xui_window_host *host, xui_widget_id slot
     const char *const *items, size_t count, int selected);
 
 xui_window_result _xui_window_host_popup_menu(xui_window_host *host, xui_point point, xui_popup_alignment alignment,
-    const xui_popup_item *items, size_t count, size_t *selected);
+    const xui_rect *anchor, const xui_popup_item *items, size_t count, size_t *selected);
 
 /* Successful paths and clipboard strings are UTF-8 and owned by the caller (free). */
 xui_window_result _xui_window_host_pick_path(xui_window_host *host, xui_dialog_kind kind,

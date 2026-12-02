@@ -355,12 +355,18 @@ static void _xui_win32_fit_dropdown(HWND popup, HWND anchor, HWND host, WINDOWPO
     RECT field = {0}, client = {0}, bounds = {0};
     if (!GetWindowRect(anchor, &field) || !GetClientRect(host, &client) || !GetWindowRect(popup, &bounds)) return;
     MapWindowPoints(host, NULL, (POINT*)&client, 2);
+    MONITORINFO monitor = {.cbSize = sizeof(monitor)};
+    if (GetMonitorInfoW(MonitorFromWindow(anchor, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        client.top = larger(client.top, monitor.rcWork.top);
+        client.bottom = smaller(client.bottom, monitor.rcWork.bottom);
+    }
     const LONG height = position->flags & SWP_NOSIZE ? bounds.bottom - bounds.top : position->cy;
-    const LONG below = client.bottom - field.bottom;
-    const LONG above = field.top - client.top;
-    if (height <= below || above <= below) return;
-    position->cy = smaller(height, above);
-    position->y = field.top - position->cy;
+    const LONG below = larger(0, client.bottom - field.bottom);
+    const LONG above = larger(0, field.top - client.top);
+    if (height <= below || (!above && !below)) return;
+    const bool open_above = above > below;
+    position->cy = smaller(height, open_above ? above : below);
+    position->y = open_above ? field.top - position->cy : field.bottom;
     if (position->flags & SWP_NOSIZE) position->cx = bounds.right - bounds.left;
     if (position->flags & SWP_NOMOVE) position->x = bounds.left;
     position->flags &= ~(SWP_NOMOVE | SWP_NOSIZE);
@@ -588,11 +594,12 @@ bool xui_win32_paint_combo_item(const DRAWITEMSTRUCT *item)
     const bool field = (item->itemState & ODS_COMBOBOXEDIT) != 0;
     const bool selected = !field && (item->itemState & ODS_SELECTED);
     const xui_color fill = selected ? style.selection : style.background;
-    const xui_color outline = !field && (item->itemState & ODS_FOCUS) ? style.focus : fill;
+    const bool focused = !field && (item->itemState & ODS_FOCUS);
+    const xui_color outline = focused ? style.focus : fill;
     const UINT dpi = GetDpiForWindow(state.combo);
     const int saved = SaveDC(item->hDC);
     if (saved && !field) _xui_win32_clip_popup_client(state.list, item->hDC, dpi, style.radius);
-    if (selected) {
+    if (selected || focused) {
         xui_win32_paint_rect(item->hDC, item->rcItem, style.background, style.background);
         RECT highlight = item->rcItem;
         InflateRect(&highlight, -MulDiv(3, dpi, 96), -MulDiv(2, dpi, 96));
@@ -646,7 +653,7 @@ static void paint_popup_menu_item(const popup_menu *menu, const DRAWITEMSTRUCT *
     const xui_win32_popup_menu_style style = menu->style;
     const xui_color background = style.frame.background;
     xui_win32_paint_rect(draw->hDC, draw->rcItem, background, background);
-    if (draw->itemState & (ODS_SELECTED | ODS_CHECKED)) {
+    if (!item->disabled && (draw->itemState & (ODS_SELECTED | ODS_CHECKED))) {
         RECT highlight = draw->rcItem;
         InflateRect(&highlight, -MulDiv(4, menu->dpi, 96), -MulDiv(2, menu->dpi, 96));
         const xui_color fill = draw->itemState & ODS_SELECTED ? style.selected : style.checked;
@@ -655,14 +662,35 @@ static void paint_popup_menu_item(const popup_menu *menu, const DRAWITEMSTRUCT *
     RECT label = draw->rcItem;
     label.left += MulDiv(22, menu->dpi, 96);
     label.right -= MulDiv(12, menu->dpi, 96);
+    xui_color ink = style.text;
+    if (item->disabled) {
+        ink.r = (ink.r + background.r) / 2;
+        ink.g = (ink.g + background.g) / 2;
+        ink.b = (ink.b + background.b) / 2;
+    }
     if (draw->itemState & ODS_CHECKED) {
         RECT mark = draw->rcItem;
         mark.left += MulDiv(5, menu->dpi, 96);
         mark.right = label.left;
-        xui_win32_paint_control_text(draw->hDC, menu->font_source, mark, L"\u2713", 1, style.text, DT_LEFT);
+        xui_win32_paint_control_text(draw->hDC, menu->font_source, mark, L"\u2713", 1, ink, DT_LEFT);
     }
-    xui_win32_paint_control_text(draw->hDC, menu->font_source, label, item->label, -1, style.text, DT_LEFT);
+    xui_win32_paint_control_text(draw->hDC, menu->font_source, label, item->label, -1, ink, DT_LEFT);
     if (saved) RestoreDC(draw->hDC, saved);
+}
+
+static SIZE popup_item_size(HWND owner, const popup_menu *menu, const xui_win32_popup_menu_item *item)
+{
+    SIZE text = {0};
+    HDC dc = GetDC(owner);
+    if (dc) {
+        const HFONT font = GetWindowFont(menu->font_source);
+        const HGDIOBJ previous = font ? SelectObject(dc, font) : NULL;
+        GetTextExtentPoint32W(dc, item->label, lstrlenW(item->label), &text);
+        if (previous) SelectObject(dc, previous);
+        ReleaseDC(owner, dc);
+    }
+    return (SIZE){larger(MulDiv(112, menu->dpi, 96), text.cx + MulDiv(34, menu->dpi, 96)),
+        larger(MulDiv(28, menu->dpi, 96), text.cy + MulDiv(10, menu->dpi, 96))};
 }
 
 static LRESULT CALLBACK popup_menu_owner_proc(HWND owner, UINT message, WPARAM wparam, LPARAM lparam,
@@ -674,17 +702,9 @@ static LRESULT CALLBACK popup_menu_owner_proc(HWND owner, UINT message, WPARAM w
         const xui_win32_popup_menu_item *item = measure->CtlType == ODT_MENU ?
             popup_menu_find(menu, measure->itemData) : NULL;
         if (item) {
-            SIZE text = {0};
-            HDC dc = GetDC(owner);
-            if (dc) {
-                const HFONT font = GetWindowFont(menu->font_source);
-                const HGDIOBJ previous = font ? SelectObject(dc, font) : NULL;
-                GetTextExtentPoint32W(dc, item->label, lstrlenW(item->label), &text);
-                if (previous) SelectObject(dc, previous);
-                ReleaseDC(owner, dc);
-            }
-            measure->itemWidth = larger(MulDiv(112, menu->dpi, 96), text.cx + MulDiv(34, menu->dpi, 96));
-            measure->itemHeight = larger(MulDiv(28, menu->dpi, 96), text.cy + MulDiv(10, menu->dpi, 96));
+            const SIZE size = popup_item_size(owner, menu, item);
+            measure->itemWidth = size.cx;
+            measure->itemHeight = size.cy;
             return TRUE;
         }
     } else if (message == WM_DRAWITEM) {
@@ -715,12 +735,13 @@ static LRESULT CALLBACK popup_menu_owner_proc(HWND owner, UINT message, WPARAM w
     return DefSubclassProc(owner, message, wparam, lparam);
 }
 
-UINT xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT alignment,
-                              const xui_win32_popup_menu_item *items, size_t count,
-                              xui_win32_popup_menu_style style)
+bool _xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT flags,
+    const POINT *field_top, const xui_win32_popup_menu_item *items, size_t count,
+    xui_win32_popup_menu_style style, UINT *chosen)
 {
-    if (!items || !count) return 0;
-    UINT chosen = 0;
+    if (!items || !count) return false;
+    *chosen = 0;
+    bool shown = false;
     const HBRUSH background = CreateSolidBrush(xui_win32_color(style.frame.background));
     const HMENU handle = CreatePopupMenu();
     if (!background || !handle) goto done;
@@ -730,21 +751,43 @@ UINT xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT 
     info.hbrBack = background;
     if (!SetMenuInfo(handle, &info)) goto done;
     for (size_t i = 0; i < count; ++i) {
-        if (!items[i].command || !items[i].label) goto done;
+        if (!items[i].label) {
+            if (!AppendMenuW(handle, MF_SEPARATOR, 0, NULL)) goto done;
+            continue;
+        }
+        if (!items[i].command) goto done;
         MENUITEMINFOW entry = {0};
         entry.cbSize = sizeof(entry);
         entry.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING | MIIM_STATE;
         entry.fType = MFT_OWNERDRAW;
         entry.wID = items[i].command;
         entry.fState = items[i].checked ? MFS_CHECKED : MFS_UNCHECKED;
+        if (items[i].disabled) entry.fState |= MFS_DISABLED;
         entry.dwItemData = (ULONG_PTR)&items[i];
         entry.dwTypeData = (wchar_t*)items[i].label;
         if (!InsertMenuItemW(handle, (UINT)i, TRUE, &entry)) goto done;
     }
     popup_menu menu = {font_source, NULL, items, count, style, GetDpiForWindow(owner)};
+    RECT client;
+    if (field_top && GetClientRect(owner, &client)) {
+        MapWindowPoints(owner, NULL, (POINT *)&client, 2);
+        MONITORINFO monitor = {.cbSize = sizeof(monitor)};
+        if (GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            client.top = larger(client.top, monitor.rcWork.top);
+            client.bottom = smaller(client.bottom, monitor.rcWork.bottom);
+        }
+        int height = MulDiv(8, menu.dpi, 96);
+        for (size_t i = 0; i < count; ++i)
+            height += items[i].label ? popup_item_size(owner, &menu, &items[i]).cy : MulDiv(8, menu.dpi, 96);
+        if (height > client.bottom - anchor.y && height <= field_top->y - client.top) {
+            anchor.y = field_top->y;
+            flags |= TPM_BOTTOMALIGN;
+        }
+    }
     const UINT_PTR id = (UINT_PTR)&menu;
     if (!SetWindowSubclass(owner, popup_menu_owner_proc, id, id)) goto done;
-    chosen = TrackPopupMenu(handle, alignment | TPM_RETURNCMD, anchor.x, anchor.y, 0, owner, NULL);
+    *chosen = TrackPopupMenuEx(handle, flags | TPM_RETURNCMD, anchor.x, anchor.y, owner, NULL);
+    shown = true;
     RemoveWindowSubclass(owner, popup_menu_owner_proc, id);
     if (menu.popup) {
         RemoveWindowSubclass(menu.popup, popup_menu_proc, id);
@@ -755,6 +798,14 @@ UINT xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT 
 done:
     if (handle) DestroyMenu(handle);
     if (background) DeleteObject(background);
+    return shown;
+}
+
+UINT xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT alignment,
+    const xui_win32_popup_menu_item *items, size_t count, xui_win32_popup_menu_style style)
+{
+    UINT chosen = 0;
+    _xui_win32_popup_menu_show(owner, font_source, anchor, alignment, NULL, items, count, style, &chosen);
     return chosen;
 }
 

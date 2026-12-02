@@ -904,7 +904,7 @@ bool xui_win32_demo_transcript_menu(xui_win32_demo_state *state, POINT screen, b
     }
     *handled = true;
     if (!xui_tree_copy_text(state->ui, state->view.transcript, NULL, 0)) return true;
-    const xui_win32_popup_menu_item item = {1, L"复制", false};
+    const xui_win32_popup_menu_item item = {.command = 1, .label = L"复制"};
     bool copied;
     return show_chat_menu(state, screen, TPM_LEFTALIGN, &item, 1) != 1 || copy_transcript(state, &copied, error);
 }
@@ -974,8 +974,8 @@ bool xui_win32_demo_choose_theme(xui_win32_demo_state *state, xui_chat_error *er
     GetWindowRect(state->controls.items[CODUA_CLASSIC_MENU], &bounds);
     const codua_chat_theme theme = state->controls.theme;
     const xui_win32_popup_menu_item items[] = {
-        {1, L"深色", theme == CODUA_THEME_DARK}, {2, L"浅色", theme == CODUA_THEME_LIGHT},
-        {3, L"经典浅色", theme == CODUA_THEME_CLASSIC}, {4, L"编辑当前配色…", false},
+        {1, L"深色", theme == CODUA_THEME_DARK, false}, {2, L"浅色", theme == CODUA_THEME_LIGHT, false},
+        {3, L"经典浅色", theme == CODUA_THEME_CLASSIC, false}, {4, L"编辑当前配色…", false, false},
     };
     const UINT chosen = show_chat_menu(state, (POINT){bounds.left, bounds.bottom}, TPM_LEFTALIGN,
         items, sizeof(items) / sizeof(*items));
@@ -1028,8 +1028,8 @@ bool xui_win32_demo_history_actions(xui_win32_demo_state *state, xui_chat_error 
     RECT bounds = {0};
     GetWindowRect(state->controls.items[CODUA_ACTIONS], &bounds);
     const xui_win32_popup_menu_item items[] = {
-        {1, flags & CODUA_HISTORY_PINNED ? L"取消置顶" : L"置顶", false},
-        {2, L"重命名", false}, {3, L"删除", false},
+        {1, flags & CODUA_HISTORY_PINNED ? L"取消置顶" : L"置顶", false, false},
+        {2, L"重命名", false, false}, {3, L"删除", false, false},
     };
     const UINT chosen = show_chat_menu(state, (POINT){bounds.right, bounds.bottom}, TPM_RIGHTALIGN,
         items, sizeof(items) / sizeof(*items));
@@ -1047,8 +1047,8 @@ static bool classic_settings(xui_win32_demo_state *state, xui_chat_error *error)
     GetWindowRect(state->controls.items[CODUA_CLASSIC_MENU], &button);
     GetWindowRect(state->host.window, &window);
     const xui_win32_popup_menu_item items[] = {
-        {1, L"工作区文件", false}, {2, L"模型设置", false}, {3, L"工具与 MCP", false},
-        {4, L"API 请求记录", false}, {5, L"外观设置", false},
+        {1, L"工作区文件", false, false}, {2, L"模型设置", false, false}, {3, L"工具与 MCP", false, false},
+        {4, L"API 请求记录", false, false}, {5, L"外观设置", false, false},
     };
     const POINT screen = {window.right - MulDiv(4, GetDpiForWindow(state->host.window), 96), button.bottom};
     const UINT chosen = show_chat_menu(state, screen, TPM_RIGHTALIGN, items, sizeof(items) / sizeof(*items));

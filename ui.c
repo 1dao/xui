@@ -484,7 +484,16 @@ static void draw_button(const xui_ui *ui, xui_widget_id id, const widget *value,
         text.g = (text.g + fill.g) / 2;
         text.b = (text.b + fill.b) / 2;
     }
-    _xui_fill_widget(renderer, bounds, value->corner_radius, fill);
+    if (id == ui->focused && value->corner_radius > 1 && renderer->fill_rounded_rectangle &&
+        fill.a == 255 && bounds.width >= 4 && bounds.height >= 4) {
+        const float radius = fminf(value->corner_radius, fminf(bounds.width, bounds.height) / 2);
+        renderer->fill_rounded_rectangle(context, bounds, radius, ui->theme.tree.indicator);
+        const xui_rect inner = {bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2};
+        renderer->fill_rounded_rectangle(context, inner, radius - 1, fill);
+    } else {
+        _xui_fill_widget(renderer, bounds, value->corner_radius, fill);
+        if (id == ui->focused) _xui_draw_focus(renderer, bounds, ui->theme.tree.indicator);
+    }
     renderer->draw_text(context, bounds, value->text, style->text_size, text, XUI_TEXT_CENTER);
 }
 
@@ -560,7 +569,8 @@ static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *
         draw_image(value, renderer, context, bounds);
         break;
     }
-    if (id == ui->focused && value->kind != TREE) _xui_draw_focus(renderer, bounds, ui->theme.tree.indicator);
+    if (id == ui->focused && value->kind != TREE && value->kind != BUTTON)
+        _xui_draw_focus(renderer, bounds, ui->theme.tree.indicator);
     for (xui_widget_id child = value->first_child; child != NONE; child = ui->widgets[child].next) {
         draw_widget(ui, child, renderer, bounds, clip);
     }

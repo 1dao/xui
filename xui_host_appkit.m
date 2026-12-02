@@ -751,7 +751,7 @@ bool _xui_window_host_write_clipboard(xui_window_host *host, const char *text)
 }
 
 xui_window_result _xui_window_host_popup_menu(xui_window_host *host, xui_point point, xui_popup_alignment alignment,
-    const xui_popup_item *items, size_t count, size_t *selected)
+    const xui_rect *anchor, const xui_popup_item *items, size_t count, size_t *selected)
 {
     @autoreleasepool {
         XUIWindowHost *window = native_window(host);
@@ -773,8 +773,11 @@ xui_window_result _xui_window_host_popup_menu(xui_window_host *host, xui_point p
             entry.tag = (NSInteger)(i + 1);
         }
         window.popupSelection = 0;
-        if (alignment == XUI_POPUP_ALIGN_RIGHT) point.x -= menu.size.width;
         const NSRect bounds = window.canvas.bounds;
+        const NSSize size = menu.size;
+        if (alignment == XUI_POPUP_ALIGN_RIGHT) point.x -= size.width;
+        if (anchor && size.height > bounds.size.height - point.y && size.height <= anchor->y)
+            point.y = anchor->y - size.height;
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(bounds) + point.x,
             NSMinY(bounds) + point.y) inView:window.canvas];
         *selected = (size_t)window.popupSelection;

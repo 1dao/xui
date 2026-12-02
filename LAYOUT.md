@@ -392,8 +392,14 @@ end
 below a visible widget. The default `"left"` lines up the left edges.
 Use `"right"` to line up the right edges, for example
 `window:popup_menu_at({"Rename", "Delete"}, "actions", "right")`.
-Placement uses the widget's visible bounds and may shift near screen edges.
+Placement uses the widget's visible bounds. When the menu fits above and
+would overflow below the window, it opens above the widget. The operating
+system may further adjust placement near screen edges.
 A missing, hidden, or fully clipped anchor returns nil and an error.
+
+On Win32, `select` controls and popup menus use the window background and
+tree theme colors for their rows and selection. A select opens above its
+field when there is less usable room below and the list would overflow.
 
 On Windows, `mingw32-make embed XNET_ROOT=../core` separately builds libraries for
 embedding the native C chat example and its [Lua bridge](examples/lua_chat.c).
