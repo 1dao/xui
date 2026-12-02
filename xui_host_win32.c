@@ -824,7 +824,7 @@ static bool append_popup_item(HMENU menu, const xui_popup_item *item, UINT_PTR c
     return added;
 }
 
-xui_window_result _xui_window_host_popup_menu(xui_window_host *window, xui_point point,
+xui_window_result _xui_window_host_popup_menu(xui_window_host *window, xui_point point, xui_popup_alignment alignment,
     const xui_popup_item *items, size_t count, size_t *selected)
 {
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
@@ -836,7 +836,8 @@ xui_window_result _xui_window_host_popup_menu(xui_window_host *window, xui_point
         size_t i = 0;
         while (i < count && append_popup_item(menu, &items[i], i + 1)) ++i;
         if (i == count) {
-            *selected = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            const UINT placement = alignment == XUI_POPUP_ALIGN_RIGHT ? TPM_RIGHTALIGN : TPM_LEFTALIGN;
+            *selected = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | placement,
                 anchor.x, anchor.y, window->hwnd, NULL);
             result = *selected ? XUI_WINDOW_OK : XUI_WINDOW_NO_RESULT;
         }

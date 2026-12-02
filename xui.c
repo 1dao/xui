@@ -750,8 +750,8 @@ bool xui_window_set_splitter_position(xui_window *window, xui_widget_id divider,
     return false;
 }
 
-xui_window_result xui_window_popup_menu(xui_window *window, xui_point point, const xui_popup_item *items,
-    size_t count, size_t *selected)
+static xui_window_result show_popup_menu(xui_window *window, xui_point point, xui_popup_alignment alignment,
+    const xui_popup_item *items, size_t count, size_t *selected)
 {
     float width, height;
     if (!selected) return XUI_WINDOW_ERROR;
@@ -760,7 +760,25 @@ xui_window_result xui_window_popup_menu(xui_window *window, xui_point point, con
         !isfinite(point.x) || point.x < 0 || point.x > width ||
         !isfinite(point.y) || point.y < 0 || point.y > height) return XUI_WINDOW_ERROR;
     for (size_t i = 0; i < count; ++i) if (items[i].label && !*items[i].label) return XUI_WINDOW_ERROR;
-    return _xui_window_host_popup_menu(window->host, point, items, count, selected);
+    return _xui_window_host_popup_menu(window->host, point, alignment, items, count, selected);
+}
+
+xui_window_result xui_window_popup_menu(xui_window *window, xui_point point, const xui_popup_item *items,
+    size_t count, size_t *selected)
+{
+    return show_popup_menu(window, point, XUI_POPUP_ALIGN_LEFT, items, count, selected);
+}
+
+xui_window_result xui_window_popup_menu_at(xui_window *window, xui_widget_id widget, xui_popup_alignment alignment,
+    const xui_popup_item *items, size_t count, size_t *selected)
+{
+    if (selected) *selected = 0;
+    xui_rect bounds;
+    if (xui_window_closed(window) || (alignment != XUI_POPUP_ALIGN_LEFT && alignment != XUI_POPUP_ALIGN_RIGHT) ||
+        !xui_get_visible_bounds(window->ui, widget, &bounds) || bounds.width <= 0 || bounds.height <= 0)
+        return XUI_WINDOW_ERROR;
+    const float x = alignment == XUI_POPUP_ALIGN_RIGHT ? bounds.x + bounds.width : bounds.x;
+    return show_popup_menu(window, (xui_point){x, bounds.y + bounds.height}, alignment, items, count, selected);
 }
 
 xui_window_result xui_window_pick_path(xui_window *window, xui_dialog_kind kind,

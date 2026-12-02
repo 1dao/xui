@@ -32,6 +32,7 @@ typedef struct {
     const char *label; /* NULL represents a separator. */
     bool enabled, checked;
 } xui_popup_item;
+typedef enum { XUI_POPUP_ALIGN_LEFT, XUI_POPUP_ALIGN_RIGHT } xui_popup_alignment;
 
 typedef struct {
     xui_split_axis axis;
@@ -116,6 +117,10 @@ bool xui_window_set_splitter_position(xui_window *window, xui_widget_id divider,
 /* Modal calls stay on the calling UI thread. Menu indices are one-based. */
 xui_window_result xui_window_popup_menu(xui_window *window, xui_point point, const xui_popup_item *items,
     size_t count, size_t *selected);
+/* Anchor below the widget's visible bounds. The platform may adjust placement
+ * near screen edges. The result uses the same one-based index as popup_menu. */
+xui_window_result xui_window_popup_menu_at(xui_window *window, xui_widget_id widget, xui_popup_alignment alignment,
+    const xui_popup_item *items, size_t count, size_t *selected);
 xui_window_result xui_window_pick_path(xui_window *window, xui_dialog_kind kind,
     const xui_dialog_options *options, char **path, char *error, size_t capacity);
 xui_window_result xui_window_get_clipboard(xui_window *window, char **text);

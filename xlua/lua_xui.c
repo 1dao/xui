@@ -824,18 +824,29 @@ static bool menu_option(lua_State *L, int index, const char *key, bool fallback)
     return result;
 }
 
-static int popup_menu(lua_State *L)
+static int show_popup_menu(lua_State *L, bool anchored)
 {
     xui_window *window = get_window(L);
     luaL_checktype(L, 2, LUA_TTABLE);
     const lua_Unsigned count = lua_rawlen(L, 2);
     luaL_argcheck(L, count > 0 && count <= 256, 2, "expected 1 to 256 menu items");
-    const lua_Number x = luaL_checknumber(L, 3), y = luaL_checknumber(L, 4);
     if (xui_window_closed(window)) return fail(L, "The xui window is closed");
-    float width, height;
-    if (!xui_window_size(window, &width, &height)) return fail(L, "The window has no bounds");
-    luaL_argcheck(L, x >= 0 && x <= width, 3, "outside window");
-    luaL_argcheck(L, y >= 0 && y <= height, 4, "outside window");
+    xui_widget_id anchor = XUI_INVALID_WIDGET;
+    xui_popup_alignment alignment = XUI_POPUP_ALIGN_LEFT;
+    xui_point point = {0};
+    if (anchored) {
+        static const char *const alignments[] = {"left", "right", NULL};
+        anchor = xui_window_find(window, c_string(L, 3));
+        alignment = (xui_popup_alignment)luaL_checkoption(L, 4, "left", alignments);
+        if (anchor == XUI_INVALID_WIDGET) return fail(L, "Could not find the menu anchor widget");
+    } else {
+        const lua_Number x = luaL_checknumber(L, 3), y = luaL_checknumber(L, 4);
+        float width, height;
+        if (!xui_window_size(window, &width, &height)) return fail(L, "The window has no bounds");
+        luaL_argcheck(L, x >= 0 && x <= width, 3, "outside window");
+        luaL_argcheck(L, y >= 0 && y <= height, 4, "outside window");
+        point = (xui_point){(float)x, (float)y};
+    }
 
     xui_popup_item *items = lua_newuserdatauv(L, (size_t)count * sizeof(*items), 0);
     lua_createtable(L, (int)count, 0);
@@ -865,13 +876,17 @@ static int popup_menu(lua_State *L)
         lua_pop(L, 1);
     }
     size_t selected = 0;
-    const xui_window_result result = xui_window_popup_menu(window,
-        (xui_point){(float)x, (float)y}, items, (size_t)count, &selected);
+    const xui_window_result result = anchored
+        ? xui_window_popup_menu_at(window, anchor, alignment, items, (size_t)count, &selected)
+        : xui_window_popup_menu(window, point, items, (size_t)count, &selected);
     if (result == XUI_WINDOW_ERROR) return fail(L, "Could not show the native menu");
     if (result == XUI_WINDOW_OK) lua_pushinteger(L, (lua_Integer)selected);
     else lua_pushnil(L);
     return 1;
 }
+
+static int popup_menu(lua_State *L) { return show_popup_menu(L, false); }
+static int popup_menu_at(lua_State *L) { return show_popup_menu(L, true); }
 
 static int should_close(lua_State *L)
 {
@@ -1129,7 +1144,7 @@ int luaopen_xui(lua_State *L)
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
         {"set_edit_text", set_edit_text}, {"set_shortcut", set_shortcut},
         {"attach_splitter", attach_splitter}, {"set_splitter_position", set_splitter_position},
-        {"popup_menu", popup_menu},
+        {"popup_menu", popup_menu}, {"popup_menu_at", popup_menu_at},
         {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
         {"set_frame_colors", window_set_frame_colors},
         {"open_file", window_open_file}, {"save_file", window_save_file}, {"select_folder", window_select_folder},

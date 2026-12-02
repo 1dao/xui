@@ -386,6 +386,13 @@ if event.type == 'context_menu' then
 end
 ```
 
+`window:popup_menu_at(items, widget_id[, alignment])` opens the same menu
+below a visible widget. The default `"left"` lines up the left edges.
+Use `"right"` to line up the right edges, for example
+`window:popup_menu_at({"Rename", "Delete"}, "actions", "right")`.
+Placement uses the widget's visible bounds and may shift near screen edges.
+A missing, hidden, or fully clipped anchor returns nil and an error.
+
 On Windows, `mingw32-make embed XNET_ROOT=../core` separately builds libraries for
 embedding the native C chat example and its [Lua bridge](examples/lua_chat.c).
 A host using the same minilua can
