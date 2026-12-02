@@ -41,6 +41,18 @@ return {
         assert(window:set_edit_text('editor', ''))
         assert(window:get_edit_text('editor') == '')
         assert(window:set_edit_text('editor', '输入中文'))
+        if self_test then
+            local edit = assert(window:find('editor'))
+            assert(edit:focus() and edit:has_focus())
+            assert(edit:set_enabled(false) and not edit:has_focus() and not edit:focus())
+            assert(edit:set_enabled(true) and edit:focus())
+            assert(edit:set_visible(false) and not edit:has_focus() and not edit:focus())
+            assert(edit:set_visible(true) and edit:focus() and edit:has_focus())
+            assert(window:set_shortcut('enter', {'primary'}, 'send', 'editor'))
+            assert(window:set_shortcut('enter', {'primary'}, nil, 'editor'))
+            assert(not window:set_shortcut('F1', {}, 'help', 'missing'))
+            assert(not pcall(window.set_shortcut, window, 'enter', {'shift', 'shift'}, 'duplicate'))
+        end
         print('XUI_LUA_READY')
     end,
     __update = function()

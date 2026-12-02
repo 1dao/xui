@@ -23,6 +23,7 @@ struct xui_lua_host {
     HFONT edit_font;
     UINT edit_font_dpi;
     xui_lua_control_event control_event;
+    xui_lua_shortcut_event shortcut_event;
     void *control_context;
 };
 
@@ -71,15 +72,22 @@ static const lua_edit *edit_state(HWND edit)
     return edit && GetWindowSubclass(edit, edit_proc, 0, &state) ? (lua_edit *)state : NULL;
 }
 
-static bool edit_submit(void *context, const MSG *message)
+static bool filter_key(void *context, const MSG *message)
 {
-    (void)context;
-    if (message->message != WM_KEYDOWN || message->wParam != VK_RETURN) return false;
+    xui_lua_host *window = context;
+    if ((message->message != WM_KEYDOWN && message->message != WM_SYSKEYDOWN) ||
+        message->wParam == VK_PROCESSKEY || GetFocus() != message->hwnd ||
+        !IsWindowEnabled(message->hwnd)) return false;
     const lua_edit *state = edit_state(message->hwnd);
-    if (!state || state->mode != XUI_EDIT_SINGLE_LINE || state->composing ||
-        GetFocus() != message->hwnd || !IsWindowEnabled(message->hwnd) ||
-        ((GetKeyState(VK_SHIFT) | GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU)) & 0x8000)) return false;
-    if (!(message->lParam & (1L << 30))) report_edit(state, message->hwnd, true);
+    if (state && state->composing) return false;
+    if (message->hwnd != window->hwnd && !IsChild(window->hwnd, message->hwnd)) return false;
+    xui_input_event key;
+    if (!xui_win32_key_event(message->message, message->wParam, message->lParam, &key)) return false;
+    const xui_widget_id slot = state ? (xui_widget_id)GetDlgCtrlID(message->hwnd) : XUI_INVALID_WIDGET;
+    if (window->shortcut_event(window->control_context, &key, slot)) return true;
+    if (key.data.key.code != XUI_KEY_ENTER || key.modifiers || !state || state->mode != XUI_EDIT_SINGLE_LINE)
+        return false;
+    if (!key.data.key.repeat) report_edit(state, message->hwnd, true);
     return true;
 }
 
@@ -133,6 +141,9 @@ void xui_lua_host_sync_controls(xui_lua_host *window)
     const UINT dpi = GetDpiForWindow(window->hwnd);
     for (HWND control = GetWindow(window->hwnd, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT))
         sync_control(window, control, dpi);
+    const HWND focused = GetFocus();
+    if (focused && GetParent(focused) == window->hwnd &&
+        (!IsWindowVisible(focused) || !IsWindowEnabled(focused))) SetFocus(window->hwnd);
 }
 
 static void resize_layout(xui_lua_host *window)
@@ -260,7 +271,7 @@ static HWND create_window(xui_lua_host *window, int width, int height, const wch
 }
 
 xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
-    xui_lua_control_event control_event, void *context)
+    xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event, void *context)
 {
     wchar_t *wide_title = xui_utf8_to_utf16_alloc(title, strlen(title));
     if (!wide_title) return NULL;
@@ -268,6 +279,7 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
     if (!window) { free(wide_title); return NULL; }
     window->ui = ui;
     window->control_event = control_event;
+    window->shortcut_event = shortcut_event;
     window->control_context = context;
     window->input = xui_win32_input_create();
     /* DXGI sizes and child window positions must use the same physical pixels. */
@@ -306,7 +318,7 @@ bool xui_lua_host_step(xui_lua_host *window, int wait_ms, char *error, size_t ca
             return false;
         }
         const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
-        xui_win32_step_messages(window->hwnd, window->choice_popup, edit_submit, NULL);
+        xui_win32_step_messages(window->hwnd, window->choice_popup, filter_key, window);
         leave_dpi_context(previous);
     }
     if (SUCCEEDED(window->render_status)) return true;
@@ -335,6 +347,26 @@ static wchar_t *native_edit_text(const char *text, bool multiline)
     wchar_t *wide = xui_utf8_to_utf16_alloc(normalized, length);
     free(normalized);
     return wide;
+}
+
+bool xui_lua_host_focus_edit(xui_lua_host *window, xui_widget_id slot)
+{
+    const HWND edit = GetDlgItem(window->hwnd, (int)slot);
+    if (!edit_state(edit) || !IsWindowEnabled(edit) || !IsWindowVisible(edit)) return false;
+    SetFocus(edit);
+    return GetFocus() == edit;
+}
+
+xui_widget_id xui_lua_host_focused_edit(xui_lua_host *window)
+{
+    const HWND edit = GetFocus();
+    return edit && GetParent(edit) == window->hwnd && edit_state(edit)
+        ? (xui_widget_id)GetDlgCtrlID(edit) : XUI_INVALID_WIDGET;
+}
+
+void xui_lua_host_focus_canvas(xui_lua_host *window)
+{
+    SetFocus(window->hwnd);
 }
 
 bool xui_lua_host_attach_edit(xui_lua_host *window, xui_widget_id slot, const char *text, xui_edit_mode mode)

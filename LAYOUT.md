@@ -201,7 +201,10 @@ or pasting the display name.
 `widget:bounds()` returns window-relative logical `x, y, width, height`.
 `widget:set_visible(visible)` also updates native editors attached to
 slots in that subtree. `widget:focus()` sets keyboard focus in the xui
-widget tree for focusable controls such as buttons and trees.
+widget tree for focusable controls such as buttons and trees. On a slot
+with an attached edit it gives focus to the native editor. The editor
+must be visible and enabled. `widget:has_focus()` reports whether the
+widget or attached editor currently owns keyboard focus.
 `widget:set_enabled(enabled)` controls input for the widget and its
 subtree, including native editors. `widget:is_enabled()` includes the
 parent state. A disabled widget remains visible, and enabling a parent
@@ -280,6 +283,26 @@ line breaks. Both events carry the slot's `id`, numeric `widget`, and
 UTF-8 `text` at the time of the event. Programmatic changes through
 `set_edit_text` are silent. Input method composition does not submit
 the field while text is still being composed.
+
+`window:set_shortcut(key, modifiers, action[, edit_id])` binds a shortcut
+for the active window. Supply the ID of an edit slot to limit the binding
+to that editor while it has focus. An edit-specific binding takes precedence
+over a window binding for the same key and modifiers. Passing nil as
+`action` removes the binding. For example:
+
+```lua
+assert(window:set_shortcut('enter', {'primary'}, 'send', 'composer'))
+```
+
+Keys include uppercase ASCII letters, digits, `F1` through `F12`, and
+`enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`,
+`left`, `right`, `up`, `down`, `home`, `end`, `page_up`, and `page_down`.
+The modifier list matches exactly. It accepts `shift`, `control`, `alt`,
+`super`, and `primary` (Ctrl on Windows, Command on macOS).
+Matched keys queue a `shortcut` event with `action` and, if an edit has
+focus, its slot `id`. Held keys are consumed without queuing repeats.
+Keys handled by the input method during composition stay with the editor.
+
 On Windows, `mingw32-make embed XNET_ROOT=../core` separately builds libraries for
 embedding the native C chat example. A host using the same minilua can
 register `luaopen_xui_native_chat` in its main Lua state's

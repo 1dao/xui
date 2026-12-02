@@ -23,7 +23,15 @@
 static const char window_type[] = "xui.window";
 static const char widget_type[] = "xui.widget";
 
-typedef enum { EVENT_WIDGET, EVENT_RESIZE, EVENT_CLOSE } queued_event_kind;
+typedef enum { EVENT_WIDGET, EVENT_RESIZE, EVENT_CLOSE, EVENT_SHORTCUT } queued_event_kind;
+
+typedef struct lua_shortcut {
+    struct lua_shortcut *next;
+    xui_key key;
+    unsigned modifiers;
+    xui_widget_id edit;
+    char action[];
+} lua_shortcut;
 
 typedef struct queued_event {
     struct queued_event *next;
@@ -38,6 +46,7 @@ typedef struct {
     xui_layout *layout;
     xui_lua_host *host;
     queued_event *first, *last;
+    lua_shortcut *shortcuts;
     size_t count;
     xui_rect viewport;
     bool queue_failed;
@@ -52,6 +61,7 @@ typedef struct {
 } lua_widget;
 
 static void enqueue_control(void *context, xui_widget_id slot, bool submit);
+static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widget_id edit);
 
 static int fail(lua_State *L, const char *message)
 {
@@ -69,6 +79,11 @@ static void cleanup(lua_window *window)
         queued_event *event = window->first;
         window->first = event->next;
         free(event);
+    }
+    while (window->shortcuts) {
+        lua_shortcut *shortcut = window->shortcuts;
+        window->shortcuts = shortcut->next;
+        free(shortcut);
     }
     memset(window, 0, sizeof(*window));
 }
@@ -110,7 +125,7 @@ static int open_window(lua_State *L)
     luaL_setmetatable(L, window_type);
     window->ui = xui_create((xui_color){20, 27, 39, 255});
     window->host = window->ui
-        ? xui_lua_host_create(window->ui, (int)width, (int)height, title, enqueue_control, window) : NULL;
+        ? xui_lua_host_create(window->ui, (int)width, (int)height, title, enqueue_control, enqueue_shortcut, window) : NULL;
     if (!window->host) {
         cleanup(window);
         return fail(L, "Could not initialize the xui window and renderer");
@@ -158,6 +173,27 @@ static void queue_event(lua_window *window, queued_event_kind kind, const xui_la
 static void enqueue_event(void *context, const xui_layout_event *data)
 {
     queue_event(context, EVENT_WIDGET, data, (xui_rect){0});
+}
+
+static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widget_id edit)
+{
+    lua_window *window = context;
+    const lua_shortcut *match = NULL;
+    for (const lua_shortcut *item = window->shortcuts; item; item = item->next) {
+        if (item->key != key->data.key.code || item->modifiers != key->modifiers) continue;
+        if (item->edit == XUI_INVALID_WIDGET) match = item;
+        else if (item->edit == edit) {
+            match = item;
+            break;
+        }
+    }
+    if (!match) return false;
+    if (!key->data.key.repeat) {
+        const xui_layout_event data = {.name = match->action,
+            .id = edit != XUI_INVALID_WIDGET ? xui_layout_widget_name(window->layout, edit) : NULL};
+        queue_event(window, EVENT_SHORTCUT, &data, (xui_rect){0});
+    }
+    return true;
 }
 
 static bool is_choice(const xui_layout_control *control)
@@ -309,9 +345,26 @@ static int widget_focus(lua_State *L)
     lua_widget widget;
     lua_window *window = widget_window(L, &widget);
     if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
-    if (!xui_focus(window->ui, widget.id)) return fail(L, "The widget cannot receive UI focus");
+    if (widget.slot) {
+        if (!xui_lua_host_focus_edit(window->host, widget.id)) return fail(L, "The native edit cannot receive focus");
+        xui_focus(window->ui, XUI_INVALID_WIDGET);
+    } else {
+        if (!xui_focus(window->ui, widget.id)) return fail(L, "The widget cannot receive UI focus");
+        xui_lua_host_focus_canvas(window->host);
+    }
     xui_lua_host_redraw(window->host);
     lua_pushboolean(L, true);
+    return 1;
+}
+
+static int widget_has_focus(lua_State *L)
+{
+    lua_widget widget;
+    lua_window *window = widget_window(L, &widget);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    const xui_widget_id edit = xui_lua_host_focused_edit(window->host);
+    lua_pushboolean(L, widget.slot ? edit == widget.id :
+        edit == XUI_INVALID_WIDGET && xui_focused_widget(window->ui) == widget.id);
     return 1;
 }
 
@@ -761,6 +814,74 @@ static void push_widget_event(lua_State *L, const xui_layout_event *data)
     }
 }
 
+static int set_shortcut(lua_State *L)
+{
+    static const char *const keys[] = {
+        "tab", "enter", "escape", "space", "backspace", "delete",
+        "left", "right", "up", "down", "home", "end", "page_up", "page_down", "insert",
+        NULL
+    };
+    static const char *const names[] = {"shift", "control", "alt", "super", "primary", NULL};
+    const unsigned flags[] = {XUI_MOD_SHIFT, XUI_MOD_CONTROL, XUI_MOD_ALT, XUI_MOD_SUPER,
+#ifdef _WIN32
+        XUI_MOD_CONTROL
+#else
+        XUI_MOD_SUPER
+#endif
+    };
+    lua_window *window = get_window(L);
+    const char *name = c_string(L, 2);
+    const size_t length = strlen(name);
+    xui_key key;
+    if (length == 1 && ((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= '0' && name[0] <= '9'))) {
+        key = (xui_key)name[0];
+    } else if (length == 2 && name[0] == 'F' && name[1] >= '1' && name[1] <= '9') {
+        key = (xui_key)(XUI_KEY_F1 + name[1] - '1');
+    } else if (length == 3 && name[0] == 'F' && name[1] == '1' && name[2] >= '0' && name[2] <= '2') {
+        key = (xui_key)(XUI_KEY_F10 + name[2] - '0');
+    } else {
+        key = (xui_key)(XUI_KEY_TAB + luaL_checkoption(L, 2, NULL, keys));
+    }
+    luaL_checktype(L, 3, LUA_TTABLE);
+    unsigned modifiers = 0;
+    const lua_Unsigned count = lua_rawlen(L, 3);
+    luaL_argcheck(L, count <= 4, 3, "expected up to four modifiers");
+    for (lua_Unsigned i = 1; i <= count; ++i) {
+        lua_rawgeti(L, 3, (lua_Integer)i);
+        c_string(L, -1);
+        const unsigned flag = flags[luaL_checkoption(L, -1, NULL, names)];
+        luaL_argcheck(L, !(modifiers & flag), 3, "duplicate modifier");
+        modifiers |= flag;
+        lua_pop(L, 1);
+    }
+    const char *action = lua_isnoneornil(L, 4) ? NULL : c_string(L, 4);
+    luaL_argcheck(L, !action || *action, 4, "empty action");
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    xui_widget_id edit = XUI_INVALID_WIDGET;
+    if (!lua_isnoneornil(L, 5)) {
+        edit = xui_layout_find_slot(window->layout, c_string(L, 5));
+        if (edit == XUI_INVALID_WIDGET) return fail(L, "Unknown edit slot");
+    }
+    lua_shortcut **entry = &window->shortcuts;
+    while (*entry && ((*entry)->key != key || (*entry)->modifiers != modifiers || (*entry)->edit != edit))
+        entry = &(*entry)->next;
+    lua_shortcut *prior = *entry;
+    lua_shortcut *next = prior ? prior->next : NULL;
+    if (action) {
+        const size_t size = strlen(action) + 1;
+        lua_shortcut *item = malloc(sizeof(*item) + size);
+        if (!item) return fail(L, "Could not allocate shortcut");
+        *item = (lua_shortcut){next, key, modifiers, edit};
+        memcpy(item->action, action, size);
+        *entry = item;
+    } else {
+        *entry = next;
+    }
+    free(prior);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int poll_event(lua_State *L)
 {
     lua_window *window = get_window(L);
@@ -782,6 +903,16 @@ static int poll_event(lua_State *L)
     case EVENT_CLOSE:
         lua_pushliteral(L, "close");
         lua_setfield(L, -2, "type");
+        break;
+    case EVENT_SHORTCUT:
+        lua_pushliteral(L, "shortcut");
+        lua_setfield(L, -2, "type");
+        lua_pushstring(L, event->data.name);
+        lua_setfield(L, -2, "action");
+        if (event->data.id) {
+            lua_pushstring(L, event->data.id);
+            lua_setfield(L, -2, "id");
+        }
         break;
     }
     window->first = event->next;
@@ -1022,13 +1153,15 @@ int luaopen_xui(lua_State *L)
         {"step", step}, {"should_close", should_close}, {"close", close_window}, {"size", window_size},
         {"load_layout", load_layout}, {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
-        {"set_edit_text", set_edit_text}, {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
+        {"set_edit_text", set_edit_text}, {"set_shortcut", set_shortcut},
+        {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
         {"open_file", window_open_file}, {"save_file", window_save_file}, {"select_folder", window_select_folder},
         {"get_clipboard", window_get_clipboard}, {"set_clipboard", window_set_clipboard},
         {NULL, NULL},
     };
     static const luaL_Reg widget_methods[] = {
         {"bounds", widget_bounds}, {"set_visible", widget_set_visible}, {"focus", widget_focus},
+        {"has_focus", widget_has_focus},
         {"set_enabled", widget_set_enabled}, {"is_enabled", widget_is_enabled},
         {"set_focus_enabled", widget_set_focus_enabled},
         {"get_text", widget_get_text}, {"set_text", widget_set_text}, {"attach_edit", widget_attach_edit},

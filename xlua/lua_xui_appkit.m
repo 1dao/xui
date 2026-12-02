@@ -24,6 +24,7 @@
 @property(nonatomic, assign) xui_metal_renderer *renderer;
 @property(nonatomic, assign) BOOL closed;
 @property(nonatomic, assign) xui_lua_control_event controlEvent;
+@property(nonatomic, assign) xui_lua_shortcut_event shortcutEvent;
 @property(nonatomic, assign) void *controlContext;
 - (void)syncControls;
 - (void)choiceChanged:(NSControl *)control;
@@ -73,6 +74,12 @@
             ((NSControl *)view).enabled = enabled;
         }
         xui_appkit_sync_slot(view, self.canvas.ui, slot);
+        if (view.hidden) {
+            NSResponder *responder = self.window.firstResponder;
+            if (([view isKindOfClass:NSTextField.class] && ((NSTextField *)view).currentEditor == responder) ||
+                ([responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:view]))
+                [self.window makeFirstResponder:nil];
+        }
     }
 }
 
@@ -142,8 +149,73 @@ static XUILuaWindow *native_window(const xui_lua_host *host)
     return (__bridge XUILuaWindow *)host;
 }
 
+static xui_widget_id focused_edit(XUILuaWindow *window)
+{
+    NSResponder *responder = window.window.firstResponder;
+    if (![responder isKindOfClass:NSTextView.class]) return XUI_INVALID_WIDGET;
+    for (NSView *view in window.canvas.subviews) {
+        if ([view isKindOfClass:XUILuaTextArea.class] && ((XUILuaTextArea *)view).documentView == responder)
+            return (xui_widget_id)view.tag;
+        if ([view isKindOfClass:NSTextField.class] && ((NSTextField *)view).currentEditor == responder)
+            return (xui_widget_id)view.tag;
+    }
+    return XUI_INVALID_WIDGET;
+}
+
+static xui_key shortcut_key(NSEvent *event)
+{
+    NSString *characters = nil;
+    if (@available(macOS 10.15, *))
+        characters = [event charactersByApplyingModifiers:0];
+    if (characters.length != 1) characters = event.charactersIgnoringModifiers;
+    if (characters.length != 1) return XUI_KEY_UNKNOWN;
+    const unichar key = [characters characterAtIndex:0];
+    if (key >= 'a' && key <= 'z') return (xui_key)(key - 'a' + XUI_KEY_A);
+    if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) return (xui_key)key;
+    if (key >= NSF1FunctionKey && key <= NSF12FunctionKey) return (xui_key)(XUI_KEY_F1 + key - NSF1FunctionKey);
+    switch (key) {
+    case '\t': case NSBackTabCharacter: return XUI_KEY_TAB;
+    case '\r': case NSEnterCharacter: return XUI_KEY_ENTER;
+    case 27: return XUI_KEY_ESCAPE;
+    case ' ': return XUI_KEY_SPACE;
+    case NSBackspaceCharacter: case NSDeleteCharacter: return XUI_KEY_BACKSPACE;
+    case NSDeleteFunctionKey: return XUI_KEY_DELETE;
+    case NSLeftArrowFunctionKey: return XUI_KEY_LEFT;
+    case NSRightArrowFunctionKey: return XUI_KEY_RIGHT;
+    case NSUpArrowFunctionKey: return XUI_KEY_UP;
+    case NSDownArrowFunctionKey: return XUI_KEY_DOWN;
+    case NSHomeFunctionKey: return XUI_KEY_HOME;
+    case NSEndFunctionKey: return XUI_KEY_END;
+    case NSPageUpFunctionKey: return XUI_KEY_PAGE_UP;
+    case NSPageDownFunctionKey: return XUI_KEY_PAGE_DOWN;
+    case NSInsertFunctionKey: return XUI_KEY_INSERT;
+    default: return XUI_KEY_UNKNOWN;
+    }
+}
+
+static bool dispatch_shortcut(NSEvent *event, NSApplication *app)
+{
+    if (event.type != NSEventTypeKeyDown || app.modalWindow) return false;
+    NSWindow *target = event.window ?: app.keyWindow;
+    if (!target.isKeyWindow || ![target.delegate isKindOfClass:XUILuaWindow.class]) return false;
+    XUILuaWindow *window = (XUILuaWindow *)target.delegate;
+    NSResponder *responder = target.firstResponder;
+    if ([responder isKindOfClass:NSTextView.class] && ((NSTextView *)responder).hasMarkedText) return false;
+    const xui_key code = shortcut_key(event);
+    if (code == XUI_KEY_UNKNOWN) return false;
+    const NSEventModifierFlags flags = event.modifierFlags;
+    unsigned modifiers = 0;
+    if (flags & NSEventModifierFlagShift) modifiers |= XUI_MOD_SHIFT;
+    if (flags & NSEventModifierFlagControl) modifiers |= XUI_MOD_CONTROL;
+    if (flags & NSEventModifierFlagOption) modifiers |= XUI_MOD_ALT;
+    if (flags & NSEventModifierFlagCommand) modifiers |= XUI_MOD_SUPER;
+    const xui_input_event key = {.type = XUI_INPUT_KEY_DOWN, .modifiers = modifiers,
+        .data.key = {code, event.isARepeat}};
+    return window.shortcutEvent(window.controlContext, &key, focused_edit(window));
+}
+
 xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
-    xui_lua_control_event control_event, void *context)
+    xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event, void *context)
 {
     if (!NSThread.isMainThread) return NULL;
     @autoreleasepool {
@@ -162,6 +234,7 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
 
         XUILuaWindow *host = [[XUILuaWindow alloc] init];
         host.controlEvent = control_event;
+        host.shortcutEvent = shortcut_event;
         host.controlContext = context;
         host.queue = [device newCommandQueue];
         host.renderer = xui_metal_create((__bridge void *)device);
@@ -229,7 +302,7 @@ bool xui_lua_host_step(xui_lua_host *host, int wait_ms, char *error, size_t capa
             NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny untilDate:deadline
                 inMode:NSDefaultRunLoopMode dequeue:YES];
             if (!event) break;
-            [app sendEvent:event];
+            if (!dispatch_shortcut(event, app)) [app sendEvent:event];
             deadline = NSDate.distantPast;
         }
         [app updateWindows];
@@ -246,6 +319,30 @@ void xui_lua_host_redraw(xui_lua_host *host)
 void xui_lua_host_sync_controls(xui_lua_host *host)
 {
     [native_window(host) syncControls];
+}
+
+bool xui_lua_host_focus_edit(xui_lua_host *host, xui_widget_id slot)
+{
+    XUILuaWindow *window = native_window(host);
+    NSView *control = [window.canvas viewWithTag:(NSInteger)slot];
+    if (!control || control.isHiddenOrHasHiddenAncestor || !xui_is_enabled(window.canvas.ui, slot)) return false;
+    if ([control isKindOfClass:NSTextField.class])
+        return [window.window makeFirstResponder:control];
+    if ([control isKindOfClass:XUILuaTextArea.class])
+        return [window.window makeFirstResponder:((XUILuaTextArea *)control).documentView];
+    return false;
+}
+
+xui_widget_id xui_lua_host_focused_edit(xui_lua_host *host)
+{
+    return focused_edit(native_window(host));
+}
+
+void xui_lua_host_focus_canvas(xui_lua_host *host)
+{
+    XUILuaWindow *window = native_window(host);
+    if (![window.window makeFirstResponder:window.canvas])
+        [window.window makeFirstResponder:nil];
 }
 
 bool xui_lua_host_attach_edit(xui_lua_host *host, xui_widget_id slot, const char *text, xui_edit_mode mode)
