@@ -24,9 +24,23 @@
 @implementation XUILuaSplitterView
 @end
 
+@interface XUILuaCanvas : XUIAppKitMetalView
+@property(nonatomic, assign) xui_lua_context_menu contextMenuEvent;
+@property(nonatomic, assign) void *contextMenuContext;
+@end
+
+@implementation XUILuaCanvas
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    if (self.contextMenuEvent)
+        self.contextMenuEvent(self.contextMenuContext, [self xuiPositionForEvent:event]);
+    return nil;
+}
+@end
+
 @interface XUILuaWindow : NSObject <NSWindowDelegate, MTKViewDelegate, NSTextFieldDelegate, NSTextViewDelegate>
 @property(nonatomic, strong) NSWindow *window;
-@property(nonatomic, strong) XUIAppKitMetalView *canvas;
+@property(nonatomic, strong) XUILuaCanvas *canvas;
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, assign) xui_metal_renderer *renderer;
 @property(nonatomic, assign) BOOL closed;
@@ -34,9 +48,11 @@
 @property(nonatomic, assign) xui_lua_shortcut_event shortcutEvent;
 @property(nonatomic, assign) xui_lua_layout_update layoutUpdate;
 @property(nonatomic, assign) void *controlContext;
+@property(nonatomic, assign) NSInteger popupSelection;
 - (void)syncControls;
 - (void)choiceChanged:(NSControl *)control;
 - (void)menuChoiceChanged:(NSMenuItem *)item;
+- (void)popupItemChosen:(NSMenuItem *)item;
 @end
 
 @implementation XUILuaWindow
@@ -109,6 +125,11 @@
     if (!popup.enabled) return;
     [popup selectItem:item];
     [self choiceChanged:popup];
+}
+
+- (void)popupItemChosen:(NSMenuItem *)item
+{
+    self.popupSelection = item.tag;
 }
 
 - (void)controlTextDidChange:(NSNotification *)notification
@@ -231,7 +252,7 @@ static bool dispatch_shortcut(NSEvent *event, NSApplication *app)
 
 xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
     xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event,
-    xui_lua_layout_update layout_update, void *context)
+    xui_lua_layout_update layout_update, xui_lua_context_menu context_menu, void *context)
 {
     if (!NSThread.isMainThread) return NULL;
     @autoreleasepool {
@@ -262,13 +283,15 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                 NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
             backing:NSBackingStoreBuffered defer:NO];
-        host.canvas = [[XUIAppKitMetalView alloc] initWithFrame:bounds device:device];
+        host.canvas = [[XUILuaCanvas alloc] initWithFrame:bounds device:device];
         if (!host.window || !host.canvas) return NULL;
         host.window.releasedWhenClosed = NO;
         host.window.title = caption;
         host.window.delegate = host;
         host.window.acceptsMouseMovedEvents = YES;
         host.canvas.ui = ui;
+        host.canvas.contextMenuEvent = context_menu;
+        host.canvas.contextMenuContext = context;
         host.canvas.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
         host.canvas.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         host.canvas.paused = YES;
@@ -295,6 +318,7 @@ void xui_lua_host_destroy(xui_lua_host *host)
             splitter.onDrag = nil;
         }
         window.canvas.delegate = nil;
+        window.canvas.contextMenuEvent = NULL;
         window.canvas.ui = NULL;
         window.window.delegate = nil;
         if (!window.closed) [window.window close];
@@ -575,5 +599,36 @@ bool xui_lua_host_write_clipboard(xui_lua_host *host, const char *text)
     (void)host;
     @autoreleasepool {
         return xui_appkit_write_clipboard([NSString stringWithUTF8String:text]);
+    }
+}
+
+xui_lua_host_result xui_lua_host_popup_menu(xui_lua_host *host, xui_point point,
+    const xui_lua_popup_item *items, size_t count, size_t *selected)
+{
+    @autoreleasepool {
+        XUILuaWindow *window = native_window(host);
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+        if (!menu) return XUI_HOST_ERROR;
+        menu.autoenablesItems = NO;
+        for (size_t i = 0; i < count; ++i) {
+            const xui_lua_popup_item *item = &items[i];
+            if (!item->label) {
+                [menu addItem:NSMenuItem.separatorItem];
+                continue;
+            }
+            NSString *title = [NSString stringWithUTF8String:item->label];
+            if (!title) return XUI_HOST_ERROR;
+            NSMenuItem *entry = [menu addItemWithTitle:title action:@selector(popupItemChosen:) keyEquivalent:@""];
+            entry.target = window;
+            entry.enabled = item->enabled;
+            entry.state = item->checked ? NSControlStateValueOn : NSControlStateValueOff;
+            entry.tag = (NSInteger)(i + 1);
+        }
+        window.popupSelection = 0;
+        const NSRect bounds = window.canvas.bounds;
+        [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(bounds) + point.x,
+            NSMinY(bounds) + point.y) inView:window.canvas];
+        *selected = (size_t)window.popupSelection;
+        return *selected ? XUI_HOST_OK : XUI_HOST_NO_RESULT;
     }
 }

@@ -317,6 +317,25 @@ Each parent can contain one splitter.
 `window:set_splitter_position(divider_id, position)` changes the requested
 first pane size. Read the current clamped size via `first:bounds()`.
 
+### Native popup menus
+
+A secondary click on the xui canvas queues
+`{type = 'context_menu', x = ..., y = ...}` with window-relative logical
+coordinates. Native child controls retain their own context menus.
+`window:popup_menu(items, x, y)` shows a native menu at the given logical
+point and waits on the UI thread until it closes. It returns the selected
+one-based item index, nil on dismissal, or nil and an error on setup failure.
+Each item is a string label, a table with `label` and optional booleans
+`enabled` and `checked`, or `false` for a separator. Separators count
+toward the returned index.
+
+```lua
+if event.type == 'context_menu' then
+    local index = window:popup_menu({'Copy', false, {label = 'Pinned', checked = true}},
+        event.x, event.y)
+end
+```
+
 On Windows, `mingw32-make embed XNET_ROOT=../core` separately builds libraries for
 embedding the native C chat example. A host using the same minilua can
 register `luaopen_xui_native_chat` in its main Lua state's

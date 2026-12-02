@@ -8,11 +8,12 @@ typedef void (*xui_lua_control_event)(void *context, xui_widget_id slot, bool su
 typedef bool (*xui_lua_shortcut_event)(void *context, const xui_input_event *key, xui_widget_id edit);
 typedef void (*xui_lua_layout_update)(void *context);
 typedef void (*xui_lua_splitter_drag)(void *context, xui_point point);
+typedef void (*xui_lua_context_menu)(void *context, xui_point point);
 
 /* The host borrows the UI until it is destroyed. All calls use the UI thread. */
 xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
     xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event,
-    xui_lua_layout_update layout_update, void *context);
+    xui_lua_layout_update layout_update, xui_lua_context_menu context_menu, void *context);
 void xui_lua_host_destroy(xui_lua_host *host);
 bool xui_lua_host_closed(const xui_lua_host *host);
 bool xui_lua_host_step(xui_lua_host *host, int wait_ms, char *error, size_t capacity);
@@ -34,6 +35,12 @@ bool xui_lua_host_get_choice(xui_lua_host *host, const xui_layout_control *contr
 bool xui_lua_host_set_choice(xui_lua_host *host, const xui_layout_control *control, int value);
 
 typedef enum { XUI_HOST_OK, XUI_HOST_NO_RESULT, XUI_HOST_ERROR } xui_lua_host_result;
+typedef struct {
+    const char *label; /* NULL represents a separator. */
+    bool enabled, checked;
+} xui_lua_popup_item;
+xui_lua_host_result xui_lua_host_popup_menu(xui_lua_host *host, xui_point point,
+    const xui_lua_popup_item *items, size_t count, size_t *selected);
 typedef enum { XUI_DIALOG_OPEN, XUI_DIALOG_SAVE, XUI_DIALOG_FOLDER } xui_lua_dialog_kind;
 typedef struct {
     const char *title;

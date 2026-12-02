@@ -5,6 +5,8 @@
 #include "win32.h"
 
 #include <commctrl.h>
+#include <windowsx.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +35,7 @@ struct xui_lua_host {
     xui_lua_control_event control_event;
     xui_lua_shortcut_event shortcut_event;
     xui_lua_layout_update layout_update;
+    xui_lua_context_menu context_menu;
     lua_win32_splitter *splitters;
     void *control_context;
 };
@@ -205,6 +208,14 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     if (xui_win32_input_message(window->input, hwnd, message, wparam, lparam, false,
         dispatch_input, window, &result)) return result;
     switch (message) {
+    case WM_CONTEXTMENU: {
+        if ((HWND)wparam != hwnd || lparam == -1) break;
+        POINT point = {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        const UINT dpi = GetDpiForWindow(hwnd);
+        if (dpi && ScreenToClient(hwnd, &point))
+            window->context_menu(window->control_context, (xui_point){point.x * 96.0f / dpi, point.y * 96.0f / dpi});
+        return 0;
+    }
     case WM_COMMAND: {
         const HWND control = (HWND)lparam;
         if (!control || GetParent(control) != hwnd) break;
@@ -303,7 +314,7 @@ static HWND create_window(xui_lua_host *window, int width, int height, const wch
 
 xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char *title,
     xui_lua_control_event control_event, xui_lua_shortcut_event shortcut_event,
-    xui_lua_layout_update layout_update, void *context)
+    xui_lua_layout_update layout_update, xui_lua_context_menu context_menu, void *context)
 {
     wchar_t *wide_title = xui_utf8_to_utf16_alloc(title, strlen(title));
     if (!wide_title) return NULL;
@@ -313,6 +324,7 @@ xui_lua_host *xui_lua_host_create(xui_ui *ui, int width, int height, const char 
     window->control_event = control_event;
     window->shortcut_event = shortcut_event;
     window->layout_update = layout_update;
+    window->context_menu = context_menu;
     window->control_context = context;
     window->input = xui_win32_input_create();
     /* DXGI sizes and child window positions must use the same physical pixels. */
@@ -583,4 +595,50 @@ bool xui_lua_host_write_clipboard(xui_lua_host *window, const char *text)
     const bool copied = xui_win32_write_clipboard(window->hwnd, wide);
     free(wide);
     return copied;
+}
+
+static bool append_popup_item(HMENU menu, const xui_lua_popup_item *item, UINT_PTR command)
+{
+    if (!item->label) return AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    wchar_t *label = xui_utf8_to_utf16_alloc(item->label, strlen(item->label));
+    if (!label) return false;
+    wchar_t *escaped = label;
+    if (wcschr(label, L'&')) {
+        escaped = malloc((wcslen(label) * 2 + 1) * sizeof(*escaped));
+        if (!escaped) { free(label); return false; }
+        wchar_t *out = escaped;
+        for (const wchar_t *p = label; *p; ++p) {
+            if (*p == L'&') *out++ = L'&';
+            *out++ = *p;
+        }
+        *out = 0;
+    }
+    const UINT options = (item->enabled ? MF_ENABLED : MF_GRAYED) |
+        (item->checked ? MF_CHECKED : MF_UNCHECKED);
+    const bool added = AppendMenuW(menu, options, command, escaped);
+    if (escaped != label) free(escaped);
+    free(label);
+    return added;
+}
+
+xui_lua_host_result xui_lua_host_popup_menu(xui_lua_host *window, xui_point point,
+    const xui_lua_popup_item *items, size_t count, size_t *selected)
+{
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
+    const UINT dpi = GetDpiForWindow(window->hwnd);
+    POINT anchor = {lroundf(point.x * dpi / 96.0f), lroundf(point.y * dpi / 96.0f)};
+    HMENU menu = dpi && ClientToScreen(window->hwnd, &anchor) ? CreatePopupMenu() : NULL;
+    xui_lua_host_result result = XUI_HOST_ERROR;
+    if (menu) {
+        size_t i = 0;
+        while (i < count && append_popup_item(menu, &items[i], i + 1)) ++i;
+        if (i == count) {
+            *selected = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                anchor.x, anchor.y, window->hwnd, NULL);
+            result = *selected ? XUI_HOST_OK : XUI_HOST_NO_RESULT;
+        }
+        DestroyMenu(menu);
+    }
+    leave_dpi_context(previous);
+    return result;
 }

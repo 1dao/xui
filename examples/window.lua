@@ -52,6 +52,9 @@ return {
             assert(window:set_shortcut('enter', {'primary'}, nil, 'editor'))
             assert(not window:set_shortcut('F1', {}, 'help', 'missing'))
             assert(not pcall(window.set_shortcut, window, 'enter', {'shift', 'shift'}, 'duplicate'))
+            assert(not pcall(window.popup_menu, window, {}, 10, 10))
+            assert(not pcall(window.popup_menu, window, {{label = 'Invalid', enabled = 'yes'}}, 10, 10))
+            assert(not pcall(window.popup_menu, window, {'Outside'}, -1, 10))
         end
         print('XUI_LUA_READY')
     end,

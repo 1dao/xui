@@ -23,7 +23,7 @@
 static const char window_type[] = "xui.window";
 static const char widget_type[] = "xui.widget";
 
-typedef enum { EVENT_WIDGET, EVENT_RESIZE, EVENT_CLOSE, EVENT_SHORTCUT } queued_event_kind;
+typedef enum { EVENT_WIDGET, EVENT_RESIZE, EVENT_CLOSE, EVENT_SHORTCUT, EVENT_CONTEXT_MENU } queued_event_kind;
 
 typedef struct lua_shortcut {
     struct lua_shortcut *next;
@@ -74,6 +74,7 @@ typedef struct {
 static void enqueue_control(void *context, xui_widget_id slot, bool submit);
 static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widget_id edit);
 static void layout_splitters(void *context);
+static void enqueue_context_menu(void *context, xui_point point);
 
 static int fail(lua_State *L, const char *message)
 {
@@ -143,7 +144,7 @@ static int open_window(lua_State *L)
     window->ui = xui_create((xui_color){20, 27, 39, 255});
     window->host = window->ui
         ? xui_lua_host_create(window->ui, (int)width, (int)height, title,
-            enqueue_control, enqueue_shortcut, layout_splitters, window) : NULL;
+            enqueue_control, enqueue_shortcut, layout_splitters, enqueue_context_menu, window) : NULL;
     if (!window->host) {
         cleanup(window);
         return fail(L, "Could not initialize the xui window and renderer");
@@ -191,6 +192,11 @@ static void queue_event(lua_window *window, queued_event_kind kind, const xui_la
 static void enqueue_event(void *context, const xui_layout_event *data)
 {
     queue_event(context, EVENT_WIDGET, data, (xui_rect){0});
+}
+
+static void enqueue_context_menu(void *context, xui_point point)
+{
+    queue_event(context, EVENT_CONTEXT_MENU, NULL, (xui_rect){.x = point.x, .y = point.y});
 }
 
 static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widget_id edit)
@@ -1062,11 +1068,73 @@ static int poll_event(lua_State *L)
             lua_setfield(L, -2, "id");
         }
         break;
+    case EVENT_CONTEXT_MENU:
+        lua_pushliteral(L, "context_menu");
+        lua_setfield(L, -2, "type");
+        lua_pushnumber(L, event->viewport.x);
+        lua_setfield(L, -2, "x");
+        lua_pushnumber(L, event->viewport.y);
+        lua_setfield(L, -2, "y");
+        break;
     }
     window->first = event->next;
     if (!window->first) window->last = NULL;
     --window->count;
     free(event);
+    return 1;
+}
+
+static bool menu_option(lua_State *L, int index, const char *key, bool fallback)
+{
+    raw_field(L, index, key);
+    luaL_argcheck(L, lua_isnil(L, -1) || lua_isboolean(L, -1), 2, key);
+    const bool result = lua_isnil(L, -1) ? fallback : lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return result;
+}
+
+static int popup_menu(lua_State *L)
+{
+    lua_window *window = get_window(L);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    const lua_Unsigned count = lua_rawlen(L, 2);
+    luaL_argcheck(L, count > 0 && count <= 256, 2, "expected 1 to 256 menu items");
+    const lua_Number x = luaL_checknumber(L, 3), y = luaL_checknumber(L, 4);
+    if (xui_lua_host_closed(window->host)) return fail(L, "The xui window is closed");
+    xui_rect viewport;
+    if (!xui_get_bounds(window->ui, XUI_ROOT, &viewport)) return fail(L, "The window has no bounds");
+    luaL_argcheck(L, x >= 0 && x <= viewport.width, 3, "outside window");
+    luaL_argcheck(L, y >= 0 && y <= viewport.height, 4, "outside window");
+
+    xui_lua_popup_item *items = lua_newuserdatauv(L, (size_t)count * sizeof(*items), 0);
+    for (lua_Unsigned i = 0; i < count; ++i) {
+        const int kind = lua_rawgeti(L, 2, (lua_Integer)i + 1);
+        xui_lua_popup_item item = {0};
+        if (kind == LUA_TTABLE) {
+            const int index = lua_gettop(L);
+            raw_field(L, index, "label");
+            luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, 2, "expected a menu item label");
+            item.label = c_string(L, -1);
+            lua_pop(L, 1);
+            item.enabled = menu_option(L, index, "enabled", true);
+            item.checked = menu_option(L, index, "checked", false);
+        } else if (kind == LUA_TSTRING) {
+            item.label = c_string(L, -1);
+            item.enabled = true;
+        } else {
+            luaL_argcheck(L, kind == LUA_TBOOLEAN && !lua_toboolean(L, -1), 2,
+                "expected a label, an item table, or false for a separator");
+        }
+        luaL_argcheck(L, !item.label || *item.label, 2, "expected a nonempty menu label");
+        items[i] = item;
+        lua_pop(L, 1);
+    }
+    size_t selected = 0;
+    const xui_lua_host_result result = xui_lua_host_popup_menu(window->host,
+        (xui_point){(float)x, (float)y}, items, (size_t)count, &selected);
+    if (result == XUI_HOST_ERROR) return fail(L, "Could not show the native menu");
+    if (result == XUI_HOST_OK) lua_pushinteger(L, (lua_Integer)selected);
+    else lua_pushnil(L);
     return 1;
 }
 
@@ -1303,6 +1371,7 @@ int luaopen_xui(lua_State *L)
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
         {"set_edit_text", set_edit_text}, {"set_shortcut", set_shortcut},
         {"attach_splitter", attach_splitter}, {"set_splitter_position", set_splitter_position},
+        {"popup_menu", popup_menu},
         {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
         {"open_file", window_open_file}, {"save_file", window_save_file}, {"select_folder", window_select_folder},
         {"get_clipboard", window_get_clipboard}, {"set_clipboard", window_set_clipboard},
