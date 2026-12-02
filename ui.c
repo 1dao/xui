@@ -299,6 +299,42 @@ void _xui_draw_focus(const xui_renderer *renderer, xui_rect bounds, xui_color co
     renderer->fill_rectangle(context, (xui_rect){bounds.x + bounds.width - 1, bounds.y, 1, bounds.height}, color);
 }
 
+void _xui_draw_rounded_focus(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color)
+{
+    if (bounds.width < 4 || bounds.height < 4) return;
+    radius = fminf(radius, fminf(bounds.width, bounds.height) / 2);
+    if (radius <= 1) {
+        _xui_draw_focus(renderer, bounds, color);
+        return;
+    }
+    void *context = renderer->context;
+    const float inner_radius = radius - 1;
+    /* Draw only the outline so transparent trees and row contents stay visible. */
+    for (float offset = 0; offset < radius; ) {
+        const float height = fminf(offset < 1 ? 1 : fmaxf(1, radius / 32), radius - offset);
+        const float distance = radius - offset - height / 2;
+        const float left = radius - sqrtf(radius * radius - distance * distance);
+        const float right = bounds.width - left;
+        const float top = bounds.y + offset, bottom = bounds.y + bounds.height - offset - height;
+        if (offset < 1) {
+            renderer->fill_rectangle(context, (xui_rect){bounds.x + left, top, right - left, height}, color);
+            renderer->fill_rectangle(context, (xui_rect){bounds.x + left, bottom, right - left, height}, color);
+        } else {
+            const float inner_left = radius - sqrtf(fmaxf(0, inner_radius * inner_radius - distance * distance));
+            renderer->fill_rectangle(context, (xui_rect){bounds.x + left, top, inner_left - left, height}, color);
+            renderer->fill_rectangle(context, (xui_rect){bounds.x + bounds.width - inner_left, top, inner_left - left, height}, color);
+            renderer->fill_rectangle(context, (xui_rect){bounds.x + left, bottom, inner_left - left, height}, color);
+            renderer->fill_rectangle(context, (xui_rect){bounds.x + bounds.width - inner_left, bottom, inner_left - left, height}, color);
+        }
+        offset += height;
+    }
+    const float side = bounds.height - 2 * radius;
+    if (side > 0) {
+        renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y + radius, 1, side}, color);
+        renderer->fill_rectangle(context, (xui_rect){bounds.x + bounds.width - 1, bounds.y + radius, 1, side}, color);
+    }
+}
+
 void _xui_fill_widget(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color)
 {
     if (radius > 0 && renderer->fill_rounded_rectangle) {

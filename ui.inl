@@ -98,6 +98,7 @@ xui_widget_id _xui_append_widget(xui_ui *ui, xui_widget_id parent, widget value)
 xui_rect _xui_intersect(xui_rect a, xui_rect b);
 bool _xui_widget_rect(const xui_ui *ui, xui_widget_id id, xui_rect *bounds, xui_rect *clip);
 void _xui_draw_focus(const xui_renderer *renderer, xui_rect bounds, xui_color color);
+void _xui_draw_rounded_focus(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color);
 void _xui_fill_widget(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color);
 
 /* The gutter is in logical coordinates. The thumb is empty without overflow. */

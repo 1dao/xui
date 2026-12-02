@@ -29,7 +29,8 @@ Read a UTF-8 JSON file in the application and pass its bytes to
 - `panel` accepts `children`, `color` and `radius`. `label` accepts
   `text`, `size`, `align` (`leading` or `center`) and `color`.
   `button` accepts `text` and `radius`. `tree` accepts `folders` and
-  `radius`. A `slot` reserves a rectangle for a control supplied by the
+  `radius`. In a selectable-text tree, the radius also applies to the
+  viewport focus outline. A `slot` reserves a rectangle for a control supplied by the
   host, such as a Win32 edit field. Fill in tree rows and `image` textures
   through the C API.
   Colors use `#RRGGBB` or `#RRGGBBAA`. A panel without a color is

@@ -687,8 +687,9 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
     const size_t first = tree_row_at(tree, style->row_height, clip.y - origin_y);
     const bool rounded_rows = value->corner_radius > 0 && renderer->fill_rounded_rectangle;
     const bool show_row_highlight = !value->focus_disabled || !geometry->hit;
+    const bool viewport_focus = geometry->hit && tree->keyboard == NONE;
     size_t focus_row = tree->keyboard;
-    if (rounded_rows && focus_row == NONE && tree->visible_count) {
+    if (rounded_rows && !viewport_focus && focus_row == NONE && tree->visible_count) {
         focus_row = tree->selected != NONE ? tree->selected : tree->visible[0];
     }
     text_mark selected_start, selected_end;
@@ -798,7 +799,12 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
     if (metrics.limit > 0) {
         renderer->fill_rectangle(context, metrics.thumb, style->indicator);
     }
-    if (id == ui->focused && tree->keyboard == NONE && !rounded_rows) _xui_draw_focus(renderer, clip, style->indicator);
+    if (id == ui->focused && (viewport_focus || (tree->keyboard == NONE && !rounded_rows))) {
+        if (viewport_focus && value->corner_radius > 0)
+            _xui_draw_rounded_focus(renderer, clip, value->corner_radius, _xui_control_outline(&ui->theme));
+        else
+            _xui_draw_focus(renderer, clip, style->indicator);
+    }
 }
 
 /* Tree hit testing and interaction */

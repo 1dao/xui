@@ -372,7 +372,10 @@ static void test_scrollbar(void)
     xui_destroy(ui);
 }
 
-typedef struct { unsigned ranges; } text_probe;
+typedef struct {
+    unsigned ranges;
+    bool focus_top, focus_corner, focus_interior;
+} text_probe;
 
 static bool hit_utf8(void *context, const char *text, float size, xui_rect bounds, xui_point point, size_t *offset)
 {
@@ -401,7 +404,19 @@ static bool range_utf8(void *context, const char *text, float size, xui_rect bou
 }
 
 static void selection_clip(void *context, xui_rect rect) { (void)context; (void)rect; }
-static void selection_fill(void *context, xui_rect rect, xui_color color) { (void)context; (void)rect; (void)color; }
+static bool covers(xui_rect rect, float x, float y)
+{
+    return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+static void selection_fill(void *context, xui_rect rect, xui_color color)
+{
+    if (color.r != 233 || color.g != 13 || color.b != 111) return;
+    text_probe *probe = context;
+    probe->focus_top |= covers(rect, 25, 4.5f);
+    probe->focus_corner |= covers(rect, 4.5f, 4.5f);
+    probe->focus_interior |= covers(rect, 25, 20);
+}
 static void selection_text(void *context, xui_rect rect, const char *text, float size, xui_color color,
     xui_text_alignment alignment)
 {
@@ -422,6 +437,10 @@ static void test_text_selection(void)
     text_probe probe = {0};
     const xui_text_geometry geometry = {&probe, hit_utf8, range_utf8};
     CHECK(tree != XUI_INVALID_WIDGET && xui_tree_set_text_geometry(ui, tree, &geometry));
+    CHECK(xui_set_corner_radius(ui, tree, 16));
+    xui_theme theme = xui_get_theme(ui);
+    theme.control.outline = (xui_color){233, 13, 111, 255};
+    CHECK(xui_set_theme(ui, &theme));
     CHECK(xui_tree_set_continued_rows(ui, tree, continued, 3));
     const xui_point first = {38, 12}, last = {48, 60};
     CHECK(primary_pointer(ui, XUI_INPUT_POINTER_DOWN, last) & XUI_INPUT_CAPTURE);
@@ -436,9 +455,9 @@ static void test_text_selection(void)
     char *selection = NULL;
     CHECK(xui_tree_read_selection(ui, tree, &selection));
     CHECK(selection && strcmp(selection, expected) == 0);
-    const xui_renderer renderer = {NULL, selection_clip, selection_fill, selection_text, NULL, NULL, NULL};
+    const xui_renderer renderer = {&probe, selection_clip, selection_fill, selection_text, NULL, NULL, NULL};
     xui_draw(ui, &renderer);
-    CHECK(probe.ranges == 3);
+    CHECK(probe.ranges == 3 && probe.focus_top && !probe.focus_corner && !probe.focus_interior);
 
     rows[2].label = "next update";
     CHECK(xui_set_tree_nodes(ui, tree, rows, 4, true));
