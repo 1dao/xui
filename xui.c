@@ -641,6 +641,26 @@ bool xui_window_set_frame_colors(xui_window *window, const xui_color *caption,
 #endif
 }
 
+bool xui_window_set_title_bar(xui_window *window, const xui_window_title_bar *title_bar)
+{
+#ifdef _WIN32
+    if (xui_window_closed(window) || !title_bar) return false;
+    const xui_ui *ui = window->ui;
+    const xui_widget_id drag = title_bar->drag;
+    const xui_widget_id buttons[] = {title_bar->minimize, title_bar->maximize, title_bar->close};
+    if (drag == XUI_ROOT || drag >= ui->count || ui->widgets[drag].kind != PANEL) return false;
+    for (size_t i = 0; i < sizeof(buttons) / sizeof(*buttons); ++i) {
+        if (buttons[i] >= ui->count || ui->widgets[buttons[i]].kind != BUTTON ||
+            ui->widgets[buttons[i]].click) return false;
+        for (size_t j = 0; j < i; ++j) if (buttons[i] == buttons[j]) return false;
+    }
+    return _xui_window_host_set_title_bar(window->host, title_bar);
+#else
+    (void)window; (void)title_bar;
+    return false;
+#endif
+}
+
 unsigned xui_window_primary_modifier(void)
 {
 #ifdef _WIN32

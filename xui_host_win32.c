@@ -37,6 +37,7 @@ struct xui_window_host {
     xui_window_shortcut_event shortcut_event;
     xui_window_layout_update layout_update;
     xui_window_context_menu context_menu;
+    xui_window_title_bar title_bar;
     window_win32_splitter *splitters;
     void *control_context;
 };
@@ -202,6 +203,15 @@ static void resize_layout(xui_window_host *window)
     if (previous_font) DeleteObject(previous_font);
 }
 
+static void update_title_bar(xui_window_host *window)
+{
+    if (window->title_bar.drag == XUI_ROOT || IsIconic(window->hwnd)) return;
+    const xui_widget_id button = window->title_bar.maximize;
+    const char *glyph = IsZoomed(window->hwnd) ? "❐" : "□";
+    const char *current = xui_get_text(window->ui, button);
+    if (!current || strcmp(current, glyph) != 0) xui_set_text(window->ui, button, glyph);
+}
+
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_NCCREATE) {
@@ -225,6 +235,20 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     if (xui_win32_input_message(window->input, hwnd, message, wparam, lparam, false,
         dispatch_input, window, &result)) return result;
     switch (message) {
+    case WM_NCCALCSIZE:
+        if (window->title_bar.drag == XUI_ROOT) break;
+        if (IsZoomed(hwnd)) {
+            RECT *area = wparam ? &((NCCALCSIZE_PARAMS *)lparam)->rgrc[0] : (RECT *)lparam;
+            MONITORINFO monitor = {.cbSize = sizeof(monitor)};
+            if (GetMonitorInfoW(MonitorFromRect(area, MONITOR_DEFAULTTONEAREST), &monitor)) *area = monitor.rcWork;
+        }
+        return 0;
+    case WM_NCHITTEST: {
+        if (window->title_bar.drag == XUI_ROOT) break;
+        xui_rect drag = {0};
+        xui_get_visible_bounds(window->ui, window->title_bar.drag, &drag);
+        return xui_win32_frame_hit_test(hwnd, lparam, 6, drag, NULL, 0);
+    }
     case WM_DRAWITEM:
         if (xui_win32_paint_combo_item((const DRAWITEMSTRUCT *)lparam)) return TRUE;
         break;
@@ -269,6 +293,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         break;
     case WM_SIZE:
         resize_layout(window);
+        update_title_bar(window);
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     case WM_DPICHANGED: {
@@ -315,6 +340,7 @@ static HWND create_window(xui_window_host *window, int width, int height, const 
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         window_class, &window->instance)) return NULL;
     WNDCLASSW info = {0};
+    info.style = CS_DBLCLKS;
     info.hInstance = window->instance;
     info.lpszClassName = window_class;
     info.lpfnWndProc = window_proc;
@@ -364,6 +390,44 @@ xui_window_host *_xui_window_host_create(xui_ui *ui, int width, int height, cons
 }
 
 bool _xui_window_host_closed(const xui_window_host *window) { return !window || !window->hwnd; }
+
+static void minimize_window(void *context)
+{
+    xui_window_host *window = context;
+    PostMessageW(window->hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+}
+
+static void toggle_maximized(void *context)
+{
+    xui_window_host *window = context;
+    PostMessageW(window->hwnd, WM_SYSCOMMAND, IsZoomed(window->hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
+}
+
+static void close_window(void *context)
+{
+    xui_window_host *window = context;
+    PostMessageW(window->hwnd, WM_SYSCOMMAND, SC_CLOSE, 0);
+}
+
+bool _xui_window_host_set_title_bar(xui_window_host *window, const xui_window_title_bar *title_bar)
+{
+    if (window->title_bar.drag != XUI_ROOT) return false;
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
+    window->title_bar = *title_bar;
+    const bool changed = SetWindowPos(window->hwnd, NULL, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != FALSE;
+    if (changed) {
+        xui_set_button_callback(window->ui, title_bar->minimize, minimize_window, window);
+        xui_set_button_callback(window->ui, title_bar->maximize, toggle_maximized, window);
+        xui_set_button_callback(window->ui, title_bar->close, close_window, window);
+        update_title_bar(window);
+        InvalidateRect(window->hwnd, NULL, FALSE);
+    } else {
+        window->title_bar = (xui_window_title_bar){0};
+    }
+    leave_dpi_context(previous);
+    return changed;
+}
 
 xui_text_layout _xui_window_host_text_layout(xui_window_host *window)
 {

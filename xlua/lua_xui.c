@@ -1151,6 +1151,25 @@ static int window_set_frame_colors(lua_State *L)
     return 1;
 }
 
+static int window_set_title_bar(lua_State *L)
+{
+    xui_window *window = get_window(L);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    static const char *const names[] = {"drag", "minimize", "maximize", "close"};
+    xui_widget_id ids[4];
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        raw_field(L, 2, names[i]);
+        luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, 2, "expected a widget ID for each title bar field");
+        ids[i] = xui_window_find(window, c_string(L, -1));
+        lua_pop(L, 1);
+    }
+    const xui_window_title_bar bar = {ids[0], ids[1], ids[2], ids[3]};
+    if (!xui_window_set_title_bar(window, &bar))
+        return fail(L, "Could not install the Win32 title bar");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int close_window(lua_State *L)
 {
     xui_window **handle = window_handle(L);
@@ -1173,6 +1192,7 @@ int luaopen_xui(lua_State *L)
         {"popup_menu", popup_menu}, {"popup_menu_at", popup_menu_at},
         {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
         {"set_frame_colors", window_set_frame_colors},
+        {"set_title_bar", window_set_title_bar},
         {"open_file", window_open_file}, {"save_file", window_save_file}, {"select_folder", window_select_folder},
         {"get_clipboard", window_get_clipboard}, {"set_clipboard", window_set_clipboard},
         {NULL, NULL},

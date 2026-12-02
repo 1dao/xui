@@ -20,6 +20,7 @@ bool _xui_window_host_step(xui_window_host *host, int wait_ms, char *error, size
 void _xui_window_host_redraw(xui_window_host *host);
 #ifdef _WIN32
 void _xui_window_host_update_theme(xui_window_host *host);
+bool _xui_window_host_set_title_bar(xui_window_host *host, const xui_window_title_bar *title_bar);
 bool _xui_window_host_set_frame_colors(xui_window_host *host, const xui_color *caption,
     const xui_color *text, const xui_color *border);
 #endif

@@ -111,6 +111,12 @@ bool xui_window_set_theme(xui_window *window, const xui_theme *theme);
 /* Windows 11 native frame colors. Alpha is ignored. Pass NULL for a system
  * default. Returns false when unavailable or any attribute fails. */
 bool xui_window_set_frame_colors(xui_window *window, const xui_color *caption, const xui_color *text, const xui_color *border);
+typedef struct {
+    xui_widget_id drag, minimize, maximize, close;
+} xui_window_title_bar;
+/* Opt in once on Win32 after loading the layout. Use an empty drag panel and
+ * three distinct buttons reserved for the window commands. */
+bool xui_window_set_title_bar(xui_window *window, const xui_window_title_bar *title_bar);
 
 unsigned xui_window_primary_modifier(void);
 /* XUI_INVALID_WIDGET gives window scope. A NULL action removes the binding. */

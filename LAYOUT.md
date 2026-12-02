@@ -202,6 +202,13 @@ Omitted fields restore the corresponding system colors, and
 `window:set_frame_colors(nil)` restores all three. Alpha is ignored. If the
 platform cannot apply frame colors, the method returns nil and an error string.
 
+On Win32, call `window:set_title_bar{drag = "title_drag", minimize = "minimize",
+maximize = "maximize", close = "close"}` after loading a layout to draw a
+single title bar in the client area. The drag ID names an empty panel and the
+other IDs name distinct buttons without `on_click` bindings. xui wires the
+window commands, paints the maximize or restore label, and keeps the drag
+region and resize edges active. Without this call the system title bar remains.
+
 ### File dialogs and clipboard
 
 `window:open_file(options)`, `window:save_file(options)`, and
