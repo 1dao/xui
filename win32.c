@@ -1244,7 +1244,7 @@ wchar_t *xui_win32_read_control_text(HWND control)
 typedef struct {
     const xui_win32_form *form;
     const xui_win32_form_style *style;
-    HFONT font;
+    HFONT font, label_font;
     HBRUSH brush;
     bool ready;
 } form_window;
@@ -1265,6 +1265,58 @@ static HWND form_add_control(HWND window, HINSTANCE instance, HFONT font, UINT d
     return child;
 }
 
+static HFONT form_create_font(UINT dpi, const wchar_t *family)
+{
+    return CreateFontW(-MulDiv(14, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, family);
+}
+
+static int form_label_width(HWND window, const xui_win32_form *form, HFONT font, UINT dpi)
+{
+    int width = 120;
+    HDC dc = GetDC(window);
+    if (!dc) return width;
+    HGDIOBJ previous = SelectObject(dc, font);
+    for (size_t i = 0; i < form->field_count; ++i) {
+        const wchar_t *label = form->fields[i].label;
+        SIZE size;
+        if (GetTextExtentPoint32W(dc, label, (int)wcslen(label), &size)) {
+            const int logical = MulDiv(size.cx, 96, dpi) + 2;
+            if (logical > width) width = logical;
+        }
+    }
+    if (previous) SelectObject(dc, previous);
+    ReleaseDC(window, dc);
+    return width;
+}
+
+static HWND form_add_dropdown(HWND window, HINSTANCE instance, HFONT font, UINT dpi,
+    const xui_win32_form_field *field, int id, int x, int y)
+{
+    HWND combo = form_add_control(window, instance, font, dpi, L"COMBOBOX", L"",
+        WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_HASSTRINGS, id, x, y, 348, field->height * 6);
+    if (!combo) return NULL;
+    LRESULT selected = 0;
+    for (size_t i = 0; i < field->option_count; ++i) {
+        const xui_win32_form_option *option = &field->options[i];
+        LRESULT index = SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)option->label);
+        if (index < 0) return NULL;
+        if (field->value && wcscmp(field->value, option->value) == 0) selected = index;
+    }
+    SendMessageW(combo, CB_SETITEMHEIGHT, (WPARAM)-1, MulDiv(field->height - 6, dpi, 96));
+    SendMessageW(combo, CB_SETCURSEL, selected, 0);
+    return combo;
+}
+
+wchar_t *xui_win32_form_read_value(const xui_win32_form_field *field)
+{
+    if (!field || !field->control) return NULL;
+    if (!field->options) return xui_win32_read_control_text(field->control);
+    LRESULT selected = SendMessageW(field->control, CB_GETCURSEL, 0, 0);
+    if (selected < 0 || (size_t)selected >= field->option_count) return NULL;
+    return _wcsdup(field->options[selected].value);
+}
+
 bool xui_win32_set_frame_colors(HWND window, const xui_color *caption, const xui_color *text, const xui_color *border)
 {
     const COLORREF caption_color = caption ? xui_win32_color(*caption) : DWMWA_COLOR_DEFAULT;
@@ -1283,16 +1335,28 @@ static INT_PTR form_initialize(HWND window, form_window *state)
     SetWindowTextW(window, form->title);
     xui_win32_set_frame_colors(window, &style->background, &style->heading, &style->outline);
     const UINT dpi = GetDpiForWindow(window);
-    state->font = CreateFontW(-MulDiv(14, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    state->font = form_create_font(dpi, L"Segoe UI");
+    state->label_font = form_create_font(dpi, L"Noto Sans SC");
     const HINSTANCE instance = GetModuleHandleW(NULL);
     const HFONT font = state->font ? state->font : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    const HFONT label_font = state->label_font ? state->label_font : font;
+    const int label_width = form_label_width(window, form, label_font, dpi);
+    const int extra_width = label_width - 120;
     int y = 14;
     bool read_only = true;
     for (size_t i = 0; i < form->field_count; ++i) {
         xui_win32_form_field *field = &form->fields[i];
-        if (!form_add_control(window, instance, font, dpi, L"STATIC", field->label, SS_CENTERIMAGE, 0, 14, y, 120, 27))
+        if (!form_add_control(window, instance, label_font, dpi, L"STATIC", field->label,
+                SS_CENTERIMAGE | SS_NOPREFIX, 0, 14, y, label_width, 27))
             return form_fail(window);
+        if (field->options) {
+            field->control = form_add_dropdown(window, instance, label_font, dpi, field, 100 + (int)i,
+                136 + extra_width, y);
+            if (!field->control) return form_fail(window);
+            read_only = false;
+            y += field->height + 8;
+            continue;
+        }
         const wchar_t *value = field->value ? field->value : L"";
         wchar_t *multiline = NULL;
         if (field->style & ES_MULTILINE) {
@@ -1304,7 +1368,7 @@ static INT_PTR form_initialize(HWND window, form_window *state)
         if (!locked) read_only = false;
         const xui_win32_edit_spec spec = {field->label, value, NULL, WS_VISIBLE | field->style,
             100u + (UINT)i, locked ? 0u : 16384u, &style->edit_frame};
-        const RECT bounds = {MulDiv(136, dpi, 96), MulDiv(y, dpi, 96), MulDiv(484, dpi, 96),
+        const RECT bounds = {MulDiv(136 + extra_width, dpi, 96), MulDiv(y, dpi, 96), MulDiv(484 + extra_width, dpi, 96),
             MulDiv(y + field->height, dpi, 96)};
         field->control = xui_win32_edit_create(window, instance, bounds, &spec);
         free(multiline);
@@ -1313,17 +1377,17 @@ static INT_PTR form_initialize(HWND window, form_window *state)
         y += field->height + 8;
     }
     const DWORD button = WS_TABSTOP | BS_OWNERDRAW;
-    if (form->alternate && !form_add_control(window, instance, font, dpi, L"BUTTON", form->alternate, button,
+    if (form->alternate && !form_add_control(window, instance, label_font, dpi, L"BUTTON", form->alternate, button,
             IDRETRY, 14, y, 110, 28)) return form_fail(window);
-    if (form->apply && !form_add_control(window, instance, font, dpi, L"BUTTON", form->apply, button,
+    if (form->apply && !form_add_control(window, instance, label_font, dpi, L"BUTTON", form->apply, button,
             IDYES, 136, y, 120, 28)) return form_fail(window);
-    const HWND accept = form_add_control(window, instance, font, dpi, L"BUTTON", form->accept ? form->accept : L"OK",
-        button, IDOK, read_only ? 402 : 310, y, 82, 28);
-    if (!accept || (!read_only && !form_add_control(window, instance, font, dpi, L"BUTTON",
-            form->cancel ? form->cancel : L"Cancel", button, IDCANCEL, 402, y, 82, 28))) return form_fail(window);
+    const HWND accept = form_add_control(window, instance, label_font, dpi, L"BUTTON", form->accept ? form->accept : L"OK",
+        button, IDOK, (read_only ? 402 : 310) + extra_width, y, 82, 28);
+    if (!accept || (!read_only && !form_add_control(window, instance, label_font, dpi, L"BUTTON",
+            form->cancel ? form->cancel : L"Cancel", button, IDCANCEL, 402 + extra_width, y, 82, 28))) return form_fail(window);
     SendMessageW(window, DM_SETDEFID, IDOK, 0);
 
-    RECT bounds = {0, 0, MulDiv(498, dpi, 96), MulDiv(y + 42, dpi, 96)}, parent = {0};
+    RECT bounds = {0, 0, MulDiv(498 + extra_width, dpi, 96), MulDiv(y + 42, dpi, 96)}, parent = {0};
     AdjustWindowRectExForDpi(&bounds, GetWindowLongW(window, GWL_STYLE), FALSE,
         GetWindowLongW(window, GWL_EXSTYLE), dpi);
     if (!GetWindowRect(GetParent(window), &parent)) SystemParametersInfoW(SPI_GETWORKAREA, 0, &parent, 0);
@@ -1354,7 +1418,8 @@ static INT_PTR form_command(HWND window, const form_window *state, WPARAM wparam
 {
     if (!state->ready) return FALSE;
     const xui_win32_form *form = state->form;
-    if (HIWORD(wparam) == EN_CHANGE && form->preview) {
+    if ((HIWORD(wparam) == EN_CHANGE || (HIWORD(wparam) == CBN_SELCHANGE && LOWORD(wparam) >= 100))
+        && form->preview) {
         form->preview(form->context, window, false);
         return TRUE;
     }
@@ -1370,8 +1435,8 @@ static INT_PTR form_command(HWND window, const form_window *state, WPARAM wparam
         } else {
             for (size_t i = 0; i < form->field_count; ++i) {
                 xui_win32_form_field *field = &form->fields[i];
-                if (field->style & ES_READONLY) continue;
-                field->result = xui_win32_read_control_text(field->control);
+                if (!field->options && (field->style & ES_READONLY)) continue;
+                field->result = xui_win32_form_read_value(field);
                 if (!field->result) return form_fail(window);
             }
         }
@@ -1415,10 +1480,15 @@ INT_PTR xui_win32_form_show(HWND parent, const xui_win32_form *form, const xui_w
         if (!field->label || !*field->label || field->height <= 0 || field->height > SHRT_MAX - height - 8)
             valid = false;
         else height += field->height + 8;
+        if (field->options) {
+            if (!field->option_count || field->height <= 6) valid = false;
+            for (size_t j = 0; j < field->option_count; ++j)
+                if (!field->options[j].label || !field->options[j].value) valid = false;
+        }
     }
     if (!valid) return -1;
 
-    form_window state = {form, style, NULL, CreateSolidBrush(xui_win32_color(style->background)), false};
+    form_window state = {.form = form, .style = style, .brush = CreateSolidBrush(xui_win32_color(style->background))};
     if (!state.brush) return -1;
     struct form_dialog_template {
         DLGTEMPLATE dialog;
@@ -1443,6 +1513,7 @@ INT_PTR xui_win32_form_show(HWND parent, const xui_win32_form *form, const xui_w
         }
     }
     if (state.font) DeleteObject(state.font);
+    if (state.label_font) DeleteObject(state.label_font);
     DeleteObject(state.brush);
     return result;
 }

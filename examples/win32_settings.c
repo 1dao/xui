@@ -323,7 +323,9 @@ bool xui_win32_edit_palette(HWND owner, codua_chat_theme theme, const wchar_t *k
         state.defaults.values[i] = (color.r << 16) | (color.g << 8) | color.b;
         DWORD value = overrides->values[i] <= 0xffffff ? overrides->values[i] : state.defaults.values[i];
         swprintf(initial[i], 8, L"#%06lX", (unsigned long)value);
-        state.fields[i] = (xui_win32_form_field){palette_fields[i].label, initial[i], ES_AUTOHSCROLL, 27, NULL, NULL};
+        state.fields[i] = (xui_win32_form_field){
+            .label = palette_fields[i].label, .value = initial[i], .style = ES_AUTOHSCROLL, .height = 27,
+        };
     }
     xui_win32_form form = {.title = L"编辑当前配色（留空使用默认）", .fields = state.fields,
         .field_count = XUI_WIN32_PALETTE_FIELDS, .accept = L"保存", .cancel = L"取消",

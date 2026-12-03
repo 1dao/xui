@@ -122,7 +122,7 @@ static void show_models(xui_win32_inspector *inspector, xui_win32_settings_reply
 
 static xui_win32_form_field form_field(const wchar_t *label, const wchar_t *value, DWORD style, int height)
 {
-    return (xui_win32_form_field){label, value, style, height, NULL, NULL};
+    return (xui_win32_form_field){.label = label, .value = value, .style = style, .height = height};
 }
 
 static xui_win32_form settings_form(const wchar_t *title, xui_win32_form_field *fields, size_t count)

@@ -199,11 +199,20 @@ typedef struct {
 
 typedef struct {
     const wchar_t *label, *value;
+} xui_win32_form_option;
+
+typedef struct {
+    const wchar_t *label, *value;
     DWORD style;
     int height; /* Logical pixels at 96 DPI. */
     HWND control; /* Borrowed during callbacks, cleared on return. */
     wchar_t *result; /* Caller frees when set. */
+    const xui_win32_form_option *options; /* When supplied, use a drop-down list. */
+    size_t option_count;
 } xui_win32_form_field;
+
+/* Read an editable field during a form callback. Free the returned value. */
+wchar_t *xui_win32_form_read_value(const xui_win32_form_field *field);
 
 typedef void (*xui_win32_form_accessory_fn)(void *context, WORD button);
 typedef bool (*xui_win32_form_preview_fn)(void *context, HWND dialog, bool saving);

@@ -158,7 +158,7 @@ static bool settings_equal(xui_win32_settings_reply left, xui_win32_settings_rep
 
 static xui_win32_form_field form_field(const wchar_t *label, const wchar_t *value, DWORD style, int height)
 {
-    return (xui_win32_form_field){label, value, style, height, NULL, NULL};
+    return (xui_win32_form_field){.label = label, .value = value, .style = style, .height = height};
 }
 
 static xui_win32_form settings_dialog(const wchar_t *title, xui_win32_form_field *fields, size_t count)
@@ -315,10 +315,13 @@ static void CALLBACK answer_native_form(HWND owner, UINT message, UINT_PTR id, D
     KillTimer(owner, id);
     const HWND edit = xui_win32_edit_find(dialog, L"Editable");
     const HWND read_only = xui_win32_edit_find(dialog, L"Read-only");
+    const HWND combo = GetDlgItem(dialog, 102);
     wchar_t value[32] = {0};
     if (read_only) GetWindowTextW(read_only, value, (int)(COUNT(value)));
     const bool valid = edit && (GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD) &&
-        wcscmp(value, L"第一行\r\n第二行") == 0 && SetWindowTextW(edit, L"更新");
+        wcscmp(value, L"第一行\r\n第二行") == 0 && SetWindowTextW(edit, L"更新") &&
+        combo && SendMessageW(combo, CB_GETCURSEL, 0, 0) == 1 &&
+        SendMessageW(combo, CB_SETCURSEL, 0, 0) == 0;
     SendMessageW(dialog, WM_COMMAND, valid ? IDOK : IDCANCEL, 0);
 }
 
@@ -512,9 +515,11 @@ done:
 static bool verify_native_form(test_run *tests)
 {
     xui_win32_demo_state *demo = tests->state;
+    const xui_win32_form_option protocols[] = {{L"自动识别", L""}, {L"OpenAI", L"openai"}};
     xui_win32_form_field fields[] = {
         form_field(L"Editable", L"初始", ES_PASSWORD | ES_AUTOHSCROLL, 27),
         form_field(L"Read-only", L"第一行\n第二行", ES_READONLY | ES_MULTILINE, 55),
+        {.label = L"协议", .value = L"openai", .height = 27, .options = protocols, .option_count = COUNT(protocols)},
     };
     const xui_win32_form form = settings_dialog(L"xui form self-test", fields, COUNT(fields));
     const xui_win32_form_style style = xui_win32_settings_form_style(codua_chat_colors(CODUA_THEME_LIGHT));
@@ -524,9 +529,11 @@ static bool verify_native_form(test_run *tests)
     KillTimer(demo->host.window, timer);
     keep(tests, fields[0].result, free);
     keep(tests, fields[1].result, free);
+    keep(tests, fields[2].result, free);
     VERIFY(result == IDOK && fields[0].result && wcscmp(fields[0].result, L"更新") == 0 &&
-        !fields[1].result && !fields[0].control && !fields[1].control,
-        "A native form must return editable Unicode text and release its control handles");
+        !fields[1].result && fields[2].result && !*fields[2].result &&
+        !fields[0].control && !fields[1].control && !fields[2].control,
+        "A native form must return editable text and dropdown values and release its control handles");
     return true;
 }
 
