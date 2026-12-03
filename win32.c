@@ -1428,8 +1428,13 @@ INT_PTR xui_win32_form_show(HWND parent, const xui_win32_form *form, const xui_w
     layout.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
     layout.dialog.cx = 315;
     layout.dialog.cy = (short)(height / 2 + 10);
+    /* Create the dialog and its controls at the monitor's DPI, including when
+     * the caller dispatches events from a DPI-unaware thread context. */
+    const DPI_AWARENESS_CONTEXT previous =
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const INT_PTR result = DialogBoxIndirectParamW(GetModuleHandleW(NULL), &layout.dialog, parent, form_message,
         (LPARAM)&state);
+    if (previous) SetThreadDpiAwarenessContext(previous);
     for (size_t i = 0; i < form->field_count; ++i) {
         form->fields[i].control = NULL;
         if (result != IDOK) {
