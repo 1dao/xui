@@ -259,6 +259,32 @@ int main(void)
     }
     CHECK(drew_keyword);
     ID3D11DeviceContext_Unmap(gpu, (ID3D11Resource *)staging, 0);
+
+    const xui_tree_node table[] = {{"head", "A\tB", 0, false}, {"body", "1\t2", 0, false}};
+    const xui_text_span header_bold = {0, 3};
+    const xui_text_style table_styles[] = {
+        {.table_columns = 2, .table_border = {40, 90, 120, 255}, .background = {239, 247, 244, 255},
+            .bold = &header_bold, .bold_count = 1},
+        {.table_columns = 2, .table_border = {40, 90, 120, 255}},
+    };
+    CHECK(xui_set_tree_styled_nodes(ui, transcript, table, 2, table_styles, false, false));
+    OK(xui_d3d11_bind_target(renderer, surface, 96));
+    OK(xui_d3d11_draw(renderer, ui));
+    xui_d3d11_unbind_target(renderer);
+    ID3D11DeviceContext_CopyResource(gpu, (ID3D11Resource *)staging, (ID3D11Resource *)target);
+    OK(ID3D11DeviceContext_Map(gpu, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &mapped));
+    base = mapped.pData;
+    const uint8_t *header = base + 4 * mapped.RowPitch + 27 * 4;
+    CHECK(header[0] == 244 && header[1] == 247 && header[2] == 239);
+    bool aligned_divider = false;
+    for (size_t x = 30; x < 48; ++x) {
+        const uint8_t *upper = base + 4 * mapped.RowPitch + x * 4;
+        const uint8_t *lower = base + 35 * mapped.RowPitch + x * 4;
+        if (upper[0] == 120 && upper[1] == 90 && upper[2] == 40 && memcmp(upper, lower, 3) == 0)
+            aligned_divider = true;
+    }
+    CHECK(aligned_divider);
+    ID3D11DeviceContext_Unmap(gpu, (ID3D11Resource *)staging, 0);
     xui_destroy(ui);
 
     /* Exercise building and applying a fallback even if Noto Sans SC is absent. */

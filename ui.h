@@ -98,6 +98,8 @@ typedef struct {
     xui_color foreground, background, caption;
     const struct xui_text_color_span *colors;
     size_t color_count;
+    unsigned table_columns; /* Tab-separated cells with equal column widths. */
+    xui_color table_border;
 } xui_text_style;
 
 typedef struct xui_text_color_span {

@@ -297,8 +297,8 @@ static bool read_theme_color(lua_State *L, xui_color *color);
 
 static void read_rich_colors(lua_State *L, xui_text_style *style, int keep, int row, lua_Integer key, int arg)
 {
-    const char *const fields[] = {"foreground", "background", "caption"};
-    xui_color *const colors[] = {&style->foreground, &style->background, &style->caption};
+    const char *const fields[] = {"foreground", "background", "caption", "table_border"};
+    xui_color *const colors[] = {&style->foreground, &style->background, &style->caption, &style->table_border};
     for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
         raw_field(L, row, fields[i]);
         if (!lua_isnil(L, -1))
@@ -381,6 +381,11 @@ static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Int
             style->bold_count = count;
         }
     }
+    lua_pop(L, 1);
+    raw_field(L, row, "table_columns");
+    const lua_Integer columns = luaL_optinteger(L, -1, 0);
+    luaL_argcheck(L, columns >= 0 && columns <= 128, arg, "invalid table column count");
+    style->table_columns = (unsigned)columns;
     lua_pop(L, 1);
     read_rich_colors(L, style, keep, row, key, arg);
 }
