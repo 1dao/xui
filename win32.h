@@ -30,6 +30,8 @@ bool xui_win32_input_message(xui_win32_input *input, HWND window, UINT message, 
                              bool preserve_pointer_focus, xui_win32_input_sink sink, void *context, LRESULT *result);
 
 typedef bool (*xui_win32_message_filter)(void *context, const MSG *message);
+/* Enable only when the application owns message dispatch on this thread. */
+void xui_win32_enable_thread_message_pump(void);
 /* Dispatch a bounded batch for the window, its children, and an optional native popup
  * on the owning thread. Owned top-level popups are not children of the window. */
 void xui_win32_step_messages(HWND window, HWND popup, xui_win32_message_filter filter, void *context);
