@@ -622,6 +622,8 @@ typedef struct {
     size_t count;
     xui_win32_popup_menu_style style;
     UINT dpi;
+    HFONT font;
+    bool marks;
 } popup_menu;
 
 static const xui_win32_popup_menu_item *popup_menu_find(const popup_menu *menu, ULONG_PTR data)
@@ -650,6 +652,7 @@ static void paint_popup_menu_item(const popup_menu *menu, const DRAWITEMSTRUCT *
                                   const xui_win32_popup_menu_item *item)
 {
     const int saved = SaveDC(draw->hDC);
+    const HGDIOBJ previous = menu->font ? SelectObject(draw->hDC, menu->font) : NULL;
     const xui_win32_popup_menu_style style = menu->style;
     const xui_color background = style.frame.background;
     xui_win32_paint_rect(draw->hDC, draw->rcItem, background, background);
@@ -660,8 +663,8 @@ static void paint_popup_menu_item(const popup_menu *menu, const DRAWITEMSTRUCT *
         xui_win32_paint_rounded_rect(draw->hDC, highlight, MulDiv(12, menu->dpi, 96), fill, fill);
     }
     RECT label = draw->rcItem;
-    label.left += MulDiv(22, menu->dpi, 96);
-    label.right -= MulDiv(12, menu->dpi, 96);
+    label.left += MulDiv(menu->marks ? 30 : 14, menu->dpi, 96);
+    label.right -= MulDiv(14, menu->dpi, 96);
     xui_color ink = style.text;
     if (item->disabled) {
         ink.r = (ink.r + background.r) / 2;
@@ -670,11 +673,12 @@ static void paint_popup_menu_item(const popup_menu *menu, const DRAWITEMSTRUCT *
     }
     if (draw->itemState & ODS_CHECKED) {
         RECT mark = draw->rcItem;
-        mark.left += MulDiv(5, menu->dpi, 96);
+        mark.left += MulDiv(12, menu->dpi, 96);
         mark.right = label.left;
         xui_win32_paint_control_text(draw->hDC, menu->font_source, mark, L"\u2713", 1, ink, DT_LEFT);
     }
     xui_win32_paint_control_text(draw->hDC, menu->font_source, label, item->label, -1, ink, DT_LEFT);
+    if (previous) SelectObject(draw->hDC, previous);
     if (saved) RestoreDC(draw->hDC, saved);
 }
 
@@ -683,14 +687,13 @@ static SIZE popup_item_size(HWND owner, const popup_menu *menu, const xui_win32_
     SIZE text = {0};
     HDC dc = GetDC(owner);
     if (dc) {
-        const HFONT font = GetWindowFont(menu->font_source);
-        const HGDIOBJ previous = font ? SelectObject(dc, font) : NULL;
+        const HGDIOBJ previous = menu->font ? SelectObject(dc, menu->font) : NULL;
         GetTextExtentPoint32W(dc, item->label, lstrlenW(item->label), &text);
         if (previous) SelectObject(dc, previous);
         ReleaseDC(owner, dc);
     }
-    return (SIZE){larger(MulDiv(112, menu->dpi, 96), text.cx + MulDiv(34, menu->dpi, 96)),
-        larger(MulDiv(28, menu->dpi, 96), text.cy + MulDiv(10, menu->dpi, 96))};
+    return (SIZE){larger(MulDiv(132, menu->dpi, 96), text.cx + MulDiv(menu->marks ? 44 : 28, menu->dpi, 96)),
+        larger(MulDiv(32, menu->dpi, 96), text.cy + MulDiv(12, menu->dpi, 96))};
 }
 
 static LRESULT CALLBACK popup_menu_owner_proc(HWND owner, UINT message, WPARAM wparam, LPARAM lparam,
@@ -742,6 +745,7 @@ bool _xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT
     if (!items || !count) return false;
     *chosen = 0;
     bool shown = false;
+    HFONT owned_font = NULL;
     const HBRUSH background = CreateSolidBrush(xui_win32_color(style.frame.background));
     const HMENU handle = CreatePopupMenu();
     if (!background || !handle) goto done;
@@ -767,7 +771,15 @@ bool _xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT
         entry.dwTypeData = (wchar_t*)items[i].label;
         if (!InsertMenuItemW(handle, (UINT)i, TRUE, &entry)) goto done;
     }
-    popup_menu menu = {font_source, NULL, items, count, style, GetDpiForWindow(owner)};
+    popup_menu menu = {.font_source = font_source, .items = items, .count = count, .style = style,
+        .dpi = GetDpiForWindow(owner), .font = GetWindowFont(font_source)};
+    if (!menu.font) {
+        NONCLIENTMETRICSW metrics = {.cbSize = sizeof(metrics)};
+        if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, menu.dpi))
+            owned_font = CreateFontIndirectW(&metrics.lfMenuFont);
+        menu.font = owned_font ? owned_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    }
+    for (size_t i = 0; i < count; ++i) if (items[i].checked) { menu.marks = true; break; }
     RECT client;
     if (field_top && GetClientRect(owner, &client)) {
         MapWindowPoints(owner, NULL, (POINT *)&client, 2);
@@ -796,6 +808,7 @@ bool _xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT
         SetWindowRgn(menu.popup, NULL, FALSE);
     }
 done:
+    if (owned_font) DeleteObject(owned_font);
     if (handle) DestroyMenu(handle);
     if (background) DeleteObject(background);
     return shown;

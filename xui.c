@@ -567,6 +567,11 @@ bool xui_window_set_nodes(xui_window *window, xui_widget_id id, const xui_tree_n
     return redraw(window, xui_set_tree_nodes(window->ui, id, nodes, count, false));
 }
 
+bool xui_window_set_tree_folder_icons(xui_window *window, xui_widget_id id, const char *const *ids, size_t count)
+{
+    return !xui_window_closed(window) && redraw(window, xui_tree_set_folder_icons(window->ui, id, ids, count));
+}
+
 bool xui_window_set_rich_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count,
     const xui_text_style *styles, xui_window_scroll_mode mode)
 {

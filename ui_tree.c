@@ -12,7 +12,7 @@ typedef struct {
     xui_text_style style;
     size_t depth, subtree_end;
     float text_height, bubble_width, row_end;
-    bool expanded, continued;
+    bool expanded, continued, folder;
 } tree_node;
 
 typedef struct { size_t row, offset; } text_mark;
@@ -131,6 +131,16 @@ static const tree_node *find_node(const tree_data *tree, const char *id)
         else low = middle + 1;
     }
     return NULL;
+}
+
+bool xui_tree_set_folder_icons(xui_ui *ui, xui_widget_id id, const char *const *ids, size_t count)
+{
+    tree_data *tree = ui && id < ui->count ? ui->widgets[id].tree : NULL;
+    if (!tree || (count && !ids)) return false;
+    for (size_t i = 0; i < count; ++i) if (!find_node(tree, ids[i])) return false;
+    for (size_t i = 0; i < tree->count; ++i) tree->nodes[i].folder = false;
+    for (size_t i = 0; i < count; ++i) tree->nodes[find_node(tree, ids[i]) - tree->nodes].folder = true;
+    return true;
 }
 
 static bool copy_text_style(xui_text_style *target, const xui_text_style *style, const char *label)
@@ -720,11 +730,12 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
 
         xui_rect text_bounds = tree_text_bounds(bounds, style, node, top, height, bubble);
         const float disclosure_x = text_bounds.x - disclosure_width;
-        if (index + 1 < node->subtree_end && text_bounds.x <= right) {
-            const float middle = top + style->row_height * 0.5f;
+        const bool branch = index + 1 < node->subtree_end;
+        const float middle = top + style->row_height * 0.5f;
+        if ((node->folder || (branch && value->show_folders)) && text_bounds.x <= right)
+            xui_paint_folder_icon(renderer, disclosure_x + 1, middle - XUI_FOLDER_ICON_HEIGHT * 0.5f);
+        if (branch && text_bounds.x <= right) {
             if (value->show_folders) {
-                /* Keep the folder inside its disclosure slot, with space before the label. */
-                xui_paint_folder_icon(renderer, disclosure_x + 1, middle - XUI_FOLDER_ICON_HEIGHT * 0.5f);
                 size_t children = 0;
                 for (size_t child = index + 1; child < node->subtree_end; child = tree->nodes[child].subtree_end) ++children;
                 char count[3 * sizeof(size_t) + 1];
@@ -735,7 +746,7 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
                     renderer->draw_text(context, (xui_rect){right - count_width, top, count_width, height},
                         count, 12, style->indicator, XUI_TEXT_LEADING);
                 }
-            } else {
+            } else if (!node->folder) {
                 renderer->fill_rectangle(context, (xui_rect){disclosure_x + 3, middle - 0.5f, 10, 1}, style->indicator);
                 if (!node->expanded) {
                     renderer->fill_rectangle(context, (xui_rect){disclosure_x + 7.5f, middle - 5, 1, 10}, style->indicator);

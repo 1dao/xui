@@ -96,6 +96,7 @@ int xui_window_select_count(xui_window *window, xui_widget_id id);
 bool xui_window_set_items(xui_window *window, xui_widget_id id, const char *const *items, size_t count, int selected);
 
 bool xui_window_set_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count, bool refresh);
+bool xui_window_set_tree_folder_icons(xui_window *window, xui_widget_id id, const char *const *ids, size_t count);
 bool xui_window_set_rich_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count,
     const xui_text_style *styles, xui_window_scroll_mode mode);
 bool xui_window_get_scroll(const xui_window *window, xui_widget_id id, float *position, float *limit);

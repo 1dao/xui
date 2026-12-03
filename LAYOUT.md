@@ -35,6 +35,9 @@ Read a UTF-8 JSON file in the application and pass its bytes to
   through the C API.
   Colors use `#RRGGBB` or `#RRGGBBAA`. A panel without a color is
   transparent. Buttons and trees use the UI theme.
+
+`tree:set_folder_icons({"id"})` shows the folder glyph on the listed rows,
+including rows without children. Pass an empty table to clear those icons.
 - Resize the root with `xui_resize` or size a panel with `xui_set_bounds`.
   Its anchored children update automatically. Direct bounds replace that
   widget's own layout rules. Use `xui_set_visible` to hide a subtree while

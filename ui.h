@@ -228,6 +228,8 @@ void xui_tree_clear_text_selection(xui_ui *ui, xui_widget_id id);
 bool xui_tree_expand_all(xui_ui *ui, xui_widget_id id, bool expanded);
 /* Draw groups with folder indicators and direct-child counts. */
 bool xui_tree_show_folders(xui_ui *ui, xui_widget_id id, bool show);
+/* Replace the explicit folder icons, including on rows without children. */
+bool xui_tree_set_folder_icons(xui_ui *ui, xui_widget_id id, const char *const *ids, size_t count);
 /* Returns the required buffer size including NUL, or zero without a selection.
  * A NULL or undersized buffer is left untouched. */
 size_t xui_tree_copy_text(const xui_ui *ui, xui_widget_id id, char *buffer, size_t capacity);

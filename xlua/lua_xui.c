@@ -465,6 +465,25 @@ static int widget_get_selected_text(lua_State *L)
     return 1;
 }
 
+static int widget_set_folder_icons(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    const size_t count = lua_rawlen(L, 2);
+    luaL_argcheck(L, count <= SIZE_MAX / sizeof(const char *), 2, "too many folder IDs");
+    const char **ids = lua_newuserdatauv(L, count * sizeof(*ids), 0);
+    for (size_t i = 0; i < count; ++i) {
+        lua_rawgeti(L, 2, (lua_Integer)i + 1);
+        luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, 2, "expected folder IDs");
+        ids[i] = c_string(L, -1);
+        lua_pop(L, 1);
+    }
+    if (!xui_window_set_tree_folder_icons(window, widget.id, ids, count)) return fail(L, "Could not set folder icons");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int widget_set_tree_copy_enabled(lua_State *L)
 {
     lua_widget widget;
@@ -1224,6 +1243,7 @@ int luaopen_xui(lua_State *L)
         {"set_rich_nodes", widget_set_rich_nodes}, {"scroll_position", widget_scroll_position},
         {"scroll_to", widget_scroll_to}, {"get_selected_text", widget_get_selected_text},
         {"set_tree_copy_enabled", widget_set_tree_copy_enabled},
+        {"set_folder_icons", widget_set_folder_icons},
         {"get_selection", widget_get_selection}, {"set_selection", widget_set_selection}, {NULL, NULL},
     };
     static const luaL_Reg module[] = {{"open", open_window}, {NULL, NULL}};

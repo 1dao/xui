@@ -528,6 +528,15 @@ static void test_folder_row(void)
     probe.child_visible = false;
     xui_draw(ui, &renderer);
     CHECK(probe.child_visible);
+    const char *const folder_ids[] = {"chat"};
+    CHECK(xui_tree_set_folder_icons(ui, tree, folder_ids, 1));
+    probe.folder_parts = 0;
+    xui_draw(ui, &renderer);
+    CHECK(probe.folder_parts == 6);
+    CHECK(xui_tree_set_folder_icons(ui, tree, NULL, 0));
+    probe.folder_parts = 0;
+    xui_draw(ui, &renderer);
+    CHECK(probe.folder_parts == 3);
     xui_destroy(ui);
 }
 
