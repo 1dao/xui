@@ -390,6 +390,14 @@ static float wrapped_height(void *context, const char *text, float size, float w
     return wrap_lines(text, size, (xui_rect){0, 0, width, 0}, geometry_color, style, nil);
 }
 
+static void draw_bold_text(void *context, xui_rect bounds, const char *utf8, float size,
+    xui_color color, xui_text_alignment alignment)
+{
+    const xui_text_style style = {.kind = XUI_TEXT_HEADING};
+    NSAttributedString *styled = styled_text(utf8, size, color, &style);
+    draw_line(context, bounds, styled.string, size, color, alignment, styled);
+}
+
 static void draw_wrapped(void *context, const char *text, float size, xui_rect bounds, xui_color color,
     const xui_text_style *style)
 {
@@ -523,7 +531,7 @@ bool xui_metal_draw(xui_metal_renderer *renderer, const xui_ui *ui, void *encode
     [encoder setCullMode:MTLCullModeNone];
     [encoder setViewport:(MTLViewport){0, 0, pixel_width, pixel_height, 0, 1}];
     const xui_renderer callbacks = {&pass, set_clip, fill_rectangle, draw_text, measure_text, draw_texture,
-        fill_rounded_rectangle};
+        fill_rounded_rectangle, draw_bold_text};
     backend->_pass = &pass;
     @autoreleasepool {
         xui_draw(ui, &callbacks);

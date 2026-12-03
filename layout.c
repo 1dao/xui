@@ -12,13 +12,13 @@ enum { MAX_WIDGETS = 4096, MAX_DEPTH = 64, MAX_ID_BYTES = 128 };
 enum property {
     TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
     COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, MODE, CHECKED, ITEMS,
-    SELECTED, PROPERTY_COUNT
+    SELECTED, BOLD, PROPERTY_COUNT
 };
 
 static const char *const property_names[] = {
     "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
     "color", "radius", "align", "folders", "children", "on_click", "on_select",
-    "mode", "checked", "items", "selected"
+    "mode", "checked", "items", "selected", "bold"
 };
 
 typedef struct {
@@ -260,6 +260,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
     if ((values[CHILDREN] && (!panel || !yyjson_is_arr(values[CHILDREN]))) ||
         (values[TEXT] && !label && !button && !edit && !checkbox) || (values[SIZE] && !label) ||
         (values[COLOR] && !panel && !label) || (values[ALIGN] && !label) ||
+        (values[BOLD] && (!label || !yyjson_is_bool(values[BOLD]))) ||
         (values[RADIUS] && !panel && !button && !tree) ||
         (values[FOLDERS] && (!tree || !yyjson_is_bool(values[FOLDERS]))) ||
         (values[MODE] && !edit) || (values[CHECKED] && !checkbox) ||
@@ -305,6 +306,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
     if (rules.edges) _xui_apply_layout_rules(ui, widget, rules);
     if (values[RADIUS]) xui_set_corner_radius(ui, widget, radius);
     if (label && strcmp(align, "center") == 0) _xui_set_label_alignment(ui, widget, XUI_TEXT_CENTER);
+    if (values[BOLD]) _xui_set_label_bold(ui, widget, yyjson_get_bool(values[BOLD]));
     if (values[FOLDERS]) xui_tree_show_folders(ui, widget, yyjson_get_bool(values[FOLDERS]));
 
     if (values[CHILDREN]) {

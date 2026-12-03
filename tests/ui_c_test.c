@@ -29,6 +29,7 @@ typedef struct {
     int clicks, selections, tree_rows;
     int textures;
     unsigned rounded_focus_paints;
+    unsigned bold_labels;
     xui_color button, override;
     xui_rect clip;
 } fixture;
@@ -81,6 +82,47 @@ static void draw_text(void *context, xui_rect bounds, const char *text, float si
 static void click(void *context)
 {
     ++((fixture *)context)->clicks;
+}
+
+static void count_bold_label(void *context, xui_rect bounds, const char *text, float size,
+    xui_color color, xui_text_alignment alignment)
+{
+    (void)bounds;
+    (void)color;
+    CHECK(strcmp(text, "会话标题") == 0 && size == 16 && alignment == XUI_TEXT_LEADING);
+    ++((fixture *)context)->bold_labels;
+}
+
+static void ignore_label(void *context, xui_rect bounds, const char *text, float size,
+    xui_color color, xui_text_alignment alignment)
+{
+    (void)context;
+    (void)bounds;
+    (void)text;
+    (void)size;
+    (void)color;
+    (void)alignment;
+}
+
+static void test_bold_label(void)
+{
+    const char json[] = "{\"type\":\"panel\",\"id\":\"root\",\"width\":128,\"height\":64,\"children\":["
+        "{\"type\":\"label\",\"id\":\"heading\",\"width\":100,\"height\":32,"
+        "\"text\":\"会话标题\",\"size\":16,\"bold\":true},"
+        "{\"type\":\"label\",\"id\":\"other\",\"width\":100,\"height\":32,\"text\":\"regular\"}]}";
+    xui_ui *ui = xui_create((xui_color){0});
+    CHECK(ui);
+    xui_resize(ui, 128, 64);
+    xui_layout_error error;
+    xui_layout *layout = xui_layout_load(ui, XUI_ROOT, json, sizeof(json) - 1, &error);
+    CHECK(layout);
+    fixture test = {0};
+    const xui_renderer renderer = {.context = &test, .set_clip = set_clip,
+        .fill_rectangle = fill, .draw_text = ignore_label, .draw_bold_text = count_bold_label};
+    xui_draw(ui, &renderer);
+    CHECK(test.bold_labels == 1);
+    xui_layout_free(layout);
+    xui_destroy(ui);
 }
 
 static void test_button_shortcut(void)
@@ -985,6 +1027,7 @@ int main(void)
     test_folder_row();
     test_resource_layout();
     test_layout_events();
+    test_bold_label();
     test_native_control_layout();
     test_directory_listing();
     test_shared_utils();

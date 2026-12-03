@@ -27,7 +27,7 @@ Read a UTF-8 JSON file in the application and pass its bytes to
   that axis, leaving out the size. An omitted origin or dimension defaults
   to zero. Insets and dimensions are nonnegative.
 - `panel` accepts `children`, `color` and `radius`. `label` accepts
-  `text`, `size`, `align` (`leading` or `center`) and `color`.
+  `text`, `size`, `align` (`leading` or `center`), `color` and boolean `bold`.
   `button` accepts `text` and `radius`. `tree` accepts `folders` and
   `radius`. In a selectable-text tree, the radius also applies to the
   viewport focus outline. A `slot` reserves a rectangle for a control supplied by the

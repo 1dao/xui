@@ -27,6 +27,8 @@ bool _xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment a
 
 
 
+void _xui_set_label_bold(xui_ui *ui, xui_widget_id id, bool bold);
+
 /* Widget and UI state */
 
 #define NONE XUI_INVALID_WIDGET
@@ -47,6 +49,7 @@ typedef struct {
     xui_widget_id paint_focus_target;
     xui_button_style button_style;
     xui_tree_style tree_style;
+    bool bold;
     bool use_theme;
     bool show_folders;
     bool focus_disabled;

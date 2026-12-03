@@ -35,6 +35,8 @@ typedef struct {
     bool (*measure_text)(void *context, const char *text, float size, xui_point *extent);
     void (*draw_texture)(void *context, xui_texture texture, xui_rect source, xui_rect bounds);
     void (*fill_rounded_rectangle)(void *context, xui_rect bounds, float radius, xui_color color);
+    void (*draw_bold_text)(void *context, xui_rect bounds, const char *text, float size,
+                           xui_color color, xui_text_alignment alignment);
 } xui_renderer;
 
 enum { XUI_FOLDER_ICON_WIDTH = 12, XUI_FOLDER_ICON_HEIGHT = 14 };

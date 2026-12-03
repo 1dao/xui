@@ -41,7 +41,7 @@
             {
               "type": "panel", "id": "conversation_header", "left": 0, "right": 0, "top": 84, "height": 56,
               "children": [
-                { "type": "label", "id": "heading", "left": 0, "right": 40, "top": 0, "height": 32, "text": "新对话", "size": 16 },
+                { "type": "label", "id": "heading", "left": 0, "right": 40, "top": 0, "height": 32, "text": "新对话", "size": 16, "bold": true },
                 { "type": "label", "id": "activity", "left": 0, "right": 96, "top": 31, "height": 24, "size": 14 },
                 { "type": "slot", "id": "actions", "right": 0, "top": 2, "width": 32, "height": 28 },
                 { "type": "slot", "id": "rename", "left": 0, "right": 142, "top": 31, "height": 25 },

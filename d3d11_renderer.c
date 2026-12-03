@@ -326,13 +326,32 @@ static void draw_text(void *context, xui_rect bounds, const char *utf8, float si
     release_wide(&text);
 }
 
+static void draw_bold_text(void *context, xui_rect bounds, const char *utf8, float size, xui_color color,
+    xui_text_alignment alignment)
+{
+    xui_d3d11_renderer *renderer = context;
+    if (!*utf8 || FAILED(renderer->result)) return;
+    wide_text text;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout = NULL;
+    renderer->result = decode(utf8, &text);
+    if (SUCCEEDED(renderer->result)) renderer->result = get_format(renderer, size, alignment, &format);
+    if (SUCCEEDED(renderer->result))
+        renderer->result = _xui_dwrite_layout(renderer->text_factory, format, text.data, text.length,
+            bounds.width, bounds.height, false, &layout);
+    if (SUCCEEDED(renderer->result)) renderer->result = _xui_dwrite_set_bold(layout, 0, text.length);
+    if (SUCCEEDED(renderer->result)) _xui_d2d_draw_layout(renderer->context, renderer->brush, layout, bounds, color);
+    release_interface(layout);
+    release_wide(&text);
+}
+
 HRESULT xui_d3d11_draw(xui_d3d11_renderer *renderer, const xui_ui *ui)
 {
     if (!renderer || !ui) return E_INVALIDARG;
     if (!renderer->has_target) return E_UNEXPECTED;
 
     const xui_renderer callbacks = {
-        renderer, set_clip, fill_rectangle, draw_text, measure_text, draw_texture, fill_rounded,
+        renderer, set_clip, fill_rectangle, draw_text, measure_text, draw_texture, fill_rounded, draw_bold_text,
     };
     renderer->result = S_OK;
     _xui_d2d_begin(renderer->context);

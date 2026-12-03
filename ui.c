@@ -469,9 +469,18 @@ bool _xui_set_label_alignment(xui_ui *ui, xui_widget_id id, xui_text_alignment a
     return true;
 }
 
+void _xui_set_label_bold(xui_ui *ui, xui_widget_id id, bool bold)
+{
+    ui->widgets[id].bold = bold;
+}
+
 static void draw_label(const widget *value, const xui_renderer *renderer, void *context, xui_rect bounds)
 {
-    renderer->draw_text(context, bounds, value->text, value->text_size, value->color, value->text_alignment);
+    if (value->bold && renderer->draw_bold_text) {
+        renderer->draw_bold_text(context, bounds, value->text, value->text_size, value->color, value->text_alignment);
+    } else {
+        renderer->draw_text(context, bounds, value->text, value->text_size, value->color, value->text_alignment);
+    }
 }
 
 /* Button */
