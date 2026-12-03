@@ -74,6 +74,7 @@ void _xui_release_tree(tree_data *tree)
         free(tree->nodes[index].label);
         free((void *)tree->nodes[index].style.language);
         free((void *)tree->nodes[index].style.bold);
+        free((void *)tree->nodes[index].style.colors);
     }
     free(tree->nodes);
     free(tree->by_id);
@@ -151,6 +152,9 @@ static bool copy_text_style(xui_text_style *target, const xui_text_style *style,
     target->kind = style->kind;
     target->heading = style->heading;
     target->bubble = style->bubble;
+    target->foreground = style->foreground;
+    target->background = style->background;
+    target->caption = style->caption;
     if (style->language && !(target->language = xui_copy_string(style->language))) return false;
     if (style->bold_count) {
         if (!style->bold || style->bold_count > SIZE_MAX / sizeof(*style->bold)) return false;
@@ -169,6 +173,24 @@ static bool copy_text_style(xui_text_style *target, const xui_text_style *style,
         memcpy(spans, style->bold, bytes);
         target->bold = spans;
         target->bold_count = style->bold_count;
+    }
+    if (style->color_count) {
+        if (!style->colors || style->color_count > SIZE_MAX / sizeof(*style->colors)) return false;
+        const size_t length = strlen(label);
+        size_t previous_end = 0;
+        for (size_t i = 0; i < style->color_count; ++i) {
+            const xui_text_span range = style->colors[i].range;
+            if (range.start < previous_end || range.start >= range.end || range.end > length ||
+                !xui_utf8_is_boundary(label, length, range.start) ||
+                !xui_utf8_is_boundary(label, length, range.end)) return false;
+            previous_end = range.end;
+        }
+        const size_t bytes = style->color_count * sizeof(*style->colors);
+        xui_text_color_span *colors = malloc(bytes);
+        if (!colors) return false;
+        memcpy(colors, style->colors, bytes);
+        target->colors = colors;
+        target->color_count = style->color_count;
     }
     return true;
 }
@@ -281,6 +303,15 @@ static void preserve_selection(const tree_data *old, tree_data *replacement)
 
 static bool same_text_style(const xui_text_style *a, const xui_text_style *b)
 {
+    if (memcmp(&a->foreground, &b->foreground, sizeof(a->foreground)) ||
+        memcmp(&a->background, &b->background, sizeof(a->background)) ||
+        memcmp(&a->caption, &b->caption, sizeof(a->caption)) ||
+        a->color_count != b->color_count) return false;
+    for (size_t i = 0; i < a->color_count; ++i) {
+        if (a->colors[i].range.start != b->colors[i].range.start ||
+            a->colors[i].range.end != b->colors[i].range.end ||
+            memcmp(&a->colors[i].color, &b->colors[i].color, sizeof(xui_color))) return false;
+    }
     if (a->kind != b->kind || a->heading != b->heading || a->bold_count != b->bold_count ||
         a->bubble != b->bubble) return false;
     if (strcmp(a->language ? a->language : "", b->language ? b->language : "") != 0) return false;
@@ -762,19 +793,24 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
             xui_color accent = style->text;
             if (node->style.kind == XUI_TEXT_CODE) {
                 accent.a = 36;
-                const xui_color background = value->code_background.a ? value->code_background : accent;
+                const xui_color background = node->style.background.a ? node->style.background :
+                    value->code_background.a ? value->code_background : accent;
                 const float inset = block_inset(node);
                 _xui_fill_widget(renderer, (xui_rect){text_bounds.x - inset, top,
                     text_bounds.width + 2 * inset, height}, 8, background);
                 renderer->draw_text(context, (xui_rect){text_bounds.x, top, text_bounds.width,
                     block_header(node, style)}, node->style.language ? node->style.language : "",
-                    fmaxf(1, style->text_size - 2), style->text, XUI_TEXT_LEADING);
+                    fmaxf(1, style->text_size - 2), node->style.caption.a ? node->style.caption : style->text,
+                    XUI_TEXT_LEADING);
             } else if (node->style.kind == XUI_TEXT_QUOTE || node->style.kind == XUI_TEXT_RULE) {
                 accent.a = 100;
                 const xui_rect mark = node->style.kind == XUI_TEXT_QUOTE
                     ? (xui_rect){text_bounds.x - block_inset(node), top + 2, 2, fmaxf(0, height - 4)}
                     : (xui_rect){text_bounds.x, top + height / 2, text_bounds.width, 1};
                 renderer->fill_rectangle(context, mark, accent);
+            } else if (node->style.background.a) {
+                renderer->fill_rectangle(context, (xui_rect){text_bounds.x, top, text_bounds.width, height},
+                    node->style.background);
             }
             if (has_text && index >= selected_start.row && index <= selected_end.row) {
                 const size_t start = index == selected_start.row ? selected_start.offset : 0;
@@ -792,7 +828,8 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
                     highlight_text(&highlight, (xui_rect){text_bounds.x, top, 4, style->row_height});
                 }
             }
-            const xui_color text = bubble && !node->style.bubble ? value->bubbles.text : style->text;
+            const xui_color text = node->style.foreground.a ? node->style.foreground :
+                bubble && !node->style.bubble ? value->bubbles.text : style->text;
             if (styled->draw) {
                 styled->draw(geometry->context, node->label, size, text_bounds, text, &node->style);
             } else if (value->text_layout.draw) {

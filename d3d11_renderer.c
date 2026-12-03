@@ -431,6 +431,20 @@ static void draw_styled(void *context, const char *utf8, float size, xui_rect bo
     if (!*utf8 || FAILED(renderer->result)) return;
     IDWriteTextLayout *layout;
     renderer->result = make_text_layout(renderer, utf8, size, bounds.width, bounds.height, true, style, &layout, NULL);
+    if (style && SUCCEEDED(renderer->result)) {
+        size_t byte = 0, unit = 0;
+        for (size_t i = 0; i < style->color_count; ++i) {
+            const xui_text_color_span span = style->colors[i];
+            size_t gap, count;
+            if (!xui_utf8_utf16_length(utf8 + byte, span.range.start - byte, &gap) ||
+                !xui_utf8_utf16_length(utf8 + span.range.start, span.range.end - span.range.start, &count)) break;
+            unit += gap;
+            renderer->result = _xui_dwrite_set_color(renderer->context, layout, (UINT32)unit, (UINT32)count, span.color);
+            if (FAILED(renderer->result)) break;
+            unit += count;
+            byte = span.range.end;
+        }
+    }
     if (SUCCEEDED(renderer->result)) _xui_d2d_draw_layout(renderer->context, renderer->brush, layout, bounds, color);
     release_interface(layout);
 }

@@ -293,6 +293,47 @@ static void raw_field(lua_State *L, int index, const char *key)
     lua_rawget(L, index);
 }
 
+static bool read_theme_color(lua_State *L, xui_color *color);
+
+static void read_rich_colors(lua_State *L, xui_text_style *style, int keep, int row, lua_Integer key, int arg)
+{
+    const char *const fields[] = {"foreground", "background", "caption"};
+    xui_color *const colors[] = {&style->foreground, &style->background, &style->caption};
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
+        raw_field(L, row, fields[i]);
+        if (!lua_isnil(L, -1))
+            luaL_argcheck(L, read_theme_color(L, colors[i]), arg, "invalid rich text color");
+        lua_pop(L, 1);
+    }
+    raw_field(L, row, "colors");
+    if (!lua_isnil(L, -1)) {
+        luaL_argcheck(L, lua_istable(L, -1), arg, "expected an array of color spans");
+        const int spans = lua_gettop(L);
+        const size_t count = lua_rawlen(L, spans);
+        luaL_argcheck(L, count <= 65536, arg, "too many color spans");
+        if (count) {
+            xui_text_color_span *values = lua_newuserdatauv(L, count * sizeof(*values), 0);
+            lua_rawseti(L, keep, -key);
+            for (size_t i = 0; i < count; ++i) {
+                lua_rawgeti(L, spans, (lua_Integer)i + 1);
+                luaL_argcheck(L, lua_istable(L, -1), arg, "expected a color span");
+                lua_rawgeti(L, -1, 1);
+                lua_rawgeti(L, -2, 2);
+                lua_rawgeti(L, -3, 3);
+                const lua_Integer start = luaL_checkinteger(L, -3);
+                const lua_Integer end = luaL_checkinteger(L, -2);
+                luaL_argcheck(L, start >= 0 && end > start && (uint64_t)end <= SIZE_MAX, arg, "invalid color span");
+                values[i].range = (xui_text_span){(size_t)start, (size_t)end};
+                luaL_argcheck(L, read_theme_color(L, &values[i].color), arg, "invalid span color");
+                lua_pop(L, 4);
+            }
+            style->colors = values;
+            style->color_count = count;
+        }
+    }
+    lua_pop(L, 1);
+}
+
 static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Integer key, int arg)
 {
     static const char *const kinds[] = {"paragraph", "heading", "list", "quote", "rule", "code", NULL};
@@ -341,6 +382,7 @@ static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Int
         }
     }
     lua_pop(L, 1);
+    read_rich_colors(L, style, keep, row, key, arg);
 }
 
 static int apply_tree_nodes(lua_State *L, xui_window *window, xui_widget_id widget, int index, tree_update update)

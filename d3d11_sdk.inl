@@ -39,6 +39,8 @@ HRESULT _xui_dwrite_format(IDWriteFactory *factory, IDWriteFontFallback *fallbac
 HRESULT _xui_dwrite_layout(IDWriteFactory *factory, IDWriteTextFormat *format, const wchar_t *text,
     UINT32 length, float width, float height, bool wrap, IDWriteTextLayout **out);
 HRESULT _xui_dwrite_set_bold(IDWriteTextLayout *layout, UINT32 start, UINT32 length);
+HRESULT _xui_dwrite_set_color(ID2D1DeviceContext *context, IDWriteTextLayout *layout,
+    UINT32 start, UINT32 length, xui_color color);
 HRESULT _xui_dwrite_set_code(IDWriteTextLayout *layout, UINT32 length, float size);
 HRESULT _xui_dwrite_metrics(IDWriteTextLayout *layout, xui_point *extent);
 HRESULT _xui_dwrite_hit(IDWriteTextLayout *layout, xui_point point, size_t *position);

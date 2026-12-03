@@ -106,6 +106,20 @@ void _xui_d2d_draw_text(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush
         DWRITE_MEASURING_MODE_NATURAL);
 }
 
+HRESULT _xui_dwrite_set_color(ID2D1DeviceContext *context, IDWriteTextLayout *layout,
+    UINT32 start, UINT32 length, xui_color color)
+{
+    const D2D1_COLOR_F ink = device_color(color);
+    ID2D1SolidColorBrush *brush = NULL;
+    HRESULT status = ID2D1DeviceContext_CreateSolidColorBrush(context, &ink, NULL, &brush);
+    if (SUCCEEDED(status)) {
+        const DWRITE_TEXT_RANGE range = {start, length};
+        status = IDWriteTextLayout_SetDrawingEffect(layout, (IUnknown *)brush, range);
+        ID2D1SolidColorBrush_Release(brush);
+    }
+    return status;
+}
+
 void _xui_d2d_draw_layout(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, IDWriteTextLayout *layout,
     xui_rect bounds, xui_color color)
 {

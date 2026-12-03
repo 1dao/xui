@@ -230,8 +230,10 @@ int main(void)
     ui = xui_create((xui_color){255, 255, 255, 255});
     CHECK(ui);
     xui_resize(ui, 64, 64);
-    const xui_tree_node code = {"code", "", 0, false};
-    const xui_text_style code_style = {.kind = XUI_TEXT_CODE};
+    const xui_tree_node code = {"code", "local", 0, false};
+    const xui_text_color_span keyword = {{0, 5}, {126, 55, 163, 255}};
+    const xui_text_style code_style = {.kind = XUI_TEXT_CODE,
+        .background = {238, 243, 242, 255}, .colors = &keyword, .color_count = 1};
     const xui_widget_id transcript = xui_add_tree(ui, XUI_ROOT, (xui_rect){0, 0, 64, 64},
         NULL, 0, NULL, NULL, &folder_style);
     const xui_text_layout layout = xui_d3d11_wrapped_text_layout(renderer);
@@ -247,7 +249,15 @@ int main(void)
     const uint8_t *corner = base + mapped.RowPitch + 25 * 4;
     const uint8_t *card = base + 8 * mapped.RowPitch + 34 * 4;
     CHECK(corner[0] == 255 && corner[1] == 255 && corner[2] == 255);
-    CHECK(card[0] == 243 && card[1] == 242 && card[2] == 242);
+    CHECK(card[0] == 242 && card[1] == 243 && card[2] == 238);
+    bool drew_keyword = false;
+    for (size_t y = 16; y < 64; ++y) {
+        for (size_t x = 0; x < 64; ++x) {
+            const uint8_t *pixel = base + y * mapped.RowPitch + x * 4;
+            if (pixel[0] > pixel[1] + 25 && pixel[2] > pixel[1] + 20) drew_keyword = true;
+        }
+    }
+    CHECK(drew_keyword);
     ID3D11DeviceContext_Unmap(gpu, (ID3D11Resource *)staging, 0);
     xui_destroy(ui);
 

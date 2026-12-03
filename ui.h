@@ -95,7 +95,15 @@ typedef struct {
     const xui_text_span *bold;
     size_t bold_count;
     bool bubble; /* Draw a right-aligned bubble using the tree theme. */
+    xui_color foreground, background, caption;
+    const struct xui_text_color_span *colors;
+    size_t color_count;
 } xui_text_style;
+
+typedef struct xui_text_color_span {
+    xui_text_span range;
+    xui_color color;
+} xui_text_color_span;
 
 typedef struct {
     float (*height)(void *context, const char *text, float size, float width, const xui_text_style *style);

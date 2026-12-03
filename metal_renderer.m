@@ -311,15 +311,14 @@ static NSAttributedString *styled_text(const char *utf8, float size, xui_color c
     NSString *text = [NSString stringWithUTF8String:utf8];
     if (!text.length) return nil;
     NSAttributedString *base = text_attributes(text, size, color, style->kind == XUI_TEXT_CODE);
-    if (!base || (!style->bold_count && style->kind != XUI_TEXT_HEADING)) return base;
+    if (!base || (!style->bold_count && !style->color_count && style->kind != XUI_TEXT_HEADING)) return base;
     NSString *font_key = (__bridge NSString *)kCTFontAttributeName;
     CTFontRef font = (__bridge CTFontRef)[base attribute:font_key atIndex:0 effectiveRange:NULL];
     CTFontRef bold = CTFontCreateCopyWithSymbolicTraits(font, size, NULL, kCTFontBoldTrait, kCTFontBoldTrait);
-    if (!bold) return base;
     NSMutableAttributedString *styled = [base mutableCopy];
-    if (style->kind == XUI_TEXT_HEADING) {
+    if (bold && style->kind == XUI_TEXT_HEADING) {
         [styled addAttribute:font_key value:(__bridge id)bold range:NSMakeRange(0, text.length)];
-    } else {
+    } else if (bold) {
         const size_t length = strlen(utf8);
         size_t previous_end = 0;
         NSUInteger index = 0;
@@ -335,7 +334,24 @@ static NSAttributedString *styled_text(const char *utf8, float size, xui_color c
             previous_end = span.end;
         }
     }
-    CFRelease(bold);
+    if (bold) CFRelease(bold);
+    size_t byte = 0, unit = 0;
+    for (size_t i = 0; i < style->color_count; ++i) {
+        const xui_text_color_span span = style->colors[i];
+        size_t gap, count;
+        if (!xui_utf8_utf16_length(utf8 + byte, span.range.start - byte, &gap) ||
+            !xui_utf8_utf16_length(utf8 + span.range.start, span.range.end - span.range.start, &count)) break;
+        unit += gap;
+        CGColorRef ink = CGColorCreateGenericRGB(span.color.r / 255.0, span.color.g / 255.0,
+            span.color.b / 255.0, span.color.a / 255.0);
+        if (ink) {
+            [styled addAttribute:(__bridge NSString *)kCTForegroundColorAttributeName
+                value:(__bridge id)ink range:NSMakeRange(unit, count)];
+            CGColorRelease(ink);
+        }
+        unit += count;
+        byte = span.range.end;
+    }
     return styled;
 }
 
