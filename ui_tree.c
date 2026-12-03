@@ -747,9 +747,12 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
                         count, 12, style->indicator, XUI_TEXT_LEADING);
                 }
             } else if (!node->folder) {
-                renderer->fill_rectangle(context, (xui_rect){disclosure_x + 3, middle - 0.5f, 10, 1}, style->indicator);
-                if (!node->expanded) {
-                    renderer->fill_rectangle(context, (xui_rect){disclosure_x + 7.5f, middle - 5, 1, 10}, style->indicator);
+                for (int step = 0; step < 3; ++step) {
+                    const float span = 6 - 2 * step;
+                    const xui_rect arrow = node->expanded
+                        ? (xui_rect){disclosure_x + 8 - span * 0.5f, middle - 1.5f + step, span, 1}
+                        : (xui_rect){disclosure_x + 6.5f + step, middle - span * 0.5f, 1, span};
+                    renderer->fill_rectangle(context, arrow, style->indicator);
                 }
             }
         }
