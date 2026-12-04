@@ -1,4 +1,7 @@
 #include "xui.h"
+#ifdef _WIN32
+#include "win32.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -34,6 +37,9 @@ static bool apply_text(xui_window *window, xui_widget_id edit, xui_widget_id sta
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    xui_win32_enable_thread_message_pump();
+#endif
     const bool self_test = argc == 2 && strcmp(argv[1], "--self-test") == 0;
     char error[192] = {0};
     int result = 1;

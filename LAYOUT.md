@@ -131,6 +131,13 @@ The IDs refer to a drag panel and three buttons reserved for window commands.
 Other platforms keep their native title bar. The lower-level widget loader
 exposes these declarations to the caller without attaching native controls.
 
+On Win32, an executable that drives its own UI thread can call
+`xui_win32_enable_thread_message_pump()` from `win32.h` before opening the
+window, as shown in `examples/window.c`. This lets `step()` dispatch IME and
+TSF helper windows outside the xui window tree. Embedded hosts with their
+own thread message loop can use the default window-scoped dispatch and let
+their loop handle those helper messages.
+
 Include [xui.h](xui.h) and link the standalone window library.
 `mingw32-make window window-example` on Windows or
 `make window window-example` on macOS builds `libxui_window.a` and
