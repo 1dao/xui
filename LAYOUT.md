@@ -442,6 +442,23 @@ first pane size. Read the current clamped size via `first:bounds()`.
 divider so the second pane fills the parent. Pass `false` to restore the
 requested position, clamped to the available space.
 
+### Markdown rows in Lua
+
+The optional pure Lua module `xlua/xui_markdown.lua` converts lightweight
+Markdown into rows for `tree:set_rich_nodes`. Add its directory to
+`package.path` and load `require("xui_markdown")`.
+
+```lua
+local markdown = require("xui_markdown")
+assert(tree:set_rich_nodes(markdown.rich_rows("# Help\n\nChoose **Open**.")))
+```
+
+Pass UTF-8 display text. The supported markup includes headings, bold
+spans, lists, quotes, rules, fenced code and pipe tables. Each row gets
+a unique string ID within one conversion. An optional second argument
+`highlight_code(text, language)` can annotate fenced blocks with syntax
+spans for the caller to map to colors.
+
 ### Native popup menus
 
 A secondary click on the xui canvas queues
