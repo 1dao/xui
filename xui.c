@@ -748,6 +748,51 @@ bool xui_window_set_theme(xui_window *window, const xui_theme *theme)
     return redraw(window, true);
 }
 
+static const xui_layout_style *find_layout_style(const xui_layout_style *styles, size_t count,
+    const char *name, xui_layout_style_kind kind)
+{
+    const xui_layout_style *found = NULL;
+    for (size_t i = 0; i < count; ++i) {
+        const xui_layout_style *style = &styles[i];
+        if (style->kind != kind || !style->name || strcmp(style->name, name) != 0) continue;
+        if (found) return NULL;
+        found = style;
+    }
+    return found;
+}
+
+bool xui_window_apply_layout_styles(xui_window *window, const xui_layout_style *styles, size_t count,
+    char *error, size_t capacity)
+{
+    if (xui_window_closed(window) || !window->layout || (count && !styles))
+        return window_error(error, capacity, "A loaded layout and style entries are required");
+    const size_t widgets = xui_layout_widget_count(window->layout);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        for (size_t i = 0; i < widgets; ++i) {
+            xui_widget_id id;
+            const char *key = xui_layout_theme_at(window->layout, i, &id);
+            if (!key) continue;
+            const xui_layout_control *control = xui_layout_control_at(window->layout, i);
+            const xui_layout_style_kind kind = control && control->type == XUI_LAYOUT_CONTROL_EDIT
+                ? XUI_STYLE_EDIT : window->ui->widgets[id].kind == BUTTON ? XUI_STYLE_BUTTON : XUI_STYLE_COLOR;
+            const xui_layout_style *style = find_layout_style(styles, count, key, kind);
+            if (!pass) {
+                if (style && (kind != XUI_STYLE_BUTTON || _xui_valid_font_size(style->value.button.text_size)))
+                    continue;
+                if (error && capacity) snprintf(error, capacity, "Missing, duplicate or invalid theme style '%.128s'", key);
+                return false;
+            }
+            if (kind == XUI_STYLE_COLOR) xui_set_color(window->ui, id, style->value.color);
+            else if (kind == XUI_STYLE_BUTTON) {
+                window->ui->widgets[id].button_style = style->value.button;
+                window->ui->widgets[id].use_theme = false;
+            } else if (!_xui_window_host_set_edit_colors(window->host, id, style->value.edit.background,
+                style->value.edit.text)) return window_error(error, capacity, "Could not style native edit");
+        }
+    }
+    return redraw(window, true);
+}
+
 bool xui_window_set_frame_colors(xui_window *window, const xui_color *caption,
     const xui_color *text, const xui_color *border)
 {

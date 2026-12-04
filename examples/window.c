@@ -6,12 +6,12 @@
 static const char layout[] =
     "{\"type\":\"panel\",\"id\":\"root\",\"left\":0,\"top\":0,\"right\":0,\"bottom\":0,\"children\":["
     "{\"type\":\"panel\",\"id\":\"sidebar\",\"children\":["
-    "{\"type\":\"label\",\"id\":\"caption\",\"left\":12,\"top\":12,\"right\":12,\"height\":30,\"text\":\"Native xui\"}]},"
+    "{\"type\":\"label\",\"id\":\"caption\",\"theme\":\"heading\",\"left\":12,\"top\":12,\"right\":12,\"height\":30,\"text\":\"Native xui\"}]},"
     "{\"type\":\"panel\",\"id\":\"divider\",\"color\":\"#344054\"},"
     "{\"type\":\"panel\",\"id\":\"content\",\"children\":["
-    "{\"type\":\"edit\",\"id\":\"edit\",\"left\":12,\"right\":12,\"top\":12,\"height\":32,\"text\":\"Edit this text\"},"
+    "{\"type\":\"edit\",\"id\":\"edit\",\"theme\":\"field\",\"left\":12,\"right\":12,\"top\":12,\"height\":32,\"text\":\"Edit this text\"},"
     "{\"type\":\"select\",\"id\":\"choice\",\"left\":12,\"right\":12,\"top\":52,\"height\":32},"
-    "{\"type\":\"button\",\"id\":\"apply\",\"left\":12,\"top\":96,\"width\":100,\"height\":32,\"text\":\"Apply\",\"on_click\":\"apply\"},"
+    "{\"type\":\"button\",\"id\":\"apply\",\"theme\":\"action\",\"left\":12,\"top\":96,\"width\":100,\"height\":32,\"text\":\"Apply\",\"on_click\":\"apply\"},"
     "{\"type\":\"label\",\"id\":\"status\",\"left\":12,\"top\":140,\"right\":12,\"height\":32}]}]}";
 
 static const char invalid_layout[] =
@@ -45,6 +45,15 @@ int main(int argc, char **argv)
         error[0] = '\0';
     }
     if (!xui_window_load_layout(window, layout, sizeof(layout) - 1, error, sizeof(error))) goto done;
+    const xui_layout_style styles[] = {
+        {"heading", XUI_STYLE_COLOR, {.color = {255, 255, 255, 255}}},
+        {"field", XUI_STYLE_EDIT, {.edit = {{26, 36, 50, 255}, {255, 255, 255, 255}}}},
+        {"action", XUI_STYLE_BUTTON, {.button = xui_default_button_style()}},
+    };
+    if (self_test && (xui_window_apply_layout_styles(window, styles, 2, error, sizeof(error)) ||
+        !strstr(error, "action"))) goto done;
+    error[0] = '\0';
+    if (!xui_window_apply_layout_styles(window, styles, 3, error, sizeof(error))) goto done;
     const xui_widget_id edit = xui_window_find_slot(window, "edit");
     const xui_widget_id choice = xui_window_find(window, "choice");
     const xui_widget_id status = xui_window_find(window, "status");

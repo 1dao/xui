@@ -12,14 +12,14 @@ enum { MAX_WIDGETS = 4096, MAX_DEPTH = 64, MAX_ID_BYTES = 128 };
 enum property {
     TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
     COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, MODE, CHECKED, ITEMS,
-    SELECTED, BOLD, VISIBLE, PLACEHOLDER, SCROLLBAR, SPLITTER, TITLE_BAR, PROPERTY_COUNT
+    SELECTED, BOLD, VISIBLE, PLACEHOLDER, SCROLLBAR, SPLITTER, TITLE_BAR, THEME, PROPERTY_COUNT
 };
 
 static const char *const property_names[] = {
     "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
     "color", "radius", "align", "folders", "children", "on_click", "on_select",
     "mode", "checked", "items", "selected", "bold", "visible", "placeholder", "scrollbar",
-    "splitter", "window_title_bar"
+    "splitter", "window_title_bar", "theme"
 };
 
 typedef struct {
@@ -28,6 +28,7 @@ typedef struct {
     bool slot;
     xui_layout_control control;
     xui_layout_splitter splitter;
+    const char *theme;
 } layout_entry;
 
 struct xui_layout {
@@ -323,6 +324,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
         ((values[MODE] || values[PLACEHOLDER] || values[SCROLLBAR]) && !edit) ||
         (values[VISIBLE] && !yyjson_is_bool(values[VISIBLE])) ||
         ((values[SPLITTER] || values[TITLE_BAR]) && !panel) || (values[CHECKED] && !checkbox) ||
+        (values[THEME] && !panel && !label && !button && !edit) ||
         ((values[ITEMS] || values[SELECTED]) && !select))
         return fail(error, name, "invalid property for widget type");
 
@@ -330,6 +332,9 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
     if (!read_rules(values, &rules)) return fail(error, name, "invalid bounds or conflicting edges");
 
     const char *content = values[TEXT] ? string_value(values[TEXT]) : "";
+    const char *theme = values[THEME] ? string_value(values[THEME]) : NULL;
+    if (values[THEME] && (!theme || !*theme || strlen(theme) > MAX_ID_BYTES))
+        return fail(error, name, "theme key must have 1 to 128 UTF-8 bytes");
     const char *align = values[ALIGN] ? string_value(values[ALIGN]) : "leading";
     xui_color color = label ? (xui_color){255, 255, 255, 255} : (xui_color){0};
     float size = 14, radius = 0;
@@ -353,6 +358,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
     if (widget == XUI_INVALID_WIDGET || !remember_widget(layout, name, widget, slot || edit))
         return fail(error, name, "could not create widget");
     xui_layout_control *control = &layout->entries[layout->count - 1].control;
+    layout->entries[layout->count - 1].theme = theme;
     if (values[SPLITTER] &&
         !read_splitter(&layout->entries[layout->count - 1].splitter, name, widget, values[SPLITTER], error))
         return false;
@@ -493,6 +499,13 @@ const xui_layout_splitter *xui_layout_splitter_at(const xui_layout *layout, size
 const xui_layout_title_bar *xui_layout_get_title_bar(const xui_layout *layout)
 {
     return layout && layout->title_bar.drag ? &layout->title_bar : NULL;
+}
+
+const char *xui_layout_theme_at(const xui_layout *layout, size_t index, xui_widget_id *widget)
+{
+    if (!layout || index >= layout->count || !layout->entries[index].theme) return NULL;
+    if (widget) *widget = layout->entries[index].widget;
+    return layout->entries[index].theme;
 }
 
 void xui_layout_free(xui_layout *layout)

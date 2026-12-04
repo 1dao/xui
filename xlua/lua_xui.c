@@ -1098,7 +1098,7 @@ static const char *submit_lua_form(void *context, const char *const *values, siz
     return error ? error : "Could not submit form";
 }
 
-static const char *form_string(lua_State *L, int table, const char *name, int strings, bool optional)
+static const char *retained_string(lua_State *L, int table, const char *name, int strings, bool optional)
 {
     lua_getfield(L, table, name);
     if (optional && lua_isnil(L, -1)) {
@@ -1124,8 +1124,8 @@ static void read_form_choices(lua_State *L, xui_form_field *field, int strings)
         lua_rawgeti(L, choices, (lua_Integer)i + 1);
         luaL_checktype(L, -1, LUA_TTABLE);
         const int option = lua_gettop(L);
-        options[i] = (xui_form_option){form_string(L, option, "label", strings, false),
-            form_string(L, option, "value", strings, false)};
+        options[i] = (xui_form_option){retained_string(L, option, "label", strings, false),
+            retained_string(L, option, "value", strings, false)};
         lua_pop(L, 1);
     }
     field->options = options;
@@ -1142,11 +1142,11 @@ static int window_show_form(lua_State *L)
     lua_newtable(L);
     const int strings = lua_gettop(L);
     xui_form form = {
-        .title = form_string(L, 2, "title", strings, false),
-        .accept = form_string(L, 2, "accept", strings, false),
-        .cancel = form_string(L, 2, "cancel", strings, false),
-        .alternate = form_string(L, 2, "alternate", strings, true),
-        .confirm_alternate = form_string(L, 2, "confirm_alternate", strings, true),
+        .title = retained_string(L, 2, "title", strings, false),
+        .accept = retained_string(L, 2, "accept", strings, false),
+        .cancel = retained_string(L, 2, "cancel", strings, false),
+        .alternate = retained_string(L, 2, "alternate", strings, true),
+        .confirm_alternate = retained_string(L, 2, "confirm_alternate", strings, true),
     };
     xui_form_field fields[XUI_FORM_MAX_FIELDS] = {0};
     lua_getfield(L, 2, "fields");
@@ -1159,8 +1159,8 @@ static int window_show_form(lua_State *L)
             lua_rawgeti(L, list, (lua_Integer)i + 1);
             luaL_checktype(L, -1, LUA_TTABLE);
             const int field = lua_gettop(L);
-            fields[i].label = form_string(L, field, "label", strings, false);
-            fields[i].value = form_string(L, field, "value", strings, true);
+            fields[i].label = retained_string(L, field, "label", strings, false);
+            fields[i].value = retained_string(L, field, "value", strings, true);
             lua_getfield(L, field, "password");
             if (!lua_isnil(L, -1)) luaL_checktype(L, -1, LUA_TBOOLEAN);
             fields[i].password = lua_toboolean(L, -1);
@@ -1306,6 +1306,54 @@ static int patch_theme_group(lua_State *L, const char *name, const theme_field *
     return 0;
 }
 
+static int window_apply_layout_styles(lua_State *L)
+{
+    luaL_checktype(L, 2, LUA_TTABLE);
+    const size_t count = lua_rawlen(L, 2);
+    luaL_argcheck(L, count <= 4096, 2, "too many layout styles");
+    xui_layout_style *styles = lua_newuserdatauv(L, count * sizeof(*styles), 0);
+    lua_newtable(L);
+    const int keys = lua_gettop(L);
+    for (size_t i = 0; i < count; ++i) {
+        lua_rawgeti(L, 2, (lua_Integer)i + 1);
+        luaL_checktype(L, -1, LUA_TTABLE);
+        const int entry = lua_gettop(L);
+        xui_layout_style *style = &styles[i];
+        style->name = retained_string(L, entry, "name", keys, false);
+        lua_getfield(L, entry, "color");
+        lua_getfield(L, entry, "button");
+        lua_getfield(L, entry, "edit");
+        const bool color = !lua_isnil(L, -3), button = !lua_isnil(L, -2), edit = !lua_isnil(L, -1);
+        luaL_argcheck(L, color + button + edit == 1, 2, "expected one color, button or edit style per entry");
+        if (color) {
+            style->kind = XUI_STYLE_COLOR;
+            lua_pushvalue(L, -3);
+            luaL_argcheck(L, read_theme_color(L, &style->value.color), 2, "invalid layout style color");
+            lua_pop(L, 1);
+        } else if (button) {
+            style->kind = XUI_STYLE_BUTTON;
+            style->value.button = xui_default_button_style();
+            lua_pushvalue(L, -2);
+            patch_theme_group(L, "button", button_fields, (unsigned char *)&style->value.button);
+            lua_pop(L, 1);
+        } else {
+            style->kind = XUI_STYLE_EDIT;
+            luaL_checktype(L, -1, LUA_TTABLE);
+            lua_getfield(L, -1, "background");
+            lua_getfield(L, -2, "text");
+            luaL_argcheck(L, read_theme_color(L, &style->value.edit.text), 2, "invalid edit text color");
+            lua_pop(L, 1);
+            luaL_argcheck(L, read_theme_color(L, &style->value.edit.background), 2, "invalid edit background color");
+            lua_pop(L, 1);
+        }
+        lua_settop(L, keys);
+    }
+    char error[168];
+    if (!xui_window_apply_layout_styles(get_window(L), styles, count, error, sizeof(error))) return fail(L, error);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int window_get_theme(lua_State *L)
 {
     xui_window *window = get_window(L);
@@ -1430,6 +1478,7 @@ int luaopen_xui(lua_State *L)
         {"set_splitter_collapsed", set_splitter_collapsed},
         {"popup_menu", popup_menu}, {"popup_menu_at", popup_menu_at}, {"show_form", window_show_form},
         {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
+        {"apply_layout_styles", window_apply_layout_styles},
         {"set_frame_colors", window_set_frame_colors},
         {"set_title_bar", window_set_title_bar},
         {"open_file", window_open_file}, {"save_file", window_save_file}, {"select_folder", window_select_folder},

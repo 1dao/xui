@@ -90,6 +90,8 @@ const xui_layout_control *xui_layout_control_at(const xui_layout *layout, size_t
 /* Borrowed native window declarations. Entries without a splitter return NULL. */
 const xui_layout_splitter *xui_layout_splitter_at(const xui_layout *layout, size_t index);
 const xui_layout_title_bar *xui_layout_get_title_bar(const xui_layout *layout);
+/* Return the optional theme key for the enumerated widget. */
+const char *xui_layout_theme_at(const xui_layout *layout, size_t index, xui_widget_id *widget);
 /* Returns XUI_INVALID_WIDGET unless the ID belongs to a slot or native edit. */
 xui_widget_id xui_layout_find_slot(const xui_layout *layout, const char *id);
 /* Releases the ID lookup only. Loaded widgets belong to the UI. */

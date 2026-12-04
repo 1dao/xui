@@ -232,6 +232,26 @@ other IDs name distinct buttons without `on_click` bindings. xui wires the
 window commands, paints the maximize or restore label, and keeps the drag
 region and resize edges active. Without this call the system title bar remains.
 
+### Layout theme bindings
+
+Set `"theme": "name"` on a panel, label, button or edit to reference a
+named style. Panels and labels use a color, buttons use a button style,
+and native edits use background and text colors. A bound panel or label
+can still provide a literal `color` for its initial appearance.
+Apply a palette after loading the layout, and apply another to switch
+themes. Each binding must resolve before any declared styles change.
+
+```lua
+assert(window:apply_layout_styles{
+    {name = "heading", color = "#223344"},
+    {name = "primary", button = {normal = "#336699", text = "#FFFFFF"}},
+    {name = "editor", edit = {background = "#FFFFFF", text = "#223344"}},
+})
+```
+
+The C equivalent is `xui_window_apply_layout_styles`. Base button and tree
+styles remain controlled by `set_theme`.
+
 ### Modal forms
 
 `window:show_form(form, submit)` shows a form on the UI thread. Set

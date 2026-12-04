@@ -30,6 +30,17 @@ typedef struct {
 } xui_popup_item;
 typedef enum { XUI_POPUP_ALIGN_LEFT, XUI_POPUP_ALIGN_RIGHT } xui_popup_alignment;
 
+typedef enum { XUI_STYLE_COLOR, XUI_STYLE_BUTTON, XUI_STYLE_EDIT } xui_layout_style_kind;
+typedef struct {
+    const char *name;
+    xui_layout_style_kind kind;
+    union {
+        xui_color color;
+        xui_button_style button;
+        struct { xui_color background, text; } edit;
+    } value;
+} xui_layout_style;
+
 #define XUI_FORM_MAX_FIELDS 32u
 typedef struct { const char *label, *value; } xui_form_option;
 typedef struct {
@@ -131,6 +142,10 @@ bool xui_window_read_tree_selection(const xui_window *window, xui_widget_id id, 
 bool xui_window_set_tree_copy_enabled(xui_window *window, xui_widget_id id, bool enabled);
 bool xui_window_get_theme(const xui_window *window, xui_theme *theme);
 bool xui_window_set_theme(xui_window *window, const xui_theme *theme);
+/* Resolve all layout theme keys before changing styles. Each binding requires
+ * one matching name/kind entry. This leaves the base window theme intact. */
+bool xui_window_apply_layout_styles(xui_window *window, const xui_layout_style *styles, size_t count,
+    char *error, size_t capacity);
 /* Windows 11 native frame colors. Alpha is ignored. Pass NULL for a system
  * default. Returns false when unavailable or any attribute fails. */
 bool xui_window_set_frame_colors(xui_window *window, const xui_color *caption, const xui_color *text, const xui_color *border);
