@@ -1381,9 +1381,10 @@ static INT_PTR form_initialize(HWND window, form_window *state)
             IDRETRY, 14, y, 110, 28)) return form_fail(window);
     if (form->apply && !form_add_control(window, instance, label_font, dpi, L"BUTTON", form->apply, button,
             IDYES, 136, y, 120, 28)) return form_fail(window);
+    const bool show_cancel = form->show_cancel || !read_only;
     const HWND accept = form_add_control(window, instance, label_font, dpi, L"BUTTON", form->accept ? form->accept : L"OK",
-        button, IDOK, (read_only ? 402 : 310) + extra_width, y, 82, 28);
-    if (!accept || (!read_only && !form_add_control(window, instance, label_font, dpi, L"BUTTON",
+        button, IDOK, (show_cancel ? 310 : 402) + extra_width, y, 82, 28);
+    if (!accept || (show_cancel && !form_add_control(window, instance, label_font, dpi, L"BUTTON",
             form->cancel ? form->cancel : L"Cancel", button, IDCANCEL, 402 + extra_width, y, 82, 28))) return form_fail(window);
     SendMessageW(window, DM_SETDEFID, IDOK, 0);
 

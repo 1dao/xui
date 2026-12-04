@@ -37,6 +37,8 @@ struct xui_window {
     bool queue_failed;
     bool setting_control;
     bool close_reported;
+    bool form_active, custom_form_style;
+    xui_form_style form_style;
 };
 
 struct window_splitter {
@@ -100,6 +102,49 @@ xui_window *xui_window_open(int width, int height, const char *title)
     }
     xui_get_bounds(window->ui, XUI_ROOT, &window->viewport);
     return window;
+}
+
+bool xui_window_set_form_style(xui_window *window, const xui_form_style *style)
+{
+    if (xui_window_closed(window)) return false;
+    window->custom_form_style = style != NULL;
+    if (style) window->form_style = *style;
+    return true;
+}
+
+static bool valid_form(const xui_form *form)
+{
+    if (!form || !form->title || !*form->title || !form->accept || !*form->accept || !form->cancel ||
+        !*form->cancel || (form->alternate && !*form->alternate) ||
+        (form->confirm_alternate && !form->alternate) || form->field_count > XUI_FORM_MAX_FIELDS ||
+        (form->field_count && (!form->fields || !form->submit))) return false;
+    for (size_t i = 0; i < form->field_count; ++i) {
+        const xui_form_field *field = &form->fields[i];
+        if (!field->label || !*field->label || (field->options != NULL) != (field->option_count != 0) ||
+            field->option_count > XUI_LAYOUT_MAX_SELECT_ITEMS ||
+            (field->password && field->option_count) || (field->value && strpbrk(field->value, "\r\n"))) return false;
+        for (size_t j = 0; j < field->option_count; ++j) {
+            if (!field->options[j].label || !field->options[j].value) return false;
+        }
+    }
+    return true;
+}
+
+xui_form_result xui_window_show_form(xui_window *window, const xui_form *form, char *error, size_t capacity)
+{
+    if (xui_window_closed(window) || window->form_active || !valid_form(form)) {
+        window_error(error, capacity, "Invalid form, closed window, or form already open");
+        return XUI_FORM_ERROR;
+    }
+    const xui_theme theme = xui_get_theme(window->ui);
+    const xui_color background = window->ui->widgets[XUI_ROOT].color;
+    const xui_form_style style = window->custom_form_style ? window->form_style :
+        (xui_form_style){background, theme.button.text, theme.button.text, _xui_control_outline(&theme),
+            theme.button.normal, theme.button.pressed, theme.tree.indicator, background};
+    window->form_active = true;
+    const xui_form_result result = _xui_window_host_show_form(window->host, form, &style, error, capacity);
+    window->form_active = false;
+    return result;
 }
 
 static bool accept_event(void *context, xui_action_source source, xui_action_event type, const char *name)

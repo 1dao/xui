@@ -58,7 +58,7 @@ static lua_Integer window_dimension(lua_State *L, int index, const char *name)
 
 xui_window **xui_lua_window_handle(lua_State *L)
 {
-    xui_window **handle = lua_newuserdatauv(L, sizeof(*handle), 0);
+    xui_window **handle = lua_newuserdatauv(L, sizeof(*handle), 1);
     *handle = NULL;
     luaL_setmetatable(L, window_type);
     return handle;
@@ -1060,6 +1060,143 @@ static int window_open_file(lua_State *L) { return window_path_dialog(L, XUI_DIA
 static int window_save_file(lua_State *L) { return window_path_dialog(L, XUI_DIALOG_SAVE); }
 static int window_select_folder(lua_State *L) { return window_path_dialog(L, XUI_DIALOG_FOLDER); }
 
+typedef struct {
+    lua_State *lua;
+    int top;
+} lua_form_submit;
+
+typedef struct {
+    const char *const *values;
+    size_t count;
+} lua_form_values;
+
+static int call_form_submit(lua_State *L)
+{
+    const lua_form_values *submission = lua_touserdata(L, 2);
+    lua_pushvalue(L, 1);
+    lua_createtable(L, (int)submission->count, 0);
+    for (size_t i = 0; i < submission->count; ++i) {
+        lua_pushstring(L, submission->values[i]);
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
+    }
+    lua_call(L, 1, 1);
+    return 1;
+}
+
+static const char *submit_lua_form(void *context, const char *const *values, size_t count)
+{
+    const lua_form_submit *submit = context;
+    lua_State *L = submit->lua;
+    lua_settop(L, submit->top);
+    const lua_form_values submission = {values, count};
+    lua_pushcfunction(L, call_form_submit);
+    lua_pushvalue(L, 3);
+    lua_pushlightuserdata(L, (void *)&submission);
+    const int result = lua_pcall(L, 2, 1, 0);
+    if (result == LUA_OK && lua_isnil(L, -1)) return NULL;
+    const char *error = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+    return error ? error : "Could not submit form";
+}
+
+static const char *form_string(lua_State *L, int table, const char *name, int strings, bool optional)
+{
+    lua_getfield(L, table, name);
+    if (optional && lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        return NULL;
+    }
+    const char *value = c_string(L, -1);
+    // The callback may change the supplied tables and run the collector.
+    lua_rawseti(L, strings, (lua_Integer)lua_rawlen(L, strings) + 1);
+    return value;
+}
+
+static void read_form_choices(lua_State *L, xui_form_field *field, int strings)
+{
+    if (lua_isnil(L, -1)) return;
+    luaL_checktype(L, -1, LUA_TTABLE);
+    const int choices = lua_gettop(L);
+    const size_t count = lua_rawlen(L, choices);
+    luaL_argcheck(L, count > 0 && count <= XUI_LAYOUT_MAX_SELECT_ITEMS, 2, "invalid form option count");
+    xui_form_option *options = lua_newuserdatauv(L, count * sizeof(*options), 0);
+    lua_rawseti(L, strings, (lua_Integer)lua_rawlen(L, strings) + 1);
+    for (size_t i = 0; i < count; ++i) {
+        lua_rawgeti(L, choices, (lua_Integer)i + 1);
+        luaL_checktype(L, -1, LUA_TTABLE);
+        const int option = lua_gettop(L);
+        options[i] = (xui_form_option){form_string(L, option, "label", strings, false),
+            form_string(L, option, "value", strings, false)};
+        lua_pop(L, 1);
+    }
+    field->options = options;
+    field->option_count = count;
+}
+
+static int window_show_form(lua_State *L)
+{
+    xui_window *window = get_window(L);
+    if (xui_window_closed(window)) return fail(L, "The xui window is closed");
+    luaL_checktype(L, 2, LUA_TTABLE);
+    if (!lua_isnoneornil(L, 3)) luaL_checktype(L, 3, LUA_TFUNCTION);
+    lua_settop(L, 3);
+    lua_newtable(L);
+    const int strings = lua_gettop(L);
+    xui_form form = {
+        .title = form_string(L, 2, "title", strings, false),
+        .accept = form_string(L, 2, "accept", strings, false),
+        .cancel = form_string(L, 2, "cancel", strings, false),
+        .alternate = form_string(L, 2, "alternate", strings, true),
+        .confirm_alternate = form_string(L, 2, "confirm_alternate", strings, true),
+    };
+    xui_form_field fields[XUI_FORM_MAX_FIELDS] = {0};
+    lua_getfield(L, 2, "fields");
+    if (!lua_isnil(L, -1)) {
+        luaL_checktype(L, -1, LUA_TTABLE);
+        const int list = lua_gettop(L);
+        form.field_count = lua_rawlen(L, list);
+        luaL_argcheck(L, form.field_count <= XUI_FORM_MAX_FIELDS, 2, "too many form fields");
+        for (size_t i = 0; i < form.field_count; ++i) {
+            lua_rawgeti(L, list, (lua_Integer)i + 1);
+            luaL_checktype(L, -1, LUA_TTABLE);
+            const int field = lua_gettop(L);
+            fields[i].label = form_string(L, field, "label", strings, false);
+            fields[i].value = form_string(L, field, "value", strings, true);
+            lua_getfield(L, field, "password");
+            if (!lua_isnil(L, -1)) luaL_checktype(L, -1, LUA_TBOOLEAN);
+            fields[i].password = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, field, "options");
+            read_form_choices(L, &fields[i], strings);
+            lua_pop(L, 2);
+        }
+    }
+    lua_pop(L, 1);
+    form.fields = fields;
+    lua_form_submit context = {L, lua_gettop(L)};
+    if (!lua_isnil(L, 3)) {
+        form.submit = submit_lua_form;
+        form.context = &context;
+    }
+    // A submit callback can access the window, but cannot destroy its modal owner.
+    xui_window **handle = window_handle(L);
+    if (*handle != window) return fail(L, "The xui window was closed while preparing the form");
+    const bool already_open = lua_getiuservalue(L, 1, 1) == LUA_TBOOLEAN && lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    if (already_open) return fail(L, "This window already has a form");
+    lua_pushboolean(L, true);
+    lua_setiuservalue(L, 1, 1);
+    char error[168];
+    const xui_form_result result = xui_window_show_form(window, &form, error, sizeof(error));
+    lua_settop(L, context.top);
+    lua_pushnil(L);
+    lua_setiuservalue(L, 1, 1);
+    if (result == XUI_FORM_ERROR) return fail(L, error);
+    if (result == XUI_FORM_ACCEPTED) lua_pushliteral(L, "accepted");
+    else if (result == XUI_FORM_ALTERNATE) lua_pushliteral(L, "alternate");
+    else lua_pushnil(L);
+    return 1;
+}
+
 static int window_get_clipboard(lua_State *L)
 {
     xui_window *window = get_window(L);
@@ -1270,6 +1407,9 @@ static int window_set_title_bar(lua_State *L)
 static int close_window(lua_State *L)
 {
     xui_window **handle = window_handle(L);
+    const bool has_form = lua_getiuservalue(L, 1, 1) == LUA_TBOOLEAN && lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    if (has_form) return fail(L, "Cannot close a window from its form callback");
     xui_window_destroy(*handle);
     *handle = NULL;
     return 0;
@@ -1288,7 +1428,7 @@ int luaopen_xui(lua_State *L)
         {"set_edit_text", set_edit_text}, {"set_shortcut", set_shortcut},
         {"attach_splitter", attach_splitter}, {"set_splitter_position", set_splitter_position},
         {"set_splitter_collapsed", set_splitter_collapsed},
-        {"popup_menu", popup_menu}, {"popup_menu_at", popup_menu_at},
+        {"popup_menu", popup_menu}, {"popup_menu_at", popup_menu_at}, {"show_form", window_show_form},
         {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
         {"set_frame_colors", window_set_frame_colors},
         {"set_title_bar", window_set_title_bar},

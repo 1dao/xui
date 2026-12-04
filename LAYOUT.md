@@ -232,6 +232,22 @@ other IDs name distinct buttons without `on_click` bindings. xui wires the
 window commands, paints the maximize or restore label, and keeps the drag
 region and resize edges active. Without this call the system title bar remains.
 
+### Modal forms
+
+`window:show_form(form, submit)` shows a form on the UI thread. Set
+`title`, `accept` and `cancel` to button and window labels. The optional
+`fields` list contains `{label, value}` records. Set `password = true`
+for a masked field or `options = {{label = "Display", value = "key"}}`
+for a dropdown. The `submit(values)` callback receives an array in field
+order. Return nil to accept or a string to show a validation message and
+continue editing with the current values.
+
+The call returns `"accepted"`, `"alternate"` for the optional `alternate`
+button, nil on cancellation, or nil and an error message on failure.
+Set `confirm_alternate` to prompt before returning `"alternate"`. The
+owner must stay alive until the form returns. On C hosts, use
+`xui_window_show_form` with the same field and button options.
+
 ### File dialogs and clipboard
 
 `window:open_file(options)`, `window:save_file(options)`, and

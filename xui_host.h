@@ -18,6 +18,8 @@ void _xui_window_host_destroy(xui_window_host *host);
 bool _xui_window_host_closed(const xui_window_host *host);
 bool _xui_window_host_step(xui_window_host *host, int wait_ms, char *error, size_t capacity);
 void _xui_window_host_redraw(xui_window_host *host);
+xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form *form,
+    const xui_form_style *style, char *error, size_t capacity);
 #ifdef _WIN32
 void _xui_window_host_update_theme(xui_window_host *host);
 bool _xui_window_host_set_title_bar(xui_window_host *host, const xui_window_title_bar *title_bar);

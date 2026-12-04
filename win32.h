@@ -227,6 +227,7 @@ typedef struct {
     xui_win32_form_accessory_fn accessory;
     xui_win32_form_preview_fn preview;
     void *context;
+    bool show_cancel; /* Also show Cancel on forms with no editable fields. */
 } xui_win32_form;
 
 /* Fields and labels stay valid throughout the modal call. Result pointers are

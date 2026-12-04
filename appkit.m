@@ -280,10 +280,10 @@ NSTextField *xui_appkit_form_field(NSString *value, NSString *placeholder, BOOL 
     return field;
 }
 
-NSModalResponse xui_appkit_run_form(NSString *title, NSString *detail, NSArray<NSString *> *labels,
+NSAlert *_xui_appkit_create_form(NSString *title, NSString *detail, NSArray<NSString *> *labels,
     NSArray<NSView *> *controls, NSArray<NSString *> *buttons)
 {
-    if (labels.count != controls.count) return NSModalResponseAbort;
+    if (labels.count != controls.count) return nil;
     NSAlert *alert = [NSAlert new];
     alert.messageText = title;
     if (detail.length) alert.informativeText = detail;
@@ -303,7 +303,14 @@ NSModalResponse xui_appkit_run_form(NSString *title, NSString *detail, NSArray<N
         alert.accessoryView = grid;
         [alert.window setInitialFirstResponder:controls.firstObject];
     }
-    return [alert runModal];
+    return alert;
+}
+
+NSModalResponse xui_appkit_run_form(NSString *title, NSString *detail, NSArray<NSString *> *labels,
+    NSArray<NSView *> *controls, NSArray<NSString *> *buttons)
+{
+    NSAlert *alert = _xui_appkit_create_form(title, detail, labels, controls, buttons);
+    return alert ? [alert runModal] : NSModalResponseAbort;
 }
 
 static NSOpenPanel *create_open_panel(BOOL directories, BOOL multiple)

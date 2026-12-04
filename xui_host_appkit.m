@@ -701,6 +701,89 @@ static NSString *optional_string(const char *text)
     return text ? [NSString stringWithUTF8String:text] : nil;
 }
 
+static NSView *form_control(const xui_form_field *field)
+{
+    NSString *value = optional_string(field->value ? field->value : "");
+    if (!value) return nil;
+    if (!field->option_count) return xui_appkit_form_field(value, nil, field->password);
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    NSInteger selected = 0;
+    for (size_t i = 0; i < field->option_count; ++i) {
+        NSString *label = optional_string(field->options[i].label);
+        NSString *itemValue = optional_string(field->options[i].value);
+        if (!label || !itemValue) return nil;
+        // A menu can contain two labels with the same text and different values.
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:label action:NULL keyEquivalent:@""];
+        item.representedObject = itemValue;
+        [popup.menu addItem:item];
+        if ([value isEqualToString:itemValue]) selected = (NSInteger)i;
+    }
+    [popup selectItemAtIndex:selected];
+    return popup;
+}
+
+xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form *form,
+    const xui_form_style *style, char *error, size_t capacity)
+{
+    (void)style;
+    @autoreleasepool {
+        NSString *title = optional_string(form->title);
+        NSString *accept = optional_string(form->accept);
+        NSString *cancel = optional_string(form->cancel);
+        NSString *alternate = optional_string(form->alternate);
+        NSString *confirmation = optional_string(form->confirm_alternate);
+        NSWindow *owner = native_window(host).window;
+        if (!title || !accept || !cancel || (form->alternate && !alternate) ||
+            (form->confirm_alternate && !confirmation) || owner.attachedSheet) {
+            snprintf(error, capacity, "Could not open the form");
+            return XUI_FORM_ERROR;
+        }
+        NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithCapacity:form->field_count];
+        NSMutableArray<NSView *> *controls = [NSMutableArray arrayWithCapacity:form->field_count];
+        for (size_t i = 0; i < form->field_count; ++i) {
+            NSString *label = optional_string(form->fields[i].label);
+            NSView *control = form_control(&form->fields[i]);
+            if (!label || !control) {
+                snprintf(error, capacity, "Could not create form field");
+                return XUI_FORM_ERROR;
+            }
+            [labels addObject:label];
+            [controls addObject:control];
+        }
+        NSArray<NSString *> *buttons = alternate ? @[accept, cancel, alternate] : @[accept, cancel];
+        NSAlert *alert = _xui_appkit_create_form(title, nil, labels, controls, buttons);
+        [owner makeKeyWindow];
+        for (;;) {
+            const NSModalResponse result = [alert runModal];
+            if (result == NSAlertThirdButtonReturn && alternate) {
+                if (!confirmation) return XUI_FORM_ALTERNATE;
+                const NSModalResponse confirmed = xui_appkit_run_form(confirmation, nil, @[], @[], @[cancel, alternate]);
+                return confirmed == NSAlertSecondButtonReturn ? XUI_FORM_ALTERNATE : XUI_FORM_CANCELLED;
+            }
+            if (result != NSAlertFirstButtonReturn) return XUI_FORM_CANCELLED;
+            if (!form->submit) return XUI_FORM_ACCEPTED;
+            const char *values[XUI_FORM_MAX_FIELDS];
+            __attribute__((objc_precise_lifetime)) NSMutableArray<NSString *> *fieldValues =
+                [NSMutableArray arrayWithCapacity:form->field_count];
+            for (size_t i = 0; i < form->field_count; ++i) {
+                NSString *value = form->fields[i].option_count
+                    ? ((NSPopUpButton *)controls[i]).selectedItem.representedObject
+                    : ((NSTextField *)controls[i]).stringValue;
+                values[i] = value.UTF8String;
+                if (!values[i]) {
+                    snprintf(error, capacity, "Could not read form fields");
+                    return XUI_FORM_ERROR;
+                }
+                [fieldValues addObject:value];
+            }
+            const char *message = form->submit(form->context, values, form->field_count);
+            if (!message) return XUI_FORM_ACCEPTED;
+            NSString *detail = optional_string(message);
+            xui_appkit_run_form(title, detail ?: @"Could not submit form", @[], @[], @[@"OK"]);
+        }
+    }
+}
+
 xui_window_result _xui_window_host_pick_path(xui_window_host *host, xui_dialog_kind kind,
     const xui_dialog_options *options, char **path, char *error, size_t capacity)
 {

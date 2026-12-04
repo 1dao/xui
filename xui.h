@@ -30,6 +30,30 @@ typedef struct {
 } xui_popup_item;
 typedef enum { XUI_POPUP_ALIGN_LEFT, XUI_POPUP_ALIGN_RIGHT } xui_popup_alignment;
 
+#define XUI_FORM_MAX_FIELDS 32u
+typedef struct { const char *label, *value; } xui_form_option;
+typedef struct {
+    const char *label, *value;
+    bool password;
+    const xui_form_option *options;
+    size_t option_count;
+} xui_form_field;
+typedef struct {
+    xui_color background, text, heading, outline;
+    xui_color button, button_pressed, focus, field;
+} xui_form_style;
+/* Return NULL to accept or a UTF-8 error message to keep the form open.
+ * The values are borrowed during the call. Keep the window alive until show_form returns. */
+typedef const char *(*xui_form_submit_fn)(void *context, const char *const *values, size_t count);
+typedef struct {
+    const char *title, *accept, *cancel, *alternate, *confirm_alternate;
+    const xui_form_field *fields;
+    size_t field_count;
+    xui_form_submit_fn submit;
+    void *context;
+} xui_form;
+typedef enum { XUI_FORM_ERROR, XUI_FORM_CANCELLED, XUI_FORM_ACCEPTED, XUI_FORM_ALTERNATE } xui_form_result;
+
 typedef struct {
     xui_split_axis axis;
     float size, first_min, second_min;
@@ -135,6 +159,10 @@ xui_window_result xui_window_popup_menu_at(xui_window *window, xui_widget_id wid
     const xui_popup_item *items, size_t count, size_t *selected);
 xui_window_result xui_window_pick_path(xui_window *window, xui_dialog_kind kind,
     const xui_dialog_options *options, char **path, char *error, size_t capacity);
+/* Optional Win32 palette. NULL restores colors derived from the window's theme. */
+bool xui_window_set_form_style(xui_window *window, const xui_form_style *style);
+/* Displays a modal form on the window's UI thread. Supply submit to receive field values. */
+xui_form_result xui_window_show_form(xui_window *window, const xui_form *form, char *error, size_t capacity);
 xui_window_result xui_window_get_clipboard(xui_window *window, char **text);
 bool xui_window_set_clipboard(xui_window *window, const char *text);
 

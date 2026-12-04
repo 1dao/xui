@@ -861,6 +861,103 @@ static wchar_t *optional_wide_string(const char *text)
     return text ? xui_utf8_to_utf16_alloc(text, strlen(text)) : NULL;
 }
 
+typedef struct {
+    const xui_form *form;
+    xui_win32_form native;
+} window_form;
+
+static bool submit_window_form(void *context, HWND dialog, bool saving)
+{
+    const window_form *state = context;
+    const xui_form *form = state->form;
+    const xui_win32_form *native = &state->native;
+    if (!saving || !form->submit) return true;
+    char *values[XUI_FORM_MAX_FIELDS] = {0};
+    const char *borrowed[XUI_FORM_MAX_FIELDS];
+    const char *message = NULL;
+    for (size_t i = 0; i < form->field_count; ++i) {
+        wchar_t *wide = xui_win32_form_read_value(&native->fields[i]);
+        values[i] = wide ? xui_utf16_to_utf8_alloc(wide, wcslen(wide)) : NULL;
+        free(wide);
+        if (!values[i]) {
+            message = "Could not read form fields";
+            break;
+        }
+        borrowed[i] = values[i];
+    }
+    if (!message) message = form->submit(form->context, borrowed, form->field_count);
+    const bool accepted = message == NULL;
+    if (message) {
+        wchar_t *wide = optional_wide_string(message);
+        MessageBoxW(dialog, wide ? wide : L"Could not submit form", native->title, MB_OK | MB_ICONWARNING);
+        free(wide);
+    }
+    for (size_t i = 0; i < form->field_count; ++i) free(values[i]);
+    return accepted;
+}
+
+static bool prepare_form_field(xui_win32_form_field *target, const xui_form_field *field)
+{
+    target->label = optional_wide_string(field->label);
+    target->value = optional_wide_string(field->value ? field->value : "");
+    target->height = 27;
+    target->style = ES_AUTOHSCROLL | (field->password ? ES_PASSWORD : 0);
+    if (!target->label || !target->value) return false;
+    if (!field->option_count) return true;
+    xui_win32_form_option *options = calloc(field->option_count, sizeof(*options));
+    if (!options) return false;
+    target->options = options;
+    target->option_count = field->option_count;
+    for (size_t i = 0; i < field->option_count; ++i) {
+        options[i].label = optional_wide_string(field->options[i].label);
+        options[i].value = optional_wide_string(field->options[i].value);
+        if (!options[i].label || !options[i].value) return false;
+    }
+    return true;
+}
+
+xui_form_result _xui_window_host_show_form(xui_window_host *window, const xui_form *form,
+    const xui_form_style *style, char *error, size_t capacity)
+{
+    xui_win32_form_field fields[XUI_FORM_MAX_FIELDS] = {0};
+    window_form state = {.form = form, .native = {
+        .title = optional_wide_string(form->title), .fields = fields, .field_count = form->field_count,
+        .accept = optional_wide_string(form->accept), .cancel = optional_wide_string(form->cancel),
+        .alternate = optional_wide_string(form->alternate), .preview = submit_window_form, .show_cancel = true,
+    }};
+    state.native.context = &state;
+    wchar_t *confirm = optional_wide_string(form->confirm_alternate);
+    bool ready = state.native.title && state.native.accept && state.native.cancel &&
+        (!form->alternate || state.native.alternate) && (!form->confirm_alternate || confirm);
+    for (size_t i = 0; i < form->field_count && ready; ++i) ready = prepare_form_field(&fields[i], &form->fields[i]);
+    const xui_win32_form_style native_style = {
+        style->background, style->text, style->heading, style->outline,
+        style->button, style->button_pressed, style->focus, {style->background, style->field, style->outline},
+    };
+    const INT_PTR result = ready ? xui_win32_form_show(window->hwnd, &state.native, &native_style) : -1;
+    const bool alternate = result == IDRETRY && (!confirm || MessageBoxW(window->hwnd,
+        confirm, state.native.title, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES);
+    for (size_t i = 0; i < form->field_count; ++i) {
+        free((void *)fields[i].label);
+        free((void *)fields[i].value);
+        for (size_t j = 0; j < fields[i].option_count; ++j) {
+            free((void *)fields[i].options[j].label);
+            free((void *)fields[i].options[j].value);
+        }
+        free((void *)fields[i].options);
+    }
+    free((void *)state.native.title);
+    free((void *)state.native.accept);
+    free((void *)state.native.cancel);
+    free((void *)state.native.alternate);
+    free(confirm);
+    if (result == IDOK) return XUI_FORM_ACCEPTED;
+    if (alternate) return XUI_FORM_ALTERNATE;
+    if (result == IDCANCEL || result == IDRETRY) return XUI_FORM_CANCELLED;
+    snprintf(error, capacity, "Could not open the form");
+    return XUI_FORM_ERROR;
+}
+
 xui_window_result _xui_window_host_pick_path(xui_window_host *window, xui_dialog_kind kind,
     const xui_dialog_options *options, char **path, char *error, size_t capacity)
 {

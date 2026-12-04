@@ -51,6 +51,8 @@ NSTextField *xui_appkit_form_field(NSString *value, NSString *placeholder, BOOL 
  * localized button titles and reads the controls after the modal returns. */
 NSModalResponse xui_appkit_run_form(NSString *title, NSString *detail, NSArray<NSString *> *labels,
     NSArray<NSView *> *controls, NSArray<NSString *> *buttons);
+NSAlert *_xui_appkit_create_form(NSString *title, NSString *detail, NSArray<NSString *> *labels,
+    NSArray<NSView *> *controls, NSArray<NSString *> *buttons);
 
 /* Call on the main thread. Title and initial directory are optional.
  * The completion gets OK with URLs, Cancel, or Abort if a sheet is busy. */
