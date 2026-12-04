@@ -1,6 +1,7 @@
 #include "xui.h"
 #ifdef _WIN32
 #include "win32.h"
+#include <shlobj.h>
 #endif
 
 #include <stdio.h>
@@ -34,6 +35,42 @@ static bool apply_text(xui_window *window, xui_widget_id edit, xui_widget_id sta
     xui_window_free_text(text);
     return updated;
 }
+
+#ifdef _WIN32
+static bool send_test_files(HWND host, POINT point)
+{
+    const wchar_t files[] = L"C:\\fixture\\\u6d4b\u8bd5.txt\0C:\\fixture\\next.txt\0";
+    HGLOBAL memory = GlobalAlloc(GHND, sizeof(DROPFILES) + sizeof(files));
+    if (!memory) return false;
+    DROPFILES *drop = GlobalLock(memory);
+    if (!drop) { GlobalFree(memory); return false; }
+    *drop = (DROPFILES){.pFiles = sizeof(*drop), .pt = point, .fWide = TRUE};
+    memcpy(drop + 1, files, sizeof(files));
+    GlobalUnlock(memory);
+    SendMessageW(host, WM_DROPFILES, (WPARAM)memory, 0);
+    return true;
+}
+
+static bool check_file_drop(xui_window *window, xui_widget_id edit, xui_widget_id target)
+{
+    const HWND host = GetParent(xui_window_win32_edit(window, edit));
+    RECT client;
+    if (!host || !GetClientRect(host, &client) || !xui_window_set_file_drop_target(window, target)) return false;
+    const POINT inside = {client.right * 3 / 4, client.bottom / 2};
+    xui_window_event event;
+    return send_test_files(host, (POINT){0, inside.y}) && !xui_window_poll_event(window, &event) &&
+        send_test_files(host, inside) &&
+        xui_window_poll_event(window, &event) && event.kind == XUI_WINDOW_FILE_DRAG_ENTER &&
+        xui_window_poll_event(window, &event) && event.kind == XUI_WINDOW_FILE_DROP &&
+        strcmp(event.data.text, "C:\\fixture\\\xe6\xb5\x8b\xe8\xaf\x95.txt") == 0 &&
+        xui_window_poll_event(window, &event) && event.kind == XUI_WINDOW_FILE_DROP &&
+        strcmp(event.data.text, "C:\\fixture\\next.txt") == 0 &&
+        xui_window_poll_event(window, &event) && event.kind == XUI_WINDOW_FILE_DRAG_LEAVE &&
+        !xui_window_poll_event(window, &event) &&
+        xui_window_set_file_drop_target(window, XUI_INVALID_WIDGET) &&
+        send_test_files(host, inside) && !xui_window_poll_event(window, &event);
+}
+#endif
 
 int main(int argc, char **argv)
 {
@@ -92,6 +129,9 @@ int main(int argc, char **argv)
             !xui_window_replace_selection(window, edit, "C API") || !apply_text(window, edit, status) ||
             strcmp(xui_window_get_text(window, status), "C API") != 0 ||
             !xui_window_step(window, 0, error, sizeof(error)) || xui_window_poll_event(window, &event)) goto done;
+#ifdef _WIN32
+        if (!check_file_drop(window, edit, content)) goto done;
+#endif
         puts("PASS standalone xui C window");
     } else {
         while (!xui_window_closed(window)) {

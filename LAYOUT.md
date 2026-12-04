@@ -274,6 +274,19 @@ other IDs name distinct buttons without `on_click` bindings. xui wires the
 window commands, paints the maximize or restore label, and keeps the drag
 region and resize edges active. Without this call the system title bar remains.
 
+### File drops
+
+Call `window:set_file_drop_target("editor_panel")` to accept files inside
+the visible, enabled widget. Calling it with `nil` disables file drops.
+Poll `file_drag_enter` and `file_drag_leave` to show and clear a preview,
+and `file_drop` to receive each UTF-8 `path`. A drop includes logical
+window coordinates `x` and `y`. The Win32 fallback for shell messages
+provides enter and leave events around the drop itself.
+
+C callers use `xui_window_set_file_drop_target` and read the path from
+`event.data.text` until the next poll. Files are processed in native
+order, up to 64 per drop. The application decides how to use the paths.
+
 ### Layout theme bindings
 
 Set `"theme": "name"` on a panel, label, button or edit to reference a

@@ -12,13 +12,14 @@ typedef struct xui_window xui_window;
 
 typedef enum {
     XUI_WINDOW_WIDGET, XUI_WINDOW_RESIZE, XUI_WINDOW_CLOSE,
-    XUI_WINDOW_SHORTCUT, XUI_WINDOW_CONTEXT_MENU
+    XUI_WINDOW_SHORTCUT, XUI_WINDOW_CONTEXT_MENU,
+    XUI_WINDOW_FILE_DRAG_ENTER, XUI_WINDOW_FILE_DRAG_LEAVE, XUI_WINDOW_FILE_DROP
 } xui_window_event_kind;
 
 typedef struct {
     xui_window_event_kind kind;
-    xui_layout_event data; /* Widget action, or shortcut name and optional edit ID. */
-    xui_rect viewport;    /* Dimensions for resize, logical x/y for context menus. */
+    xui_layout_event data; /* For file drops, text is one UTF-8 path. */
+    xui_rect viewport;    /* Dimensions for resize, logical x/y for pointer-related events. */
 } xui_window_event;
 
 typedef enum { XUI_WINDOW_OK, XUI_WINDOW_NO_RESULT, XUI_WINDOW_ERROR } xui_window_result;
@@ -88,6 +89,8 @@ bool xui_window_closed(const xui_window *window);
 bool xui_window_step(xui_window *window, int wait_ms, char *error, size_t capacity);
 /* Strings in the event are borrowed until the next poll on this window or its destruction. */
 bool xui_window_poll_event(xui_window *window, xui_window_event *event);
+/* Accept file drops inside a visible, enabled widget. XUI_INVALID_WIDGET disables drops. */
+bool xui_window_set_file_drop_target(xui_window *window, xui_widget_id id);
 bool xui_window_load_layout(xui_window *window, const char *json, size_t length, char *error, size_t capacity);
 /* Load a layout from a native path, subject to XUI_LAYOUT_MAX_BYTES. */
 bool xui_window_load_layout_file(xui_window *window, const xui_path_char *path, char *error, size_t capacity);

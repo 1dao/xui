@@ -28,6 +28,8 @@
 @interface XUIWindowCanvas : XUIAppKitMetalView
 @property(nonatomic, assign) xui_window_context_menu contextMenuEvent;
 @property(nonatomic, assign) void *contextMenuContext;
+@property(nonatomic, assign) xui_window_file_drag fileDrag;
+@property(nonatomic, assign) xui_window_file_drop fileDrop;
 @end
 
 @implementation XUIWindowCanvas
@@ -44,6 +46,50 @@
     if (self.contextMenuEvent)
         self.contextMenuEvent(self.contextMenuContext, [self xuiPositionForEvent:event]);
     return nil;
+}
+
+- (xui_point)fileDropPoint:(id<NSDraggingInfo>)sender
+{
+    const NSPoint point = [self convertPoint:sender.draggingLocation fromView:nil];
+    const NSPoint origin = self.bounds.origin;
+    return (xui_point){point.x - origin.x, point.y - origin.y};
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender
+{
+    const BOOL files = [sender.draggingPasteboard canReadObjectForClasses:@[NSURL.class]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    return self.fileDrag && self.fileDrag(self.contextMenuContext, [self fileDropPoint:sender],
+        files && (sender.draggingSourceOperationMask & NSDragOperationCopy)) ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender
+{
+    return [self draggingUpdated:sender];
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)sender
+{
+    (void)sender;
+    if (self.fileDrag) self.fileDrag(self.contextMenuContext, (xui_point){0}, false);
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender
+{
+    BOOL delivered = NO;
+    if (self.fileDrop && [self draggingUpdated:sender] == NSDragOperationCopy) {
+        NSArray<NSURL *> *urls = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class]
+            options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+        const xui_point point = [self fileDropPoint:sender];
+        for (NSUInteger i = 0; i < urls.count && i < 64; ++i) {
+            const char *path = urls[i].path.UTF8String;
+            if (!path || !*path) continue;
+            self.fileDrop(self.contextMenuContext, point, path);
+            delivered = YES;
+        }
+    }
+    [self draggingExited:sender];
+    return delivered;
 }
 @end
 
@@ -194,6 +240,16 @@ static XUIWindowHost *native_window(const xui_window_host *host)
     return (__bridge XUIWindowHost *)host;
 }
 
+bool _xui_window_host_set_file_drop(xui_window_host *host, xui_window_file_drag drag, xui_window_file_drop drop)
+{
+    XUIWindowCanvas *canvas = native_window(host).canvas;
+    canvas.fileDrag = drag;
+    canvas.fileDrop = drop;
+    if (drag) [canvas registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+    else [canvas unregisterDraggedTypes];
+    return true;
+}
+
 static xui_widget_id focused_edit(XUIWindowHost *window)
 {
     NSResponder *responder = window.window.firstResponder;
@@ -328,6 +384,9 @@ void _xui_window_host_destroy(xui_window_host *host)
         }
         window.canvas.delegate = nil;
         window.canvas.contextMenuEvent = NULL;
+        [window.canvas unregisterDraggedTypes];
+        window.canvas.fileDrag = NULL;
+        window.canvas.fileDrop = NULL;
         window.canvas.ui = NULL;
         window.window.delegate = nil;
         if (!window.closed) [window.window close];

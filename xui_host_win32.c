@@ -6,7 +6,10 @@
 #include "win32.h"
 
 #include <commctrl.h>
+#include <ole2.h>
+#include <shellapi.h>
 #include <windowsx.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +26,13 @@ typedef struct window_win32_splitter {
     void *context;
 } window_win32_splitter;
 
+typedef struct {
+    IDropTarget base;
+    LONG refs;
+    xui_window_host *host;
+    bool has_files;
+} window_drop_target;
+
 struct xui_window_host {
     HWND hwnd;
     HWND choice_popup;
@@ -37,10 +47,164 @@ struct xui_window_host {
     xui_window_shortcut_event shortcut_event;
     xui_window_layout_update layout_update;
     xui_window_context_menu context_menu;
+    xui_window_file_drag file_drag;
+    xui_window_file_drop file_drop;
+    window_drop_target *drop_target;
     xui_window_title_bar title_bar;
     window_win32_splitter *splitters;
     void *control_context;
 };
+
+static xui_point file_drop_point(HWND hwnd, POINT point)
+{
+    const UINT dpi = GetDpiForWindow(hwnd);
+    const float scale = dpi ? dpi / 96.0f : 1.0f;
+    return (xui_point){point.x / scale, point.y / scale};
+}
+
+static bool deliver_file_drop(xui_window_host *host, HDROP files, xui_point point)
+{
+    bool delivered = false;
+    const UINT count = DragQueryFileW(files, UINT_MAX, NULL, 0);
+    for (UINT i = 0; i < count && i < 64; ++i) {
+        const UINT length = DragQueryFileW(files, i, NULL, 0);
+        if (!length || length >= 32768) continue;
+        wchar_t *wide = malloc((length + 1) * sizeof(*wide));
+        if (!wide) break;
+        char *path = DragQueryFileW(files, i, wide, length + 1) == length
+            ? xui_utf16_to_utf8_alloc(wide, length) : NULL;
+        free(wide);
+        if (path) {
+            host->file_drop(host->control_context, point, path);
+            free(path);
+            delivered = true;
+        }
+    }
+    return delivered;
+}
+
+static ULONG STDMETHODCALLTYPE drop_target_retain(IDropTarget *target)
+{
+    return InterlockedIncrement(&((window_drop_target *)target)->refs);
+}
+
+static ULONG STDMETHODCALLTYPE drop_target_release(IDropTarget *target)
+{
+    const ULONG refs = InterlockedDecrement(&((window_drop_target *)target)->refs);
+    if (!refs) free(target);
+    return refs;
+}
+
+static HRESULT STDMETHODCALLTYPE drop_target_query(IDropTarget *target, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IDropTarget)) return E_NOINTERFACE;
+    *out = target;
+    drop_target_retain(target);
+    return S_OK;
+}
+
+static bool drop_target_point(window_drop_target *target, POINTL screen, DWORD effect, xui_point *point)
+{
+    xui_window_host *host = target->host;
+    if (!host) return false;
+    POINT client = {screen.x, screen.y};
+    const bool active = target->has_files && (effect & DROPEFFECT_COPY) && ScreenToClient(host->hwnd, &client);
+    *point = active ? file_drop_point(host->hwnd, client) : (xui_point){0};
+    return host->file_drag(host->control_context, *point, active);
+}
+
+static HRESULT STDMETHODCALLTYPE drop_target_over(IDropTarget *object, DWORD keys, POINTL screen, DWORD *effect)
+{
+    (void)keys;
+    xui_point point;
+    *effect = drop_target_point((window_drop_target *)object, screen, *effect, &point)
+        ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+    return S_OK;
+}
+
+static FORMATETC file_drop_format(void)
+{
+    return (FORMATETC){CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+}
+
+static HRESULT STDMETHODCALLTYPE drop_target_enter(IDropTarget *object, IDataObject *data,
+    DWORD keys, POINTL screen, DWORD *effect)
+{
+    window_drop_target *target = (window_drop_target *)object;
+    FORMATETC format = file_drop_format();
+    target->has_files = data && data->lpVtbl->QueryGetData(data, &format) == S_OK;
+    return drop_target_over(object, keys, screen, effect);
+}
+
+static HRESULT STDMETHODCALLTYPE drop_target_leave(IDropTarget *object)
+{
+    window_drop_target *target = (window_drop_target *)object;
+    target->has_files = false;
+    if (target->host) target->host->file_drag(target->host->control_context, (xui_point){0}, false);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE drop_target_drop(IDropTarget *object, IDataObject *data,
+    DWORD keys, POINTL screen, DWORD *effect)
+{
+    (void)keys;
+    window_drop_target *target = (window_drop_target *)object;
+    xui_point point;
+    bool delivered = false;
+    if (data && drop_target_point(target, screen, *effect, &point)) {
+        FORMATETC format = file_drop_format();
+        STGMEDIUM medium = {0};
+        if (SUCCEEDED(data->lpVtbl->GetData(data, &format, &medium))) {
+            if (medium.tymed == TYMED_HGLOBAL && medium.hGlobal && target->host)
+                delivered = deliver_file_drop(target->host, (HDROP)medium.hGlobal, point);
+            ReleaseStgMedium(&medium);
+        }
+    }
+    drop_target_leave(object);
+    *effect = delivered ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+    return S_OK;
+}
+
+static IDropTargetVtbl file_drop_vtable = {
+    drop_target_query, drop_target_retain, drop_target_release, drop_target_enter,
+    drop_target_over, drop_target_leave, drop_target_drop
+};
+
+static void revoke_file_drop(xui_window_host *window)
+{
+    if (!window->drop_target) return;
+    window_drop_target *target = window->drop_target;
+    window->drop_target = NULL;
+    target->host = NULL;
+    RevokeDragDrop(window->hwnd);
+    drop_target_release(&target->base);
+    OleUninitialize();
+}
+
+bool _xui_window_host_set_file_drop(xui_window_host *window, xui_window_file_drag drag,
+    xui_window_file_drop drop)
+{
+    if (!drag) {
+        revoke_file_drop(window);
+        DragAcceptFiles(window->hwnd, FALSE);
+    } else if (!window->file_drag && SUCCEEDED(OleInitialize(NULL))) {
+        window_drop_target *target = calloc(1, sizeof(*target));
+        if (target) {
+            target->base.lpVtbl = &file_drop_vtable;
+            target->refs = 1;
+            target->host = window;
+            if (SUCCEEDED(RegisterDragDrop(window->hwnd, &target->base))) window->drop_target = target;
+            else drop_target_release(&target->base);
+        }
+        if (!window->drop_target) OleUninitialize();
+    }
+    window->file_drag = drag;
+    window->file_drop = drop;
+    if (drag && !window->drop_target) DragAcceptFiles(window->hwnd, TRUE);
+    return true;
+}
 
 typedef struct {
     xui_window_host *window;
@@ -249,6 +413,21 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     if (xui_win32_input_message(window->input, hwnd, message, wparam, lparam, false,
         dispatch_input, window, &result)) return result;
     switch (message) {
+    case WM_DROPFILES: {
+        const HDROP files = (HDROP)wparam;
+        POINT client;
+        if (window->file_drag && DragQueryPoint(files, &client)) {
+            const xui_point point = file_drop_point(hwnd, client);
+            if (window->file_drag(window->control_context, point, true))
+                deliver_file_drop(window, files, point);
+            window->file_drag(window->control_context, point, false);
+        }
+        DragFinish(files);
+        return 0;
+    }
+    case WM_DESTROY:
+        revoke_file_drop(window);
+        break;
     case WM_NCCALCSIZE:
         if (window->title_bar.drag == XUI_ROOT) break;
         if (IsZoomed(hwnd)) {

@@ -1070,6 +1070,19 @@ static int set_shortcut(lua_State *L)
     return 1;
 }
 
+static int window_set_file_drop_target(lua_State *L)
+{
+    xui_window *window = get_window(L);
+    xui_widget_id id = XUI_INVALID_WIDGET;
+    if (!lua_isnoneornil(L, 2)) {
+        id = xui_window_find(window, c_string(L, 2));
+        if (id == XUI_INVALID_WIDGET) return fail(L, "Unknown file drop target");
+    }
+    if (!xui_window_set_file_drop_target(window, id)) return fail(L, "Could not set file drop target");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int poll_event(lua_State *L)
 {
     xui_window *window = get_window(L);
@@ -1104,7 +1117,17 @@ static int poll_event(lua_State *L)
         }
         break;
     case XUI_WINDOW_CONTEXT_MENU:
-        lua_pushliteral(L, "context_menu");
+    case XUI_WINDOW_FILE_DRAG_ENTER:
+    case XUI_WINDOW_FILE_DRAG_LEAVE:
+    case XUI_WINDOW_FILE_DROP:
+        if (event->kind == XUI_WINDOW_CONTEXT_MENU) lua_pushliteral(L, "context_menu");
+        else if (event->kind == XUI_WINDOW_FILE_DRAG_ENTER) lua_pushliteral(L, "file_drag_enter");
+        else if (event->kind == XUI_WINDOW_FILE_DRAG_LEAVE) lua_pushliteral(L, "file_drag_leave");
+        else {
+            lua_pushstring(L, event->data.text);
+            lua_setfield(L, -2, "path");
+            lua_pushliteral(L, "file_drop");
+        }
         lua_setfield(L, -2, "type");
         lua_pushnumber(L, event->viewport.x);
         lua_setfield(L, -2, "x");
@@ -1686,6 +1709,7 @@ int luaopen_xui(lua_State *L)
         {"step", step}, {"should_close", should_close}, {"close", close_window}, {"size", window_size},
         {"load_layout", load_layout}, {"load_layout_file", load_layout_file},
         {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
+        {"set_file_drop_target", window_set_file_drop_target},
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
         {"set_edit_text", set_edit_text}, {"set_shortcut", set_shortcut},
         {"attach_splitter", attach_splitter}, {"set_splitter_position", set_splitter_position},

@@ -36,6 +36,8 @@ struct xui_window {
     window_shortcut *shortcuts;
     window_splitter *splitters;
     size_t count;
+    xui_widget_id file_drop_target;
+    bool file_drag_over;
     xui_rect viewport;
     bool queue_failed;
     bool setting_control;
@@ -95,6 +97,7 @@ xui_window *xui_window_open(int width, int height, const char *title)
     if (!title) title = "xui";
     xui_window *window = calloc(1, sizeof(*window));
     if (!window) return NULL;
+    window->file_drop_target = XUI_INVALID_WIDGET;
     window->ui = xui_create((xui_color){20, 27, 39, 255});
     window->host = window->ui
         ? _xui_window_host_create(window->ui, (int)width, (int)height, title,
@@ -189,6 +192,41 @@ static void queue_event(xui_window *window, xui_window_event_kind kind, const xu
 static void enqueue_event(void *context, const xui_layout_event *data)
 {
     queue_event(context, XUI_WINDOW_WIDGET, data, (xui_rect){0});
+}
+
+static bool update_file_drag(void *context, xui_point point, bool active)
+{
+    xui_window *window = context;
+    const xui_widget_id id = window->file_drop_target;
+    xui_rect bounds;
+    const bool over = active && xui_is_enabled(window->ui, id) &&
+        xui_get_visible_bounds(window->ui, id, &bounds) &&
+        point.x >= bounds.x && point.x < bounds.x + bounds.width &&
+        point.y >= bounds.y && point.y < bounds.y + bounds.height;
+    if (over != window->file_drag_over) {
+        window->file_drag_over = over;
+        queue_event(window, over ? XUI_WINDOW_FILE_DRAG_ENTER : XUI_WINDOW_FILE_DRAG_LEAVE, NULL,
+            (xui_rect){.x = point.x, .y = point.y});
+    }
+    return over;
+}
+
+static void enqueue_file_drop(void *context, xui_point point, const char *path)
+{
+    const xui_layout_event data = {.text = path};
+    queue_event(context, XUI_WINDOW_FILE_DROP, &data, (xui_rect){.x = point.x, .y = point.y});
+}
+
+bool xui_window_set_file_drop_target(xui_window *window, xui_widget_id id)
+{
+    if (xui_window_closed(window) || (id != XUI_INVALID_WIDGET && id >= window->ui->count)) return false;
+    if (id == window->file_drop_target) return true;
+    const bool enable = id != XUI_INVALID_WIDGET;
+    if (!_xui_window_host_set_file_drop(window->host, enable ? update_file_drag : NULL,
+        enable ? enqueue_file_drop : NULL)) return false;
+    update_file_drag(window, (xui_point){0}, false);
+    window->file_drop_target = id;
+    return true;
 }
 
 static bool can_copy_tree(const xui_window *window, xui_widget_id id)

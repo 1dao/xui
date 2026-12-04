@@ -9,6 +9,8 @@ typedef bool (*xui_window_shortcut_event)(void *context, const xui_input_event *
 typedef void (*xui_window_layout_update)(void *context);
 typedef void (*xui_window_splitter_drag)(void *context, xui_point point);
 typedef void (*xui_window_context_menu)(void *context, xui_point point);
+typedef bool (*xui_window_file_drag)(void *context, xui_point point, bool active);
+typedef void (*xui_window_file_drop)(void *context, xui_point point, const char *path);
 
 /* The host borrows the UI until it is destroyed. All calls use the UI thread. */
 xui_window_host *_xui_window_host_create(xui_ui *ui, int width, int height, const char *title,
@@ -16,6 +18,8 @@ xui_window_host *_xui_window_host_create(xui_ui *ui, int width, int height, cons
     xui_window_layout_update layout_update, xui_window_context_menu context_menu, void *context);
 void _xui_window_host_destroy(xui_window_host *host);
 bool _xui_window_host_closed(const xui_window_host *host);
+bool _xui_window_host_set_file_drop(xui_window_host *host,
+    xui_window_file_drag drag, xui_window_file_drop drop);
 bool _xui_window_host_step(xui_window_host *host, int wait_ms, char *error, size_t capacity);
 void _xui_window_host_redraw(xui_window_host *host);
 xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form *form,
