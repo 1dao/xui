@@ -355,6 +355,8 @@ xui_window_host *_xui_window_host_create(xui_ui *ui, int width, int height, cons
         host.window.delegate = host;
         host.window.acceptsMouseMovedEvents = YES;
         host.canvas.ui = ui;
+        __weak XUIWindowHost *weak_host = host;
+        host.canvas.onXuiLayoutChanged = ^{ [weak_host syncControls]; };
         host.canvas.contextMenuEvent = context_menu;
         host.canvas.contextMenuContext = context;
         host.canvas.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -383,6 +385,7 @@ void _xui_window_host_destroy(xui_window_host *host)
             splitter.onDrag = nil;
         }
         window.canvas.delegate = nil;
+        window.canvas.onXuiLayoutChanged = nil;
         window.canvas.contextMenuEvent = NULL;
         [window.canvas unregisterDraggedTypes];
         window.canvas.fileDrag = NULL;

@@ -683,7 +683,7 @@ static int widget_scroll_position(lua_State *L)
     if (xui_window_closed(window)) return fail(L, "The xui window is closed");
     float position, limit;
     if (!xui_window_get_scroll(window, widget.id, &position, &limit))
-        return fail(L, "The widget has no tree viewport");
+        return fail(L, "The widget has no scrollable viewport");
     lua_pushnumber(L, position);
     lua_pushnumber(L, limit);
     return 2;
@@ -696,7 +696,7 @@ static int widget_scroll_to(lua_State *L)
     const lua_Number position = luaL_checknumber(L, 2);
     luaL_argcheck(L, isfinite(position) && position >= -FLT_MAX && position <= FLT_MAX, 2, "invalid scroll position");
     if (xui_window_closed(window)) return fail(L, "The xui window is closed");
-    if (!xui_window_set_scroll(window, widget.id, (float)position)) return fail(L, "The widget has no tree viewport");
+    if (!xui_window_set_scroll(window, widget.id, (float)position)) return fail(L, "The widget has no scrollable viewport");
     lua_pushboolean(L, true);
     return 1;
 }

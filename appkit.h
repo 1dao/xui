@@ -9,6 +9,7 @@
  * loss events to xui. The host clears the UI pointer before destroying the UI. */
 @interface XUIAppKitMetalView : MTKView
 @property(nonatomic, assign) xui_ui *ui;
+@property(nonatomic, copy) void (^onXuiLayoutChanged)(void);
 - (xui_point)xuiPositionForEvent:(NSEvent *)event;
 @end
 

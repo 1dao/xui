@@ -304,6 +304,7 @@ static unsigned dispatch_input(void *context, const xui_input_event *event)
 {
     xui_window_host *window = context;
     const unsigned flags = xui_dispatch_input(window->ui, event);
+    if (flags & XUI_INPUT_LAYOUT) _xui_window_host_sync_controls(window);
     if (flags & XUI_INPUT_REDRAW) InvalidateRect(window->hwnd, NULL, FALSE);
     return flags;
 }

@@ -202,6 +202,11 @@ bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius);
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
 /* Add insets to existing anchors, preserving the original layout rules. */
 bool xui_set_layout_insets(xui_ui *ui, xui_widget_id id, xui_insets insets);
+/* Scrollable panels reserve a scrollbar gutter on the right. Their content
+ * extends to the furthest visible child's bottom edge, plus any flow padding. */
+bool xui_panel_set_scrollable(xui_ui *ui, xui_widget_id id, bool enabled);
+bool xui_panel_get_scroll(const xui_ui *ui, xui_widget_id id, float *position, float *limit);
+bool xui_panel_set_scroll(xui_ui *ui, xui_widget_id id, float position);
 /* Hidden widgets retain their rules and leave their parent's flow while hidden.
  * Hiding a container also hides its children. */
 bool xui_set_visible(xui_ui *ui, xui_widget_id id, bool visible);
@@ -284,7 +289,8 @@ typedef enum {
 } xui_key;
 
 enum { XUI_MOD_SHIFT = 1, XUI_MOD_CONTROL = 2, XUI_MOD_ALT = 4, XUI_MOD_SUPER = 8 };
-enum { XUI_INPUT_HANDLED = 1, XUI_INPUT_REDRAW = 2, XUI_INPUT_CAPTURE = 4 };
+/* Reposition native controls when input scrolls a panel's children. */
+enum { XUI_INPUT_HANDLED = 1, XUI_INPUT_REDRAW = 2, XUI_INPUT_CAPTURE = 4, XUI_INPUT_LAYOUT = 8 };
 
 /* Pointer positions are logical window coordinates. Positive scroll rows move
  * toward the bottom or right. Text is committed UTF-8, borrowed during dispatch. */

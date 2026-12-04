@@ -66,6 +66,8 @@ typedef struct {
     bool tree_copy_enabled;
     bool hidden;
     bool disabled;
+    bool scroll_panel;
+    float panel_scroll;
     xui_click_fn click;
     xui_select_fn select;
     void *context;
@@ -100,6 +102,7 @@ struct xui_ui {
     hit hovered, pressed;
     xui_widget_id focused, captured;
     float scroll_grab;
+    size_t scroll_version;
     xui_theme theme;
 };
 
@@ -136,7 +139,7 @@ void _xui_tree_press_row(xui_ui *ui, xui_point position);
 void _xui_tree_press_scrollbar(xui_ui *ui, xui_point position);
 void _xui_activate_tree(xui_ui *ui, widget *value, hit target, xui_point position);
 bool _xui_tree_double_click(xui_ui *ui, hit target, xui_point position);
-bool _xui_tree_scroll(xui_ui *ui, hit target, xui_point position, float rows);
+bool _xui_tree_scroll(xui_ui *ui, hit target, float rows);
 unsigned _xui_tree_key(xui_ui *ui, xui_widget_id id, xui_key key, bool repeat);
 
 #endif

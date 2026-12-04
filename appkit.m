@@ -22,7 +22,9 @@ static unsigned input_modifiers(NSEvent *event)
 
 - (void)dispatchXuiInput:(xui_input_event)input
 {
-    if (xui_dispatch_input(self.ui, &input) & XUI_INPUT_REDRAW) [self setNeedsDisplay:YES];
+    const unsigned flags = xui_dispatch_input(self.ui, &input);
+    if ((flags & XUI_INPUT_LAYOUT) && self.onXuiLayoutChanged) self.onXuiLayoutChanged();
+    if (flags & XUI_INPUT_REDRAW) [self setNeedsDisplay:YES];
 }
 
 - (void)xuiWindowResignedKey:(NSNotification *)notification

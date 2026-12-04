@@ -1175,7 +1175,7 @@ bool _xui_tree_double_click(xui_ui *ui, hit target, xui_point position)
     return true;
 }
 
-bool _xui_tree_scroll(xui_ui *ui, hit target, xui_point position, float rows)
+bool _xui_tree_scroll(xui_ui *ui, hit target, float rows)
 {
     const widget *value = &ui->widgets[target.widget];
     if (!value->tree) return false;
@@ -1183,7 +1183,7 @@ bool _xui_tree_scroll(xui_ui *ui, hit target, xui_point position, float rows)
     const float limit = max_scroll(value->tree, row_height, target.viewport_height);
     const float previous = fminf(value->tree->scroll, limit);
     value->tree->scroll = fminf(limit, fmaxf(0, previous + rows * row_height));
-    return _xui_pointer_move(ui, position) || value->tree->scroll != previous;
+    return value->tree->scroll != previous;
 }
 
 /* Visible nodes retain their preorder indices, so they can be searched by index. */

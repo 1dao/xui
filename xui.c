@@ -772,12 +772,17 @@ bool xui_window_set_rich_nodes(xui_window *window, xui_widget_id id, const xui_t
 
 bool xui_window_get_scroll(const xui_window *window, xui_widget_id id, float *position, float *limit)
 {
-    return !xui_window_closed(window) && position && limit && xui_tree_get_scroll(window->ui, id, position, limit);
+    return !xui_window_closed(window) && position && limit &&
+        (xui_panel_get_scroll(window->ui, id, position, limit) || xui_tree_get_scroll(window->ui, id, position, limit));
 }
 
 bool xui_window_set_scroll(xui_window *window, xui_widget_id id, float position)
 {
-    return !xui_window_closed(window) && redraw(window, xui_tree_set_scroll(window->ui, id, position));
+    if (xui_window_closed(window)) return false;
+    if (!xui_panel_set_scroll(window->ui, id, position))
+        return redraw(window, xui_tree_set_scroll(window->ui, id, position));
+    _xui_window_host_sync_controls(window->host);
+    return redraw(window, true);
 }
 
 bool xui_window_get_tree_selection(const xui_window *window, xui_widget_id id, const char **node, const char **label)

@@ -1,6 +1,7 @@
 #include "ui.inl"
 #include "utils.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 
@@ -89,20 +90,57 @@ bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius)
 
 static void update_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
 
+static float content_width(const widget *value)
+{
+    return fmaxf(0, value->bounds.width - (value->scroll_panel ? XUI_SCROLLBAR_GUTTER : 0));
+}
+
+static float panel_scroll_limit(const xui_ui *ui, const widget *panel)
+{
+    float bottom = 0;
+    for (xui_widget_id child = panel->first_child; child != NONE; child = ui->widgets[child].next) {
+        const widget *item = &ui->widgets[child];
+        if (!item->hidden) {
+            const double edge = (double)item->bounds.y + item->bounds.height + panel->flow.padding;
+            bottom = fmaxf(bottom, (float)fmin(edge, FLT_MAX));
+        }
+    }
+    return fmaxf(0, bottom - fmaxf(0, panel->bounds.height));
+}
+
+static bool set_panel_scroll(xui_ui *ui, widget *panel, float position)
+{
+    const float limit = panel->scroll_panel ? panel_scroll_limit(ui, panel) : 0;
+    position = fminf(limit, fmaxf(0, position));
+    if (position == panel->panel_scroll) return false;
+    panel->panel_scroll = position;
+    ++ui->scroll_version;
+    return true;
+}
+
+static void clamp_parent_scroll(xui_ui *ui, xui_widget_id id)
+{
+    const xui_widget_id parent = ui->widgets[id].parent;
+    if (parent != NONE && ui->widgets[parent].scroll_panel) {
+        widget *panel = &ui->widgets[parent];
+        set_panel_scroll(ui, panel, panel->panel_scroll);
+    }
+}
+
 static void place_anchored_widget(xui_ui *ui, xui_widget_id id)
 {
     const widget *value = &ui->widgets[id];
     const xui_layout_rules rules = value->layout;
     const xui_insets insets = value->insets;
-    const xui_rect parent = ui->widgets[value->parent].bounds;
+    const widget *parent = &ui->widgets[value->parent];
     xui_rect bounds = {rules.left + insets.left, rules.top + insets.top, rules.width, rules.height};
     if (rules.edges & XUI_LAYOUT_RIGHT) {
-        const float end = fmaxf(0, parent.width) - rules.right - insets.right;
+        const float end = content_width(parent) - rules.right - insets.right;
         if (rules.edges & XUI_LAYOUT_LEFT) bounds.width = fmaxf(0, end - bounds.x);
         else bounds.x = end - bounds.width;
     }
     if (rules.edges & XUI_LAYOUT_BOTTOM) {
-        const float end = fmaxf(0, parent.height) - rules.bottom - insets.bottom;
+        const float end = fmaxf(0, parent->bounds.height) - rules.bottom - insets.bottom;
         if (rules.edges & XUI_LAYOUT_TOP) bounds.height = fmaxf(0, end - bounds.y);
         else bounds.y = end - bounds.height;
     }
@@ -113,8 +151,8 @@ static void place_flow_children(xui_ui *ui, const widget *container)
 {
     const xui_flow_layout flow = container->flow;
     const bool row = flow.axis == XUI_FLOW_ROW;
-    const float main_extent = row ? container->bounds.width : container->bounds.height;
-    const float cross_extent = row ? container->bounds.height : container->bounds.width;
+    const float main_extent = row ? content_width(container) : container->bounds.height;
+    const float cross_extent = row ? container->bounds.height : content_width(container);
     const float cross_space = fmaxf(0, cross_extent - 2 * flow.padding);
     float fixed = 0, total_grow = 0;
     size_t count = 0;
@@ -149,16 +187,49 @@ void _xui_apply_flow_layout(xui_ui *ui, xui_widget_id id, xui_flow_layout flow)
     place_flow_children(ui, value);
 }
 
+static void layout_children(xui_ui *ui, widget *value)
+{
+    if (value->flow.axis != XUI_FLOW_NONE) place_flow_children(ui, value);
+    for (xui_widget_id child = value->first_child; child != NONE; child = ui->widgets[child].next) {
+        if (ui->widgets[child].layout.edges) place_anchored_widget(ui, child);
+    }
+    if (value->scroll_panel) set_panel_scroll(ui, value, value->panel_scroll);
+}
+
 static void update_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds)
 {
     widget *value = &ui->widgets[id];
     const bool resized = value->bounds.width != bounds.width || value->bounds.height != bounds.height;
     value->bounds = bounds;
-    if (!resized) return;
-    if (value->flow.axis != XUI_FLOW_NONE) place_flow_children(ui, value);
-    for (xui_widget_id child = value->first_child; child != NONE; child = ui->widgets[child].next) {
-        if (ui->widgets[child].layout.edges) place_anchored_widget(ui, child);
-    }
+    if (resized) layout_children(ui, value);
+}
+
+bool xui_panel_set_scrollable(xui_ui *ui, xui_widget_id id, bool enabled)
+{
+    if (!ui || id == XUI_ROOT || id >= ui->count || ui->widgets[id].kind != PANEL) return false;
+    widget *panel = &ui->widgets[id];
+    if (panel->scroll_panel == enabled) return true;
+    if (ui->pressed.widget == id && ui->pressed.scrollbar) _xui_cancel_pointer(ui);
+    panel->scroll_panel = enabled;
+    if (!enabled) set_panel_scroll(ui, panel, 0);
+    layout_children(ui, panel);
+    return true;
+}
+
+bool xui_panel_get_scroll(const xui_ui *ui, xui_widget_id id, float *position, float *limit)
+{
+    if (!ui || id >= ui->count || !ui->widgets[id].scroll_panel || !position || !limit) return false;
+    const widget *panel = &ui->widgets[id];
+    *limit = panel_scroll_limit(ui, panel);
+    *position = panel->panel_scroll;
+    return true;
+}
+
+bool xui_panel_set_scroll(xui_ui *ui, xui_widget_id id, float position)
+{
+    if (!ui || id >= ui->count || !ui->widgets[id].scroll_panel || !isfinite(position)) return false;
+    set_panel_scroll(ui, &ui->widgets[id], position);
+    return true;
 }
 
 void _xui_apply_layout_rules(xui_ui *ui, xui_widget_id id, xui_layout_rules rules)
@@ -166,6 +237,7 @@ void _xui_apply_layout_rules(xui_ui *ui, xui_widget_id id, xui_layout_rules rule
     ui->widgets[id].layout = rules;
     ui->widgets[id].insets = (xui_insets){0};
     place_anchored_widget(ui, id);
+    clamp_parent_scroll(ui, id);
 }
 
 bool xui_set_layout_insets(xui_ui *ui, xui_widget_id id, xui_insets insets)
@@ -181,6 +253,7 @@ bool xui_set_layout_insets(xui_ui *ui, xui_widget_id id, xui_insets insets)
     }
     value->insets = insets;
     place_anchored_widget(ui, id);
+    clamp_parent_scroll(ui, id);
     return true;
 }
 
@@ -190,6 +263,7 @@ bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds)
     ui->widgets[id].layout.edges = 0;
     ui->widgets[id].insets = (xui_insets){0};
     update_bounds(ui, id, bounds);
+    clamp_parent_scroll(ui, id);
     return true;
 }
 
@@ -207,6 +281,7 @@ bool xui_set_visible(xui_ui *ui, xui_widget_id id, bool visible)
     if (ui->widgets[id].hidden == !visible) return true;
     ui->widgets[id].hidden = !visible;
     if (ui->widgets[id].flow_item) place_flow_children(ui, &ui->widgets[ui->widgets[id].parent]);
+    clamp_parent_scroll(ui, id);
     if (!visible) {
         if (within_widget(ui, ui->focused, id)) ui->focused = NONE;
         if (within_widget(ui, ui->hovered.widget, id)) ui->hovered = _xui_no_hit;
@@ -261,6 +336,19 @@ xui_rect _xui_intersect(xui_rect a, xui_rect b)
     return (xui_rect){left, top, right - left, bottom - top};
 }
 
+static xui_rect child_clip(const widget *parent, xui_rect bounds, xui_rect clip)
+{
+    if (!parent->scroll_panel) return clip;
+    bounds.width = content_width(parent);
+    return _xui_intersect(bounds, clip);
+}
+
+static xui_rect child_origin(const widget *parent, xui_rect bounds)
+{
+    bounds.y -= parent->panel_scroll;
+    return bounds;
+}
+
 bool _xui_widget_rect(const xui_ui *ui, xui_widget_id id, xui_rect *bounds, xui_rect *clip)
 {
     const widget *value = &ui->widgets[id];
@@ -269,7 +357,9 @@ bool _xui_widget_rect(const xui_ui *ui, xui_widget_id id, xui_rect *bounds, xui_
         *bounds = *clip = value->bounds;
     } else {
         if (!_xui_widget_rect(ui, value->parent, bounds, clip)) return false;
-        *bounds = translate(value->bounds, *bounds);
+        const widget *parent = &ui->widgets[value->parent];
+        *clip = child_clip(parent, *bounds, *clip);
+        *bounds = translate(value->bounds, child_origin(parent, *bounds));
         *clip = _xui_intersect(*bounds, *clip);
     }
     return clip->width > 0 && clip->height > 0;
@@ -279,8 +369,10 @@ bool xui_get_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *bounds)
 {
     if (!ui || id >= ui->count || !bounds) return false;
     *bounds = ui->widgets[id].bounds;
-    for (id = ui->widgets[id].parent; id != NONE; id = ui->widgets[id].parent)
-        *bounds = translate(*bounds, ui->widgets[id].bounds);
+    for (id = ui->widgets[id].parent; id != NONE; id = ui->widgets[id].parent) {
+        const widget *parent = &ui->widgets[id];
+        *bounds = translate(*bounds, child_origin(parent, parent->bounds));
+    }
     return true;
 }
 
@@ -301,6 +393,16 @@ xui_rect _xui_vertical_scrollbar_thumb(xui_rect gutter, float content, float vie
     const float height = fmaxf(fminf(gutter.height, 14), gutter.height * (viewport / content));
     const float fraction = fminf(1, fmaxf(0, offset / limit));
     return (xui_rect){gutter.x + gutter.width - 7, gutter.y + (gutter.height - height) * fraction, 3, height};
+}
+
+static xui_rect panel_scroll_thumb(const widget *panel, xui_rect bounds, float limit)
+{
+    const float width = fminf(bounds.width, XUI_SCROLLBAR_GUTTER);
+    const xui_rect gutter = {bounds.x + bounds.width - width, bounds.y, width, bounds.height};
+    xui_rect thumb = _xui_vertical_scrollbar_thumb(gutter, bounds.height + limit, bounds.height, panel->panel_scroll);
+    thumb.x = fmaxf(gutter.x, thumb.x);
+    thumb.width = fminf(gutter.width, thumb.width);
+    return thumb;
 }
 
 float xui_splitter_clamp(const xui_splitter *splitter, float requested, float available)
@@ -691,8 +793,20 @@ static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *
     }
     if (id == ui->focused && value->kind != TREE && value->kind != BUTTON)
         _xui_draw_focus(renderer, bounds, _xui_control_outline(&ui->theme));
+    const xui_rect origin = child_origin(value, bounds);
+    const xui_rect children = child_clip(value, bounds, clip);
     for (xui_widget_id child = value->first_child; child != NONE; child = ui->widgets[child].next) {
-        draw_widget(ui, child, renderer, bounds, clip);
+        draw_widget(ui, child, renderer, origin, children);
+    }
+    if (value->scroll_panel) {
+        const xui_rect thumb = panel_scroll_thumb(value, bounds, panel_scroll_limit(ui, value));
+        const float width = content_width(value);
+        const xui_rect gutter = _xui_intersect(clip, (xui_rect){bounds.x + width,
+            bounds.y, bounds.width - width, bounds.height});
+        if (thumb.height > 0 && gutter.width > 0 && gutter.height > 0) {
+            renderer->set_clip(context, gutter);
+            _xui_fill_widget(renderer, thumb, 1.5f, _xui_control_outline(&ui->theme));
+        }
     }
 }
 
@@ -713,10 +827,14 @@ static hit hit_test(const xui_ui *ui, xui_widget_id id, xui_point position, xui_
     if (!(position.x >= clip.x && position.x < clip.x + clip.width &&
           position.y >= clip.y && position.y < clip.y + clip.height)) return _xui_no_hit;
 
+    const xui_rect origin = child_origin(value, bounds);
+    const xui_rect children = child_clip(value, bounds, clip);
     for (xui_widget_id child = value->last_child; child != NONE; child = ui->widgets[child].previous) {
-        const hit target = hit_test(ui, child, position, bounds, clip);
+        const hit target = hit_test(ui, child, position, origin, children);
         if (target.widget != NONE) return target;
     }
+    if (value->scroll_panel) return (hit){.widget = id, .node = NONE,
+        .scrollbar = position.x >= bounds.x + content_width(value) && panel_scroll_limit(ui, value) > 0};
     if (!value->tree) return value->kind == BUTTON || value->input ? (hit){.widget = id, .node = NONE} : _xui_no_hit;
     return _xui_hit_test_tree(ui, id, value, position, bounds, clip);
 }
@@ -732,10 +850,24 @@ xui_widget_id _xui_widget_at(const xui_ui *ui, xui_point position)
     return hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds).widget;
 }
 
+static bool drag_panel_scrollbar(xui_ui *ui, float y)
+{
+    widget *panel = &ui->widgets[ui->pressed.widget];
+    xui_rect bounds, clip;
+    if (!isfinite(y) || !_xui_widget_rect(ui, ui->pressed.widget, &bounds, &clip)) return false;
+    const float limit = panel_scroll_limit(ui, panel);
+    const xui_rect thumb = panel_scroll_thumb(panel, bounds, limit);
+    const float travel = bounds.height - thumb.height;
+    if (travel <= 0 || limit <= 0) return false;
+    const float fraction = (y - bounds.y - fminf(ui->scroll_grab, thumb.height)) / travel;
+    return set_panel_scroll(ui, panel, fminf(1, fmaxf(0, fraction)) * limit);
+}
+
 bool _xui_pointer_move(xui_ui *ui, xui_point position)
 {
     if (!ui) return false;
-    const bool scrolled = _xui_drag_scrollbar(ui, position.y);
+    const bool panel_bar = ui->pressed.scrollbar && ui->widgets[ui->pressed.widget].scroll_panel;
+    const bool scrolled = panel_bar ? drag_panel_scrollbar(ui, position.y) : _xui_drag_scrollbar(ui, position.y);
     const bool selected = _xui_drag_text(ui, position);
     const hit previous = ui->hovered;
     ui->hovered = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
@@ -750,14 +882,35 @@ static bool _xui_pointer_leave(xui_ui *ui)
     return changed;
 }
 
+static bool press_panel_scrollbar(xui_ui *ui, widget *panel, float y)
+{
+    xui_rect bounds, clip;
+    if (!_xui_widget_rect(ui, ui->pressed.widget, &bounds, &clip)) return false;
+    const xui_rect thumb = panel_scroll_thumb(panel, bounds, panel_scroll_limit(ui, panel));
+    ui->captured = ui->pressed.widget;
+    if (y >= thumb.y && y < thumb.y + thumb.height) {
+        ui->scroll_grab = y - thumb.y;
+    } else {
+        const float page = y < thumb.y ? -bounds.height : bounds.height;
+        set_panel_scroll(ui, panel, panel->panel_scroll + page);
+        ui->pressed = _xui_no_hit;
+    }
+    return true;
+}
+
 static bool _xui_pointer_down(xui_ui *ui, xui_point position)
 {
     if (!ui) return false;
     _xui_pointer_move(ui, position);
     ui->pressed = ui->hovered;
-    if (ui->pressed.widget != NONE && ui->widgets[ui->pressed.widget].tree &&
-        ui->pressed.node == NONE && !ui->pressed.scrollbar && !ui->pressed.text) {
-        ui->pressed = _xui_no_hit;
+    if (ui->pressed.widget != NONE) {
+        widget *value = &ui->widgets[ui->pressed.widget];
+        if (value->scroll_panel) {
+            if (ui->pressed.scrollbar) return press_panel_scrollbar(ui, value, position.y);
+            ui->pressed = _xui_no_hit;
+        } else if (value->tree && ui->pressed.node == NONE && !ui->pressed.scrollbar && !ui->pressed.text) {
+            ui->pressed = _xui_no_hit;
+        }
     }
     xui_focus(ui, ui->hovered.widget);
     _xui_tree_press_row(ui, position);
@@ -785,12 +938,16 @@ static bool _xui_pointer_up(xui_ui *ui, xui_point position)
     return changed || captured;
 }
 
-static bool _xui_pointer_scroll(xui_ui *ui, xui_point position, float rows)
+static bool _xui_pointer_scroll(xui_ui *ui, hit target, float rows)
 {
-    if (!ui || !isfinite(rows)) return false;
-    const hit target = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
-    if (target.widget == NONE) return false;
-    return _xui_tree_scroll(ui, target, position, rows);
+    if (!isfinite(rows) || rows == 0 || target.widget == NONE) return false;
+    if (_xui_tree_scroll(ui, target, rows)) return true;
+    for (xui_widget_id id = target.widget; id != NONE; id = ui->widgets[id].parent) {
+        widget *value = &ui->widgets[id];
+        if (value->scroll_panel && set_panel_scroll(ui, value, value->panel_scroll + rows * 24))
+            return true;
+    }
+    return false;
 }
 
 static bool _xui_cancel_pointer(xui_ui *ui)
@@ -923,9 +1080,8 @@ static unsigned keyboard_input(xui_ui *ui, const xui_input_event *event)
     return value->kind == BUTTON ? button_key(value, key, event->data.key.repeat) : 0;
 }
 
-unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event)
+static unsigned dispatch_input(xui_ui *ui, const xui_input_event *event)
 {
-    if (!ui || !event) return 0;
     switch (event->type) {
     case XUI_INPUT_POINTER_MOVE: {
         const bool moved = _xui_pointer_move(ui, event->data.pointer.position);
@@ -954,8 +1110,9 @@ unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event)
         const xui_point position = event->data.scroll.position;
         const hit target = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
         if (dispatch_handler(ui, target.widget, event)) return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
-        return event->data.scroll.y != 0 && _xui_pointer_scroll(ui, position, event->data.scroll.y)
-            ? XUI_INPUT_HANDLED | XUI_INPUT_REDRAW : 0;
+        const bool scrolled = _xui_pointer_scroll(ui, target, event->data.scroll.y);
+        const bool moved = event->data.scroll.y != 0 && _xui_pointer_move(ui, position);
+        return scrolled ? XUI_INPUT_HANDLED | XUI_INPUT_REDRAW : moved ? XUI_INPUT_REDRAW : 0;
     }
     case XUI_INPUT_FOCUS_LOST: {
         const bool focused = ui->focused != NONE;
@@ -972,4 +1129,12 @@ unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event)
         return keyboard_input(ui, event);
     }
     return 0;
+}
+
+unsigned xui_dispatch_input(xui_ui *ui, const xui_input_event *event)
+{
+    if (!ui || !event) return 0;
+    const size_t before = ui->scroll_version;
+    const unsigned flags = dispatch_input(ui, event);
+    return before == ui->scroll_version ? flags : flags | XUI_INPUT_LAYOUT | XUI_INPUT_REDRAW;
 }

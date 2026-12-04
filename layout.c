@@ -13,14 +13,14 @@ enum property {
     TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
     COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, MODE, CHECKED, ITEMS,
     SELECTED, BOLD, VISIBLE, PLACEHOLDER, SCROLLBAR, SPLITTER, TITLE_BAR, THEME,
-    FLOW, PADDING, GAP, GROW, PROPERTY_COUNT
+    FLOW, PADDING, GAP, GROW, SCROLL, PROPERTY_COUNT
 };
 
 static const char *const property_names[] = {
     "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
     "color", "radius", "align", "folders", "children", "on_click", "on_select",
     "mode", "checked", "items", "selected", "bold", "visible", "placeholder", "scrollbar",
-    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow"
+    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow", "scroll"
 };
 
 typedef struct {
@@ -336,6 +336,8 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
         return fail(error, name, "unknown widget type");
     if (values[ON_CLICK] && !button) return fail(error, name, "on_click requires a button");
     if (values[ON_SELECT] && !tree) return fail(error, name, "on_select requires a tree");
+    if (values[SCROLL] && (!panel || !yyjson_equals_str(values[SCROLL], "vertical")))
+        return fail(error, name, "scroll must be vertical on a panel");
 
     if ((values[CHILDREN] && (!panel || !yyjson_is_arr(values[CHILDREN]))) ||
         (values[TEXT] && !label && !button && !edit && !checkbox) || (values[SIZE] && !label) ||
@@ -398,6 +400,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
     }
     if (!bind_event(ui, widget, name, action, options->events))
         return fail(error, name, "could not bind widget event");
+    if (values[SCROLL]) xui_panel_set_scrollable(ui, widget, true);
     if (rules.edges) _xui_apply_layout_rules(ui, widget, rules);
     if (values[VISIBLE]) xui_set_visible(ui, widget, yyjson_get_bool(values[VISIBLE]));
     if (parent_flow) {

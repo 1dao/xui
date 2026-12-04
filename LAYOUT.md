@@ -93,6 +93,32 @@ items get their bounds from the panel, so they cannot declare anchors or
 be assigned explicit bounds or splitters at runtime. Native controls use
 the same rectangles as other items.
 
+## Scroll panels
+
+Set `"scroll": "vertical"` on a panel to use its bounds as a viewport.
+Its visible children determine the content height from their bottom
+edges. Children can use anchors or a column flow. A gutter is reserved on
+the right for the scrollbar. Wheel input uses the nearest scrollable
+ancestor that can move in that direction, and the thumb can be dragged.
+
+```json
+{
+  "type": "panel", "id": "settings", "left": 12, "right": 12, "top": 12, "height": 120,
+  "scroll": "vertical", "flow": "column", "gap": 8,
+  "children": [
+    { "type": "label", "id": "heading", "height": 80, "text": "Settings" },
+    { "type": "edit", "id": "name", "height": 48, "placeholder": "Name" }
+  ]
+}
+```
+
+The scroll position is in logical units. Read it with
+`widget:scroll_position()` or `xui_window_get_scroll`, and set it with
+`widget:scroll_to(position)` or `xui_window_set_scroll`.
+Hosts using the core directly can use `xui_panel_set_scrollable`,
+`xui_panel_get_scroll` and `xui_panel_set_scroll`, then sync their native
+controls when input returns `XUI_INPUT_LAYOUT`.
+
 ## Placing native controls
 
 After layout changes, call `xui_win32_sync_slot` from `win32.h` or

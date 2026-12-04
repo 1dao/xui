@@ -756,6 +756,63 @@ static void test_flow_layout(void)
     xui_destroy(ui);
 }
 
+static void test_scroll_panels(void)
+{
+    const char json[] = "{\"type\":\"panel\",\"id\":\"outer\",\"left\":10,\"top\":10,\"width\":120,\"height\":90,"
+        "\"scroll\":\"vertical\",\"children\":["
+        "{\"type\":\"panel\",\"id\":\"inner\",\"left\":8,\"top\":0,\"width\":96,\"height\":60,"
+          "\"scroll\":\"vertical\",\"children\":["
+          "{\"type\":\"button\",\"id\":\"inside\",\"left\":0,\"top\":80,\"width\":60,\"height\":20}]},"
+        "{\"type\":\"edit\",\"id\":\"tail\",\"left\":0,\"right\":0,\"top\":140,\"height\":20}]}";
+    xui_ui *ui = xui_create((xui_color){0});
+    CHECK(ui);
+    xui_resize(ui, 160, 120);
+    xui_layout_error error;
+    xui_layout *layout = xui_layout_load(ui, XUI_ROOT, json, sizeof(json) - 1, &error);
+    CHECK(layout);
+    const xui_widget_id outer = xui_layout_find(layout, "outer");
+    const xui_widget_id inner = xui_layout_find(layout, "inner");
+    const xui_widget_id inside = xui_layout_find(layout, "inside");
+    const xui_widget_id tail = xui_layout_find_slot(layout, "tail");
+    xui_layout_free(layout);
+
+    xui_rect bounds;
+    float position, limit;
+    CHECK(!xui_get_visible_bounds(ui, inside, &bounds));
+    xui_input_event wheel = {.type = XUI_INPUT_SCROLL, .data.scroll = {{25, 35}, 0, 6}};
+    CHECK(xui_dispatch_input(ui, &wheel) & XUI_INPUT_LAYOUT);
+    CHECK(xui_panel_get_scroll(ui, inner, &position, &limit) && position == 40 && limit == 40);
+    CHECK(xui_get_visible_bounds(ui, inside, &bounds) && bounds.y == 50);
+    fixture button = {0};
+    CHECK(xui_set_button_callback(ui, inside, click, &button));
+    CHECK(click_primary(ui, (xui_point){25, 55}) && button.clicks == 1);
+
+    wheel.data.scroll.y = 1;
+    CHECK(xui_dispatch_input(ui, &wheel) & XUI_INPUT_LAYOUT);
+    CHECK(xui_panel_get_scroll(ui, outer, &position, &limit) && position == 24 && limit == 70);
+    wheel.data.scroll.y = -1;
+    CHECK(xui_dispatch_input(ui, &wheel) & XUI_INPUT_LAYOUT);
+    CHECK(xui_panel_get_scroll(ui, outer, &position, &limit) && position == 24);
+    CHECK(xui_panel_get_scroll(ui, inner, &position, &limit) && position == 16);
+
+    CHECK(xui_panel_set_scroll(ui, outer, 69));
+    CHECK(xui_get_visible_bounds(ui, tail, &bounds) && bounds.y == 81 && bounds.height == 19 &&
+        bounds.width == 108);
+    CHECK(xui_set_visible(ui, tail, false));
+    CHECK(xui_panel_get_scroll(ui, outer, &position, &limit) && position == 0 && limit == 0);
+    CHECK(xui_set_visible(ui, tail, true));
+
+    xui_input_event pointer = {.type = XUI_INPUT_POINTER_DOWN, .data.pointer = {{126, 20}, XUI_POINTER_PRIMARY}};
+    CHECK(xui_dispatch_input(ui, &pointer) & XUI_INPUT_CAPTURE);
+    pointer.type = XUI_INPUT_POINTER_MOVE;
+    pointer.data.pointer.position.y = 100;
+    CHECK(xui_dispatch_input(ui, &pointer) & XUI_INPUT_LAYOUT);
+    CHECK(xui_panel_get_scroll(ui, outer, &position, &limit) && position == 70 && limit == 70);
+    pointer.type = XUI_INPUT_POINTER_UP;
+    CHECK(xui_dispatch_input(ui, &pointer) & XUI_INPUT_HANDLED);
+    xui_destroy(ui);
+}
+
 static void test_resource_layout(void)
 {
     const char json[] = "{\"type\":\"panel\",\"id\":\"card\",\"left\":4,\"right\":4,\"top\":5,\"bottom\":5,"
@@ -1081,6 +1138,7 @@ int main(void)
     test_folder_row();
     test_resource_layout();
     test_flow_layout();
+    test_scroll_panels();
     test_layout_events();
     test_bold_label();
     test_native_control_layout();
