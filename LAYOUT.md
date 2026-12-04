@@ -35,6 +35,10 @@ Read a UTF-8 JSON file in the application and pass its bytes to
   through the C API.
   Colors use `#RRGGBB` or `#RRGGBBAA`. A panel without a color is
   transparent. Buttons and trees use the UI theme.
+- A widget can set `"visible": false` to start hidden with its anchors intact.
+- An `edit` can set a single-line `placeholder` for editable modes and
+  `scrollbar` to `"default"`, `"auto"` or `"hidden"`. The latter two apply
+  to multiline and read-only edits.
 
 `tree:set_folder_icons({"id"})` shows the folder glyph on the listed rows,
 including rows without children. Pass an empty table to clear those icons.
@@ -109,6 +113,18 @@ or `xui_set_tree_callback` as before.
 `xui_window_load_layout_file` loads the same JSON from a native path
 (UTF-16 on Windows) and applies the same 1 MiB limit as the buffer API.
 In Lua, use `window:load_layout_file(path)` with a UTF-8 path on Windows.
+
+Native windows can also declare window bindings in the layout. On an empty
+divider panel, `"splitter": {"axis":"x","first":"sidebar","second":"content",
+"size":8,"position":260}` inserts a horizontal split between its two sibling
+panels. The axis can be `"x"` or `"y"`. Optional `first_min` and `second_min`
+are the pane minimum sizes on that axis.
+
+On Win32, a panel can declare
+`"window_title_bar": {"drag":"drag","minimize":"min","maximize":"max","close":"close"}`.
+The IDs refer to a drag panel and three buttons reserved for window commands.
+Other platforms keep their native title bar. The lower-level widget loader
+exposes these declarations to the caller without attaching native controls.
 
 Include [xui.h](xui.h) and link the standalone window library.
 `mingw32-make window window-example` on Windows or

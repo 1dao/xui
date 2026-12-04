@@ -42,6 +42,7 @@ void _xui_window_host_focus_canvas(xui_window_host *host);
 bool _xui_window_host_canvas_focused(xui_window_host *host);
 bool _xui_window_host_attach_splitter(xui_window_host *host, xui_widget_id divider,
     xui_splitter *state, xui_window_splitter_drag drag, void *context);
+void _xui_window_host_remove_splitter(xui_window_host *host, xui_widget_id divider);
 bool _xui_window_host_attach_choice(xui_window_host *host, const xui_layout_control *control);
 bool _xui_window_host_get_choice(xui_window_host *host, const xui_layout_control *control, int *value);
 bool _xui_window_host_set_choice(xui_window_host *host, const xui_layout_control *control, int value);

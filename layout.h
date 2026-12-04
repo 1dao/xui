@@ -15,6 +15,11 @@ typedef enum {
     XUI_LAYOUT_CONTROL_NONE, XUI_LAYOUT_CONTROL_EDIT, XUI_LAYOUT_CONTROL_CHECKBOX, XUI_LAYOUT_CONTROL_SELECT,
 } xui_layout_control_type;
 typedef enum { XUI_EDIT_SINGLE_LINE, XUI_EDIT_MULTILINE, XUI_EDIT_READ_ONLY } xui_edit_mode;
+typedef enum { XUI_EDIT_SCROLLBAR_DEFAULT, XUI_EDIT_SCROLLBAR_AUTO, XUI_EDIT_SCROLLBAR_HIDDEN } xui_edit_scrollbar;
+typedef struct {
+    const char *placeholder; /* Optional single-line UTF-8 cue for an empty editable control. */
+    xui_edit_scrollbar scrollbar;
+} xui_edit_options;
 
 /* Native control declarations are borrowed from the layout. The host owns the controls. */
 typedef struct {
@@ -26,7 +31,17 @@ typedef struct {
     const char **items;
     size_t item_count;
     int value; /* Checkbox 0/1, select one-based or 0 for no selection. */
+    xui_edit_options edit_options;
 } xui_layout_control;
+typedef struct {
+    const char *id, *first, *second;
+    xui_widget_id divider;
+    xui_split_axis axis;
+    float size, first_min, second_min, position;
+} xui_layout_splitter;
+typedef struct {
+    const char *drag, *minimize, *maximize, *close;
+} xui_layout_title_bar;
 typedef struct {
     size_t offset; /* Zero-based byte offset for JSON syntax errors, otherwise SIZE_MAX. */
     char message[160];
@@ -72,6 +87,9 @@ const xui_layout_control *xui_layout_find_control(const xui_layout *layout, cons
 /* Enumerates layout entries. Entries with no native control may return NULL. */
 size_t xui_layout_widget_count(const xui_layout *layout);
 const xui_layout_control *xui_layout_control_at(const xui_layout *layout, size_t index);
+/* Borrowed native window declarations. Entries without a splitter return NULL. */
+const xui_layout_splitter *xui_layout_splitter_at(const xui_layout *layout, size_t index);
+const xui_layout_title_bar *xui_layout_get_title_bar(const xui_layout *layout);
 /* Returns XUI_INVALID_WIDGET unless the ID belongs to a slot or native edit. */
 xui_widget_id xui_layout_find_slot(const xui_layout *layout, const char *id);
 /* Releases the ID lookup only. Loaded widgets belong to the UI. */

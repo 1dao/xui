@@ -23,11 +23,6 @@ typedef struct {
 
 typedef enum { XUI_WINDOW_OK, XUI_WINDOW_NO_RESULT, XUI_WINDOW_ERROR } xui_window_result;
 typedef enum { XUI_DIALOG_OPEN, XUI_DIALOG_SAVE, XUI_DIALOG_FOLDER } xui_dialog_kind;
-typedef enum { XUI_EDIT_SCROLLBAR_DEFAULT, XUI_EDIT_SCROLLBAR_AUTO, XUI_EDIT_SCROLLBAR_HIDDEN } xui_edit_scrollbar;
-typedef struct {
-    const char *placeholder; /* Optional single-line UTF-8 cue for an empty editable control. */
-    xui_edit_scrollbar scrollbar;
-} xui_edit_options;
 typedef struct { const char *title, *directory, *name; } xui_dialog_options;
 typedef struct {
     const char *label; /* NULL represents a separator. */

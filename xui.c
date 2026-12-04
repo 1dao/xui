@@ -247,6 +247,36 @@ bool xui_window_load_layout_file(xui_window *window, const xui_path_char *path, 
     return loaded;
 }
 
+static bool attach_layout_splitters(xui_window *window, char *error, size_t capacity)
+{
+    const size_t count = xui_layout_widget_count(window->layout);
+    for (size_t i = 0; i < count; ++i) {
+        const xui_layout_splitter *split = xui_layout_splitter_at(window->layout, i);
+        if (!split) continue;
+        const xui_window_splitter options = {split->axis, split->size, split->first_min, split->second_min};
+        if (xui_window_attach_splitter(window, split->divider, xui_window_find(window, split->first),
+            xui_window_find(window, split->second), &options, split->position)) continue;
+        snprintf(error, capacity, "Could not attach splitter '%.128s'", split->id);
+        return false;
+    }
+    return true;
+}
+
+static void rollback_layout_splitters(xui_window *window, size_t checkpoint)
+{
+    window_splitter **entry = &window->splitters;
+    while (*entry) {
+        window_splitter *item = *entry;
+        if (item->divider < checkpoint) {
+            entry = &item->next;
+            continue;
+        }
+        *entry = item->next;
+        _xui_window_host_remove_splitter(window->host, item->divider);
+        free(item);
+    }
+}
+
 bool xui_window_load_layout(xui_window *window, const char *json, size_t length, char *message, size_t capacity)
 {
     if (xui_window_closed(window) || !json) return window_error(message, capacity, "The xui window is closed or the layout is missing");
@@ -257,32 +287,52 @@ bool xui_window_load_layout(xui_window *window, const char *json, size_t length,
     window->layout = xui_layout_load_events(window->ui, XUI_ROOT, json, length, &events, &error);
     if (!window->layout) return window_error(message, capacity, error.message[0] ? error.message : "Could not load the xui layout");
     const size_t count = xui_layout_widget_count(window->layout);
+    size_t attached = 0;
+    char detail[168];
     window->setting_control = true;
-    for (size_t i = 0; i < count; ++i) {
-        const xui_layout_control *control = xui_layout_control_at(window->layout, i);
+    for (; attached < count; ++attached) {
+        const xui_layout_control *control = xui_layout_control_at(window->layout, attached);
         if (!control) continue;
-        const bool attached = control->type == XUI_LAYOUT_CONTROL_EDIT
-            ? _xui_window_host_attach_edit(window->host, control->widget, control->text, control->mode, NULL)
+        const bool ready = control->type == XUI_LAYOUT_CONTROL_EDIT
+            ? xui_window_attach_edit_with_options(window, control->widget, control->text, control->mode,
+                &control->edit_options)
             : _xui_window_host_attach_choice(window->host, control);
-        if (!attached) {
-            /* Native controls must be detached before their slot widgets are discarded. */
-            char detail[168];
+        if (!ready) {
             snprintf(detail, sizeof(detail), "Could not attach native control '%.128s'", control->id);
-            for (size_t j = 0; j < i; ++j) {
-                const xui_layout_control *prior = xui_layout_control_at(window->layout, j);
-                if (prior) _xui_window_host_remove_control(window->host, prior->widget);
-            }
-            xui_layout_free(window->layout);
-            window->layout = NULL;
-            _xui_rollback_widgets(window->ui, checkpoint);
-            window->setting_control = false;
-            _xui_window_host_redraw(window->host);
-            return window_error(message, capacity, detail);
+            goto rollback;
         }
     }
+    if (!attach_layout_splitters(window, detail, sizeof(detail))) goto rollback;
+#ifdef _WIN32
+    const xui_layout_title_bar *bar = xui_layout_get_title_bar(window->layout);
+    if (bar) {
+        const xui_window_title_bar title_bar = {
+            xui_window_find(window, bar->drag), xui_window_find(window, bar->minimize),
+            xui_window_find(window, bar->maximize), xui_window_find(window, bar->close),
+        };
+        if (!xui_window_set_title_bar(window, &title_bar)) {
+            snprintf(detail, sizeof(detail), "Could not apply the window title bar");
+            goto rollback;
+        }
+    }
+#endif
     window->setting_control = false;
+    _xui_window_host_sync_controls(window->host);
     _xui_window_host_redraw(window->host);
     return true;
+
+rollback:
+    rollback_layout_splitters(window, checkpoint);
+    for (size_t i = 0; i < attached; ++i) {
+        const xui_layout_control *control = xui_layout_control_at(window->layout, i);
+        if (control) _xui_window_host_remove_control(window->host, control->widget);
+    }
+    xui_layout_free(window->layout);
+    window->layout = NULL;
+    _xui_rollback_widgets(window->ui, checkpoint);
+    window->setting_control = false;
+    _xui_window_host_redraw(window->host);
+    return window_error(message, capacity, detail);
 }
 
 bool xui_window_closed(const xui_window *window)

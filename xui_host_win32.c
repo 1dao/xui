@@ -520,6 +520,17 @@ bool _xui_window_host_attach_splitter(xui_window_host *window, xui_widget_id div
     return true;
 }
 
+void _xui_window_host_remove_splitter(xui_window_host *window, xui_widget_id divider)
+{
+    window_win32_splitter **entry = &window->splitters;
+    while (*entry && (*entry)->divider != divider) entry = &(*entry)->next;
+    if (!*entry) return;
+    window_win32_splitter *item = *entry;
+    *entry = item->next;
+    xui_win32_splitter_cancel(window->hwnd, item->state);
+    free(item);
+}
+
 bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, const char *text, xui_edit_mode mode,
     const xui_edit_options *options)
 {

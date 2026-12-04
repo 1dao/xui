@@ -14,6 +14,15 @@ static const char layout[] =
     "{\"type\":\"button\",\"id\":\"apply\",\"left\":12,\"top\":96,\"width\":100,\"height\":32,\"text\":\"Apply\",\"on_click\":\"apply\"},"
     "{\"type\":\"label\",\"id\":\"status\",\"left\":12,\"top\":140,\"right\":12,\"height\":32}]}]}";
 
+static const char invalid_layout[] =
+    "{\"type\":\"panel\",\"id\":\"root\",\"children\":["
+    "{\"type\":\"panel\",\"id\":\"a\",\"splitter\":{\"axis\":\"x\",\"first\":\"left\",\"second\":\"right\","
+    "\"size\":8,\"position\":130}},"
+    "{\"type\":\"panel\",\"id\":\"b\",\"splitter\":{\"axis\":\"x\",\"first\":\"left\",\"second\":\"right\","
+    "\"size\":8,\"position\":130}},"
+    "{\"type\":\"panel\",\"id\":\"left\"},{\"type\":\"panel\",\"id\":\"right\"},"
+    "{\"type\":\"edit\",\"id\":\"edit\",\"placeholder\":\"Draft\"}]}";
+
 static bool apply_text(xui_window *window, xui_widget_id edit, xui_widget_id status)
 {
     char *text = xui_window_get_edit_text(window, edit);
@@ -29,7 +38,13 @@ int main(int argc, char **argv)
     char error[192] = {0};
     int result = 1;
     xui_window *window = xui_window_open(480, 240, "xui C window");
-    if (!window || !xui_window_load_layout(window, layout, sizeof(layout) - 1, error, sizeof(error))) goto done;
+    if (!window) goto done;
+    if (self_test) {
+        if (xui_window_load_layout(window, invalid_layout, sizeof(invalid_layout) - 1, error, sizeof(error)) ||
+            !strstr(error, "splitter 'b'") || xui_window_find(window, "a") != XUI_INVALID_WIDGET) goto done;
+        error[0] = '\0';
+    }
+    if (!xui_window_load_layout(window, layout, sizeof(layout) - 1, error, sizeof(error))) goto done;
     const xui_widget_id edit = xui_window_find_slot(window, "edit");
     const xui_widget_id choice = xui_window_find(window, "choice");
     const xui_widget_id status = xui_window_find(window, "status");

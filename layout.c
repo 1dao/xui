@@ -12,13 +12,14 @@ enum { MAX_WIDGETS = 4096, MAX_DEPTH = 64, MAX_ID_BYTES = 128 };
 enum property {
     TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
     COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, MODE, CHECKED, ITEMS,
-    SELECTED, BOLD, PROPERTY_COUNT
+    SELECTED, BOLD, VISIBLE, PLACEHOLDER, SCROLLBAR, SPLITTER, TITLE_BAR, PROPERTY_COUNT
 };
 
 static const char *const property_names[] = {
     "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
     "color", "radius", "align", "folders", "children", "on_click", "on_select",
-    "mode", "checked", "items", "selected", "bold"
+    "mode", "checked", "items", "selected", "bold", "visible", "placeholder", "scrollbar",
+    "splitter", "window_title_bar"
 };
 
 typedef struct {
@@ -26,12 +27,14 @@ typedef struct {
     xui_widget_id widget;
     bool slot;
     xui_layout_control control;
+    xui_layout_splitter splitter;
 } layout_entry;
 
 struct xui_layout {
     yyjson_doc *document;
     layout_entry *entries;
     size_t count, capacity;
+    xui_layout_title_bar title_bar;
 };
 
 typedef struct {
@@ -138,6 +141,23 @@ static bool read_control(xui_layout_control *control, yyjson_val **values, xui_l
         else if (!mode || strcmp(mode, "single_line") != 0) return fail(error, control->id, "invalid edit mode");
         if (control->mode == XUI_EDIT_SINGLE_LINE && strpbrk(control->text, "\r\n"))
             return fail(error, control->id, "expected single-line text");
+        if (values[PLACEHOLDER]) {
+            const char *cue = string_value(values[PLACEHOLDER]);
+            if (!cue || strpbrk(cue, "\r\n") || control->mode == XUI_EDIT_READ_ONLY)
+                return fail(error, control->id, "invalid edit placeholder");
+            control->edit_options.placeholder = cue;
+        }
+        if (values[SCROLLBAR]) {
+            const char *scrollbar = string_value(values[SCROLLBAR]);
+            if (scrollbar && strcmp(scrollbar, "auto") == 0)
+                control->edit_options.scrollbar = XUI_EDIT_SCROLLBAR_AUTO;
+            else if (scrollbar && strcmp(scrollbar, "hidden") == 0)
+                control->edit_options.scrollbar = XUI_EDIT_SCROLLBAR_HIDDEN;
+            else if (!scrollbar || strcmp(scrollbar, "default") != 0)
+                return fail(error, control->id, "invalid edit scrollbar");
+            if (control->mode == XUI_EDIT_SINGLE_LINE && control->edit_options.scrollbar != XUI_EDIT_SCROLLBAR_DEFAULT)
+                return fail(error, control->id, "scrollbar requires a multiline or read-only edit");
+        }
     } else if (control->type == XUI_LAYOUT_CONTROL_CHECKBOX) {
         if (values[CHECKED] && !yyjson_is_bool(values[CHECKED]))
             return fail(error, control->id, "expected a boolean checked value");
@@ -228,6 +248,43 @@ static bool bind_event(xui_ui *ui, xui_widget_id widget, const char *id,
     return xui_set_tree_callback(ui, widget, emit_selection, binding);
 }
 
+static bool read_splitter(xui_layout_splitter *split, const char *id, xui_widget_id divider,
+                          yyjson_val *config, xui_layout_error *error)
+{
+    const char *axis = string_value(yyjson_obj_get(config, "axis"));
+    *split = (xui_layout_splitter){
+        .id = id, .divider = divider,
+        .first = string_value(yyjson_obj_get(config, "first")),
+        .second = string_value(yyjson_obj_get(config, "second")),
+    };
+    if (!axis || (strcmp(axis, "x") != 0 && strcmp(axis, "y") != 0) ||
+        !split->first || !*split->first || !split->second || !*split->second)
+        return fail(error, id, "invalid splitter axis or pane ids");
+    split->axis = strcmp(axis, "x") == 0 ? XUI_SPLIT_X : XUI_SPLIT_Y;
+    yyjson_val *size = yyjson_obj_get(config, "size");
+    yyjson_val *position = yyjson_obj_get(config, "position");
+    yyjson_val *first_min = yyjson_obj_get(config, "first_min");
+    yyjson_val *second_min = yyjson_obj_get(config, "second_min");
+    if (yyjson_obj_size(config) != (size_t)(5 + !!first_min + !!second_min) || !size || !position ||
+        !read_number(size, &split->size) || split->size <= 0 || !read_number(position, &split->position) ||
+        !read_number(first_min, &split->first_min) || !read_number(second_min, &split->second_min))
+        return fail(error, id, "invalid splitter dimensions or properties");
+    return true;
+}
+
+static bool read_title_bar(xui_layout_title_bar *bar, const char *id, yyjson_val *config, xui_layout_error *error)
+{
+    if (bar->drag) return fail(error, id, "only one window title bar is allowed");
+    *bar = (xui_layout_title_bar){
+        string_value(yyjson_obj_get(config, "drag")), string_value(yyjson_obj_get(config, "minimize")),
+        string_value(yyjson_obj_get(config, "maximize")), string_value(yyjson_obj_get(config, "close")),
+    };
+    if (yyjson_obj_size(config) != 4 || !bar->drag || !*bar->drag ||
+        !bar->minimize || !*bar->minimize || !bar->maximize || !*bar->maximize || !bar->close || !*bar->close)
+        return fail(error, id, "expected drag, minimize, maximize and close ids");
+    return true;
+}
+
 static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yyjson_val *node,
                         unsigned depth, const layout_load_options *options)
 {
@@ -263,7 +320,9 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
         (values[BOLD] && (!label || !yyjson_is_bool(values[BOLD]))) ||
         (values[RADIUS] && !panel && !button && !tree) ||
         (values[FOLDERS] && (!tree || !yyjson_is_bool(values[FOLDERS]))) ||
-        (values[MODE] && !edit) || (values[CHECKED] && !checkbox) ||
+        ((values[MODE] || values[PLACEHOLDER] || values[SCROLLBAR]) && !edit) ||
+        (values[VISIBLE] && !yyjson_is_bool(values[VISIBLE])) ||
+        ((values[SPLITTER] || values[TITLE_BAR]) && !panel) || (values[CHECKED] && !checkbox) ||
         ((values[ITEMS] || values[SELECTED]) && !select))
         return fail(error, name, "invalid property for widget type");
 
@@ -294,6 +353,10 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
     if (widget == XUI_INVALID_WIDGET || !remember_widget(layout, name, widget, slot || edit))
         return fail(error, name, "could not create widget");
     xui_layout_control *control = &layout->entries[layout->count - 1].control;
+    if (values[SPLITTER] &&
+        !read_splitter(&layout->entries[layout->count - 1].splitter, name, widget, values[SPLITTER], error))
+        return false;
+    if (values[TITLE_BAR] && !read_title_bar(&layout->title_bar, name, values[TITLE_BAR], error)) return false;
     if (edit || checkbox || select) {
         *control = (xui_layout_control){
             .type = edit ? XUI_LAYOUT_CONTROL_EDIT : checkbox ? XUI_LAYOUT_CONTROL_CHECKBOX : XUI_LAYOUT_CONTROL_SELECT,
@@ -304,6 +367,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
     if (!bind_event(ui, widget, name, action, options->events))
         return fail(error, name, "could not bind widget event");
     if (rules.edges) _xui_apply_layout_rules(ui, widget, rules);
+    if (values[VISIBLE]) xui_set_visible(ui, widget, yyjson_get_bool(values[VISIBLE]));
     if (values[RADIUS]) xui_set_corner_radius(ui, widget, radius);
     if (label && strcmp(align, "center") == 0) _xui_set_label_alignment(ui, widget, XUI_TEXT_CENTER);
     if (values[BOLD]) _xui_set_label_bold(ui, widget, yyjson_get_bool(values[BOLD]));
@@ -418,6 +482,17 @@ const xui_layout_control *xui_layout_control_at(const xui_layout *layout, size_t
     if (!layout || index >= layout->count || layout->entries[index].control.type == XUI_LAYOUT_CONTROL_NONE)
         return NULL;
     return &layout->entries[index].control;
+}
+
+const xui_layout_splitter *xui_layout_splitter_at(const xui_layout *layout, size_t index)
+{
+    if (!layout || index >= layout->count || !layout->entries[index].splitter.id) return NULL;
+    return &layout->entries[index].splitter;
+}
+
+const xui_layout_title_bar *xui_layout_get_title_bar(const xui_layout *layout)
+{
+    return layout && layout->title_bar.drag ? &layout->title_bar : NULL;
 }
 
 void xui_layout_free(xui_layout *layout)

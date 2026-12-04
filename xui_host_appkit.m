@@ -420,6 +420,11 @@ bool _xui_window_host_attach_splitter(xui_window_host *host, xui_widget_id divid
     return true;
 }
 
+void _xui_window_host_remove_splitter(xui_window_host *host, xui_widget_id divider)
+{
+    _xui_window_host_remove_control(host, divider);
+}
+
 bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, const char *text, xui_edit_mode mode,
     const xui_edit_options *options)
 {
