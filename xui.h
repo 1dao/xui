@@ -2,6 +2,7 @@
 #define XUI_H
 
 #include "layout.h"
+#include "utils.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -53,6 +54,8 @@ bool xui_window_step(xui_window *window, int wait_ms, char *error, size_t capaci
 /* Strings in the event are borrowed until the next poll on this window or its destruction. */
 bool xui_window_poll_event(xui_window *window, xui_window_event *event);
 bool xui_window_load_layout(xui_window *window, const char *json, size_t length, char *error, size_t capacity);
+/* Load a layout from a native path, subject to XUI_LAYOUT_MAX_BYTES. */
+bool xui_window_load_layout_file(xui_window *window, const xui_path_char *path, char *error, size_t capacity);
 xui_widget_id xui_window_find(const xui_window *window, const char *id);
 xui_widget_id xui_window_find_slot(const xui_window *window, const char *id);
 bool xui_window_is_slot(const xui_window *window, xui_widget_id id);

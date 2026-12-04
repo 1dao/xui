@@ -230,6 +230,23 @@ static void enqueue_control(void *context, xui_widget_id slot, bool submit)
     free(text);
 }
 
+bool xui_window_load_layout_file(xui_window *window, const xui_path_char *path, char *message, size_t capacity)
+{
+    if (xui_window_closed(window)) return window_error(message, capacity, "The xui window is closed");
+    if (window->layout) return window_error(message, capacity, "This window already has a layout");
+    char *json;
+    size_t length;
+    switch (xui_read_file(path, XUI_LAYOUT_MAX_BYTES, &json, &length)) {
+    case XUI_FILE_OK: break;
+    case XUI_FILE_TOO_LARGE: return window_error(message, capacity, "Layout file exceeds 1 MiB");
+    case XUI_FILE_NO_MEMORY: return window_error(message, capacity, "Could not allocate layout file buffer");
+    default: return window_error(message, capacity, "Could not read layout file");
+    }
+    const bool loaded = xui_window_load_layout(window, json ? json : "", length, message, capacity);
+    free(json);
+    return loaded;
+}
+
 bool xui_window_load_layout(xui_window *window, const char *json, size_t length, char *message, size_t capacity)
 {
     if (xui_window_closed(window) || !json) return window_error(message, capacity, "The xui window is closed or the layout is missing");

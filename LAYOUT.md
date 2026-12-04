@@ -106,6 +106,10 @@ or `xui_set_tree_callback` as before.
 
 ## Using a native window from C or C++
 
+`xui_window_load_layout_file` loads the same JSON from a native path
+(UTF-16 on Windows) and applies the same 1 MiB limit as the buffer API.
+In Lua, use `window:load_layout_file(path)` with a UTF-8 path on Windows.
+
 Include [xui.h](xui.h) and link the standalone window library.
 `mingw32-make window window-example` on Windows or
 `make window window-example` on macOS builds `libxui_window.a` and

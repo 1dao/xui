@@ -15,6 +15,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char window_type[] = "xui.window";
@@ -87,6 +88,24 @@ static int load_layout(lua_State *L)
     char error[168];
     if (xui_window_closed(window)) return fail(L, "The xui window is closed");
     if (!xui_window_load_layout(window, json, length, error, sizeof(error))) return fail(L, error);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int load_layout_file(lua_State *L)
+{
+    xui_window *window = get_window(L);
+    const char *path = c_string(L, 2);
+    char error[168];
+#ifdef _WIN32
+    wchar_t *wide = xui_utf8_to_utf16_alloc(path, strlen(path));
+    if (!wide) return fail(L, "Could not convert layout path to UTF-16");
+    const bool loaded = xui_window_load_layout_file(window, wide, error, sizeof(error));
+    free(wide);
+#else
+    const bool loaded = xui_window_load_layout_file(window, path, error, sizeof(error));
+#endif
+    if (!loaded) return fail(L, error);
     lua_pushboolean(L, true);
     return 1;
 }
@@ -1263,7 +1282,8 @@ int luaopen_xui(lua_State *L)
 {
     static const luaL_Reg methods[] = {
         {"step", step}, {"should_close", should_close}, {"close", close_window}, {"size", window_size},
-        {"load_layout", load_layout}, {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
+        {"load_layout", load_layout}, {"load_layout_file", load_layout_file},
+        {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
         {"set_edit_text", set_edit_text}, {"set_shortcut", set_shortcut},
         {"attach_splitter", attach_splitter}, {"set_splitter_position", set_splitter_position},
