@@ -63,6 +63,36 @@ The Windows chat example loads `chat.layout.json` beside
 Keep the resource and executable together when moving the demo. Edits to
 the packaged resource take effect the next time the chat window opens.
 
+## Row and column panels
+
+A panel can set `"flow": "row"` or `"flow": "column"` to lay out its JSON
+children in declaration order. Optional `padding` applies to all four edges
+and `gap` sets the spacing between visible children. Both default to zero
+and use the same logical units as anchors.
+
+```json
+{
+  "type": "panel", "id": "toolbar", "left": 12, "right": 12, "top": 8, "height": 36,
+  "flow": "row", "padding": 3, "gap": 8,
+  "children": [
+    { "type": "label", "id": "status", "grow": 1, "text": "Ready" },
+    { "type": "button", "id": "apply", "width": 84, "text": "Apply" }
+  ]
+}
+```
+
+Each item needs a positive main-axis size (`width` in a row, `height` in
+a column) or a positive `grow` weight. Grow items divide the space left
+after padding, gaps and fixed items. On the other axis, items stretch by
+default. A positive size centers the item and caps its extent. Hidden items
+leave the flow until shown again. When fixed sizes and gaps exhaust the
+space, grow items receive zero space and overflowing content is clipped.
+
+The panel itself can use anchors or be an item in another flow. Its flow
+items get their bounds from the panel, so they cannot declare anchors or
+be assigned explicit bounds or splitters at runtime. Native controls use
+the same rectangles as other items.
+
 ## Placing native controls
 
 After layout changes, call `xui_win32_sync_slot` from `win32.h` or

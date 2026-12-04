@@ -16,10 +16,18 @@ typedef struct {
     float left, top, right, bottom, width, height;
 } xui_layout_rules;
 
+typedef enum { XUI_FLOW_NONE, XUI_FLOW_ROW, XUI_FLOW_COLUMN } xui_flow_axis;
+
+typedef struct {
+    xui_flow_axis axis;
+    float padding, gap;
+} xui_flow_layout;
+
 /* Layout loaders may roll back the unexposed tail of an in-progress load. */
 size_t _xui_widget_checkpoint(const xui_ui *ui);
 void _xui_rollback_widgets(xui_ui *ui, size_t checkpoint);
 void _xui_apply_layout_rules(xui_ui *ui, xui_widget_id id, xui_layout_rules rules);
+void _xui_apply_flow_layout(xui_ui *ui, xui_widget_id id, xui_flow_layout flow);
 /* Takes ownership of one malloc allocation for a newly loaded widget. */
 void _xui_own_layout_event(xui_ui *ui, xui_widget_id id, void *binding);
 
@@ -69,6 +77,9 @@ typedef struct {
     xui_rect source;
     xui_layout_rules layout;
     xui_insets insets;
+    xui_flow_layout flow;
+    float grow;
+    bool flow_item;
     void *layout_event;
 } widget;
 

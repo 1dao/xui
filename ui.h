@@ -197,12 +197,13 @@ bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color);
 bool xui_set_panel_focus_target(xui_ui *ui, xui_widget_id panel, xui_widget_id target);
 /* Sets the corner radius of a panel, button, or tree row highlight. */
 bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius);
-/* Explicit bounds override any layout rules on this widget. Rules on its
- * children still respond to its size. */
+/* Explicit bounds override anchors. Returns false for an item sized by a
+ * parent flow. Rules on children still respond to this widget's size. */
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
 /* Add insets to existing anchors, preserving the original layout rules. */
 bool xui_set_layout_insets(xui_ui *ui, xui_widget_id id, xui_insets insets);
-/* Hidden widgets keep their layout. Hiding a container also hides its children. */
+/* Hidden widgets retain their rules and leave their parent's flow while hidden.
+ * Hiding a container also hides its children. */
 bool xui_set_visible(xui_ui *ui, xui_widget_id id, bool visible);
 /* A disabled widget and its descendants stay visible but cannot receive input. */
 bool xui_set_enabled(xui_ui *ui, xui_widget_id id, bool enabled);

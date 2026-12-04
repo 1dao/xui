@@ -109,12 +109,53 @@ static void place_anchored_widget(xui_ui *ui, xui_widget_id id)
     update_bounds(ui, id, bounds);
 }
 
+static void place_flow_children(xui_ui *ui, const widget *container)
+{
+    const xui_flow_layout flow = container->flow;
+    const bool row = flow.axis == XUI_FLOW_ROW;
+    const float main_extent = row ? container->bounds.width : container->bounds.height;
+    const float cross_extent = row ? container->bounds.height : container->bounds.width;
+    const float cross_space = fmaxf(0, cross_extent - 2 * flow.padding);
+    float fixed = 0, total_grow = 0;
+    size_t count = 0;
+    for (xui_widget_id child = container->first_child; child != NONE; child = ui->widgets[child].next) {
+        const widget *item = &ui->widgets[child];
+        if (!item->flow_item || item->hidden) continue;
+        fixed += row ? item->layout.width : item->layout.height;
+        total_grow += item->grow;
+        ++count;
+    }
+    if (!count) return;
+    const float remaining = fmaxf(0, main_extent - 2 * flow.padding - fixed - (count - 1) * flow.gap);
+    float offset = flow.padding;
+    for (xui_widget_id child = container->first_child; child != NONE; child = ui->widgets[child].next) {
+        const widget *item = &ui->widgets[child];
+        if (!item->flow_item || item->hidden) continue;
+        const float main = item->grow > 0 ? remaining * (item->grow / total_grow) :
+            (row ? item->layout.width : item->layout.height);
+        const float preferred_cross = row ? item->layout.height : item->layout.width;
+        const float cross = preferred_cross > 0 ? fminf(preferred_cross, cross_space) : cross_space;
+        const float cross_offset = flow.padding + (cross_space - cross) / 2;
+        update_bounds(ui, child, row ? (xui_rect){offset, cross_offset, main, cross}
+                                     : (xui_rect){cross_offset, offset, cross, main});
+        offset += main + flow.gap;
+    }
+}
+
+void _xui_apply_flow_layout(xui_ui *ui, xui_widget_id id, xui_flow_layout flow)
+{
+    widget *value = &ui->widgets[id];
+    value->flow = flow;
+    place_flow_children(ui, value);
+}
+
 static void update_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds)
 {
     widget *value = &ui->widgets[id];
     const bool resized = value->bounds.width != bounds.width || value->bounds.height != bounds.height;
     value->bounds = bounds;
     if (!resized) return;
+    if (value->flow.axis != XUI_FLOW_NONE) place_flow_children(ui, value);
     for (xui_widget_id child = value->first_child; child != NONE; child = ui->widgets[child].next) {
         if (ui->widgets[child].layout.edges) place_anchored_widget(ui, child);
     }
@@ -145,7 +186,7 @@ bool xui_set_layout_insets(xui_ui *ui, xui_widget_id id, xui_insets insets)
 
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds)
 {
-    if (!ui || id >= ui->count || !valid_bounds(bounds)) return false;
+    if (!ui || id >= ui->count || ui->widgets[id].flow_item || !valid_bounds(bounds)) return false;
     ui->widgets[id].layout.edges = 0;
     ui->widgets[id].insets = (xui_insets){0};
     update_bounds(ui, id, bounds);
@@ -165,6 +206,7 @@ bool xui_set_visible(xui_ui *ui, xui_widget_id id, bool visible)
     if (!ui || id >= ui->count) return false;
     if (ui->widgets[id].hidden == !visible) return true;
     ui->widgets[id].hidden = !visible;
+    if (ui->widgets[id].flow_item) place_flow_children(ui, &ui->widgets[ui->widgets[id].parent]);
     if (!visible) {
         if (within_widget(ui, ui->focused, id)) ui->focused = NONE;
         if (within_widget(ui, ui->hovered.widget, id)) ui->hovered = _xui_no_hit;

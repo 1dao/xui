@@ -12,14 +12,15 @@ enum { MAX_WIDGETS = 4096, MAX_DEPTH = 64, MAX_ID_BYTES = 128 };
 enum property {
     TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
     COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, MODE, CHECKED, ITEMS,
-    SELECTED, BOLD, VISIBLE, PLACEHOLDER, SCROLLBAR, SPLITTER, TITLE_BAR, THEME, PROPERTY_COUNT
+    SELECTED, BOLD, VISIBLE, PLACEHOLDER, SCROLLBAR, SPLITTER, TITLE_BAR, THEME,
+    FLOW, PADDING, GAP, GROW, PROPERTY_COUNT
 };
 
 static const char *const property_names[] = {
     "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
     "color", "radius", "align", "folders", "children", "on_click", "on_select",
     "mode", "checked", "items", "selected", "bold", "visible", "placeholder", "scrollbar",
-    "splitter", "window_title_bar", "theme"
+    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow"
 };
 
 typedef struct {
@@ -118,6 +119,27 @@ static bool read_rules(yyjson_val **values, xui_layout_rules *rules)
     return read_number(values[LEFT], &rules->left) && read_number(values[TOP], &rules->top) &&
         read_number(values[RIGHT], &rules->right) && read_number(values[BOTTOM], &rules->bottom) &&
         read_number(values[WIDTH], &rules->width) && read_number(values[HEIGHT], &rules->height);
+}
+
+static bool read_flow(yyjson_val **values, bool panel, xui_flow_axis parent_flow,
+                      const xui_layout_rules *rules, xui_flow_layout *flow, float *grow)
+{
+    if (values[FLOW]) {
+        const char *axis = string_value(values[FLOW]);
+        if (!panel || !axis) return false;
+        if (strcmp(axis, "row") == 0) flow->axis = XUI_FLOW_ROW;
+        else if (strcmp(axis, "column") == 0) flow->axis = XUI_FLOW_COLUMN;
+        else return false;
+    }
+    if ((values[PADDING] || values[GAP]) && !flow->axis) return false;
+    if (!read_number(values[PADDING], &flow->padding) || !read_number(values[GAP], &flow->gap)) return false;
+
+    if (!parent_flow) return !values[GROW];
+    if (rules->edges || values[SPLITTER] || (values[WIDTH] && rules->width <= 0) ||
+        (values[HEIGHT] && rules->height <= 0)) return false;
+    const bool fixed = parent_flow == XUI_FLOW_ROW ? values[WIDTH] != NULL : values[HEIGHT] != NULL;
+    if (!values[GROW]) return fixed;
+    return !fixed && read_number(values[GROW], grow) && *grow > 0;
 }
 
 static bool remember_widget(xui_layout *layout, const char *name, xui_widget_id widget, bool slot)
@@ -287,7 +309,7 @@ static bool read_title_bar(xui_layout_title_bar *bar, const char *id, yyjson_val
 }
 
 static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yyjson_val *node,
-                        unsigned depth, const layout_load_options *options)
+                        xui_flow_axis parent_flow, unsigned depth, const layout_load_options *options)
 {
     xui_layout_error *error = options->error;
     if (depth >= MAX_DEPTH || layout->count >= MAX_WIDGETS)
@@ -330,6 +352,10 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
 
     xui_layout_rules rules = {0};
     if (!read_rules(values, &rules)) return fail(error, name, "invalid bounds or conflicting edges");
+    xui_flow_layout flow = {0};
+    float grow = 0;
+    if (!read_flow(values, panel, parent_flow, &rules, &flow, &grow))
+        return fail(error, name, "invalid flow layout or item sizing");
 
     const char *content = values[TEXT] ? string_value(values[TEXT]) : "";
     const char *theme = values[THEME] ? string_value(values[THEME]) : NULL;
@@ -374,6 +400,11 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
         return fail(error, name, "could not bind widget event");
     if (rules.edges) _xui_apply_layout_rules(ui, widget, rules);
     if (values[VISIBLE]) xui_set_visible(ui, widget, yyjson_get_bool(values[VISIBLE]));
+    if (parent_flow) {
+        ui->widgets[widget].layout = rules;
+        ui->widgets[widget].flow_item = true;
+        ui->widgets[widget].grow = grow;
+    }
     if (values[RADIUS]) xui_set_corner_radius(ui, widget, radius);
     if (label && strcmp(align, "center") == 0) _xui_set_label_alignment(ui, widget, XUI_TEXT_CENTER);
     if (values[BOLD]) _xui_set_label_bold(ui, widget, yyjson_get_bool(values[BOLD]));
@@ -383,9 +414,10 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
         yyjson_arr_iter iterator = yyjson_arr_iter_with(values[CHILDREN]);
         yyjson_val *child;
         while ((child = yyjson_arr_iter_next(&iterator))) {
-            if (!load_widget(layout, ui, widget, child, depth + 1, options)) return false;
+            if (!load_widget(layout, ui, widget, child, flow.axis, depth + 1, options)) return false;
         }
     }
+    if (flow.axis) _xui_apply_flow_layout(ui, widget, flow);
     return true;
 }
 
@@ -426,7 +458,7 @@ xui_layout *xui_layout_load_events(xui_ui *ui, xui_widget_id parent, const char 
     layout->document = document;
     const size_t checkpoint = _xui_widget_checkpoint(ui);
     const layout_load_options options = {events, error};
-    if (load_widget(layout, ui, parent, yyjson_doc_get_root(document), 0, &options)) {
+    if (load_widget(layout, ui, parent, yyjson_doc_get_root(document), XUI_FLOW_NONE, 0, &options)) {
         qsort(layout->entries, layout->count, sizeof(*layout->entries), compare_entries);
         for (size_t i = 1; i < layout->count; ++i) {
             if (compare_entries(&layout->entries[i - 1], &layout->entries[i]) == 0) {

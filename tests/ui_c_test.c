@@ -707,6 +707,55 @@ static void test_native_control_layout(void)
     xui_destroy(ui);
 }
 
+static void test_flow_layout(void)
+{
+    const char json[] = "{\"type\":\"panel\",\"id\":\"row\",\"left\":0,\"right\":0,\"height\":60,"
+        "\"flow\":\"row\",\"gap\":4,\"padding\":5,\"children\":["
+        "{\"type\":\"button\",\"id\":\"fixed\",\"width\":30,\"height\":20},"
+        "{\"type\":\"panel\",\"id\":\"column\",\"grow\":1,\"flow\":\"column\",\"gap\":3,\"padding\":2,"
+            "\"children\":[{\"type\":\"label\",\"id\":\"heading\",\"height\":12},"
+                           "{\"type\":\"edit\",\"id\":\"edit\",\"grow\":1}]},"
+        "{\"type\":\"panel\",\"id\":\"flex\",\"grow\":2}]}";
+    xui_ui *ui = xui_create((xui_color){0});
+    CHECK(ui);
+    xui_resize(ui, 180, 100);
+    xui_layout_error error;
+    xui_layout *layout = xui_layout_load(ui, XUI_ROOT, json, sizeof(json) - 1, &error);
+    CHECK(layout);
+    const xui_widget_id fixed = xui_layout_find(layout, "fixed");
+    const xui_widget_id edit = xui_layout_find_slot(layout, "edit");
+    const xui_widget_id flex = xui_layout_find(layout, "flex");
+    xui_layout_free(layout);
+
+    xui_rect bounds;
+    CHECK(xui_get_visible_bounds(ui, fixed, &bounds) && bounds.x == 5 && bounds.y == 20);
+    CHECK(xui_get_visible_bounds(ui, edit, &bounds) && bounds.x == 41 && bounds.y == 22 &&
+        bounds.width == 40 && bounds.height == 31);
+    CHECK(xui_get_visible_bounds(ui, flex, &bounds) && bounds.x == 87 && bounds.width == 88);
+    CHECK(!xui_set_bounds(ui, flex, (xui_rect){0}));
+    CHECK(xui_set_visible(ui, flex, false));
+    CHECK(xui_get_visible_bounds(ui, edit, &bounds) && bounds.width == 132);
+    CHECK(xui_set_visible(ui, flex, true));
+    xui_resize(ui, 150, 100);
+    CHECK(xui_get_visible_bounds(ui, edit, &bounds) && bounds.width == 30);
+    CHECK(xui_get_visible_bounds(ui, flex, &bounds) && bounds.x == 77 && bounds.width == 68);
+    xui_resize(ui, 30, 100);
+    CHECK(xui_get_bounds(ui, flex, &bounds) && bounds.width == 0);
+    CHECK(!xui_get_visible_bounds(ui, flex, &bounds));
+    xui_resize(ui, 180, 100);
+
+    const char invalid[] = "{\"type\":\"panel\",\"id\":\"bad\",\"flow\":\"column\",\"children\":["
+        "{\"type\":\"button\",\"id\":\"valid\",\"height\":12},"
+        "{\"type\":\"slot\",\"id\":\"conflict\",\"top\":1,\"grow\":1}]}";
+    CHECK(!xui_layout_load(ui, XUI_ROOT, invalid, sizeof(invalid) - 1, &error));
+    CHECK(strstr(error.message, "conflict"));
+    CHECK(xui_get_visible_bounds(ui, flex, &bounds) && bounds.x == 87 && bounds.width == 88);
+    fixture target = {0};
+    CHECK(xui_set_button_callback(ui, fixed, click, &target));
+    CHECK(click_primary(ui, (xui_point){10, 25}) && target.clicks == 1);
+    xui_destroy(ui);
+}
+
 static void test_resource_layout(void)
 {
     const char json[] = "{\"type\":\"panel\",\"id\":\"card\",\"left\":4,\"right\":4,\"top\":5,\"bottom\":5,"
@@ -1031,6 +1080,7 @@ int main(void)
     test_text_selection();
     test_folder_row();
     test_resource_layout();
+    test_flow_layout();
     test_layout_events();
     test_bold_label();
     test_native_control_layout();

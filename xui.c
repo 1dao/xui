@@ -523,6 +523,7 @@ bool xui_window_set_button_style(xui_window *window, xui_widget_id id, const xui
 bool xui_window_set_visible(xui_window *window, xui_widget_id id, bool visible)
 {
     if (xui_window_closed(window) || !xui_set_visible(window->ui, id, visible)) return false;
+    if (window->ui->widgets[id].flow_item) layout_splitters(window);
     _xui_window_host_sync_controls(window->host);
     return redraw(window, true);
 }
@@ -950,7 +951,8 @@ bool xui_window_attach_splitter(xui_window *window, xui_widget_id divider, xui_w
     const xui_widget_id ids[] = {divider, first, second};
     for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
         if (ids[i] >= window->ui->count || ids[i] == XUI_ROOT ||
-            window->ui->widgets[ids[i]].kind != PANEL || xui_window_is_slot(window, ids[i])) return false;
+            window->ui->widgets[ids[i]].kind != PANEL || window->ui->widgets[ids[i]].flow_item ||
+            xui_window_is_slot(window, ids[i])) return false;
     }
     const xui_splitter state = {.axis = options->axis, .hit_size = options->size,
         .first_min = options->first_min, .second_min = options->second_min};
