@@ -846,7 +846,7 @@ static bool valid_layout_style(const xui_layout_style *style, widget_kind widget
     if (style->label_text_size != 0 &&
         (widget_type != LABEL || !_xui_valid_font_size(style->label_text_size))) return false;
     return style->frame_width == 0 || (style->kind == XUI_STYLE_COLOR && widget_type == PANEL &&
-        isfinite(style->frame_width) && style->frame_width > 0 && style->value.color.a == 255);
+        isfinite(style->frame_width) && style->frame_width > 0);
 }
 
 bool xui_window_apply_layout_styles(xui_window *window, const xui_layout_style *styles, size_t count,
@@ -872,8 +872,7 @@ bool xui_window_apply_layout_styles(xui_window *window, const xui_layout_style *
             }
             if (kind == XUI_STYLE_COLOR) {
                 value->color = style->value.color;
-                value->frame_width = style->frame_width;
-                value->frame_color = style->frame_color;
+                if (value->kind == PANEL) xui_panel_set_frame(window->ui, id, style->frame_width, style->frame_color);
                 if (style->label_text_size > 0) value->text_size = style->label_text_size;
             } else if (kind == XUI_STYLE_BUTTON) {
                 value->button_style = style->value.button;

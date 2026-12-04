@@ -38,6 +38,8 @@ typedef struct {
     void (*fill_rounded_rectangle)(void *context, xui_rect bounds, float radius, xui_color color);
     void (*draw_bold_text)(void *context, xui_rect bounds, const char *text, float size,
                            xui_color color, xui_text_alignment alignment);
+    /* Paint only the outline, inside bounds. Width and outer radius use logical coordinates. */
+    void (*stroke_rounded_rectangle)(void *context, xui_rect bounds, float radius, float width, xui_color color);
 } xui_renderer;
 
 enum { XUI_FOLDER_ICON_WIDTH = 12, XUI_FOLDER_ICON_HEIGHT = 14 };
@@ -197,6 +199,8 @@ bool xui_set_color(xui_ui *ui, xui_widget_id id, xui_color color);
 bool xui_set_panel_focus_target(xui_ui *ui, xui_widget_id panel, xui_widget_id target);
 /* Sets the corner radius of a panel, button, or tree row highlight. */
 bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius);
+/* Set an inside panel outline. Zero width clears it. */
+bool xui_panel_set_frame(xui_ui *ui, xui_widget_id id, float width, xui_color color);
 /* Explicit bounds override anchors. Returns false for an item sized by a
  * parent flow. Rules on children still respond to this widget's size. */
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);

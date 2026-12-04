@@ -241,6 +241,44 @@ int main(void)
 
     xui_destroy(ui);
     xui_d3d11_destroy_texture(picture_texture);
+    ui = xui_create((xui_color){12, 18, 24, 255});
+    CHECK(ui);
+    xui_resize(ui, 64, 64);
+    const xui_widget_id thin_frame = xui_add_panel(ui, XUI_ROOT, (xui_rect){4, 4, 26, 22},
+        (xui_color){100, 0, 0, 128});
+    CHECK(xui_set_corner_radius(ui, thin_frame, 7));
+    CHECK(xui_panel_set_frame(ui, thin_frame, 3, (xui_color){255, 0, 0, 128}));
+    const xui_widget_id thick_frame = xui_add_panel(ui, XUI_ROOT, (xui_rect){34, 4, 26, 22}, (xui_color){0});
+    CHECK(xui_set_corner_radius(ui, thick_frame, 2));
+    CHECK(xui_panel_set_frame(ui, thick_frame, 4, (xui_color){0, 255, 0, 255}));
+    const xui_button_style transparent_button = {.text_size = 14};
+    const xui_widget_id button = xui_add_button(ui, XUI_ROOT, (xui_rect){4, 30, 26, 22},
+        "", NULL, NULL, &transparent_button);
+    CHECK(xui_set_corner_radius(ui, button, 7) && xui_focus(ui, button));
+    xui_theme theme = xui_get_theme(ui);
+    theme.control.outline = (xui_color){0, 0, 255, 255};
+    CHECK(xui_set_theme(ui, &theme));
+    OK(xui_d3d11_bind_target(renderer, surface, 96));
+    OK(xui_d3d11_draw(renderer, ui));
+    xui_d3d11_unbind_target(renderer);
+    ID3D11DeviceContext_CopyResource(gpu, (ID3D11Resource *)staging, (ID3D11Resource *)target);
+    OK(ID3D11DeviceContext_Map(gpu, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &mapped));
+    base = mapped.pData;
+    const uint8_t *frame_edge = base + 5 * mapped.RowPitch + 17 * 4;
+    const uint8_t *tinted_center = base + 14 * mapped.RowPitch + 17 * 4;
+    const uint8_t *thick_edge = base + 5 * mapped.RowPitch + 47 * 4;
+    const uint8_t *clear_center = base + 14 * mapped.RowPitch + 47 * 4;
+    const uint8_t *frame_corner = base + 4 * mapped.RowPitch + 4 * 4;
+    const uint8_t *ring = base + 30 * mapped.RowPitch + 17 * 4;
+    CHECK(frame_edge[2] >= 132 && frame_edge[2] <= 135);
+    CHECK(tinted_center[2] >= 55 && tinted_center[2] <= 57 && tinted_center[1] == 9);
+    CHECK(thick_edge[1] == 255 && thick_edge[2] == 0);
+    CHECK(clear_center[0] == 24 && clear_center[1] == 18 && clear_center[2] == 12);
+    CHECK(frame_corner[0] == 24 && frame_corner[1] == 18 && frame_corner[2] == 12);
+    CHECK(ring[0] == 255 && ring[1] == 0 && ring[2] == 0);
+    ID3D11DeviceContext_Unmap(gpu, (ID3D11Resource *)staging, 0);
+    xui_destroy(ui);
+
     ui = xui_create((xui_color){255, 255, 255, 255});
     CHECK(ui);
     xui_resize(ui, 52, 51);

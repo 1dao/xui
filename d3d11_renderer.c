@@ -301,6 +301,12 @@ static void fill_rounded(void *context, xui_rect bounds, float radius, xui_color
     _xui_d2d_fill(renderer->context, renderer->brush, bounds, radius, color);
 }
 
+static void stroke_rounded(void *context, xui_rect bounds, float radius, float width, xui_color color)
+{
+    xui_d3d11_renderer *renderer = context;
+    _xui_d2d_stroke(renderer->context, renderer->brush, bounds, radius, width, color);
+}
+
 static void draw_texture(void *context, xui_texture texture, xui_rect source, xui_rect bounds)
 {
     xui_d3d11_renderer *renderer = context;
@@ -352,6 +358,7 @@ HRESULT xui_d3d11_draw(xui_d3d11_renderer *renderer, const xui_ui *ui)
 
     const xui_renderer callbacks = {
         renderer, set_clip, fill_rectangle, draw_text, measure_text, draw_texture, fill_rounded, draw_bold_text,
+        stroke_rounded,
     };
     renderer->result = S_OK;
     _xui_d2d_begin(renderer->context);

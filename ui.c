@@ -452,50 +452,66 @@ void xui_splitter_cancel(xui_splitter *splitter)
     splitter->drag_offset = 0;
 }
 
+static float rounded_inset(float radius, float y)
+{
+    if (y >= radius) return 0;
+    const float fraction = y / radius;
+    return radius * (1 - sqrtf(fraction * (2 - fraction)));
+}
+
+static void stroke_widget(const xui_renderer *renderer, xui_rect bounds, float radius, float width, xui_color color)
+{
+    const float half = fminf(bounds.width, bounds.height) / 2;
+    if (half <= 0 || width <= 0 || !color.a) return;
+    radius = fminf(radius, half);
+    width = fminf(width, half);
+    if (renderer->stroke_rounded_rectangle) {
+        renderer->stroke_rounded_rectangle(renderer->context, bounds, radius, width, color);
+        return;
+    }
+
+    /* A renderer with only rectangular fills can leave the center open using
+     * horizontal bands. Cap the number of bands for large radii. */
+    const float cap = fmaxf(radius, width);
+    const float inner_radius = fmaxf(0, radius - width);
+    const float step = fmaxf(1, cap / 32);
+    for (float top = 0; top < cap; ) {
+        const float end = fminf(top + step, top < width ? width : cap);
+        const float height = end - top;
+        const float y = top + height / 2;
+        const float outer = rounded_inset(radius, y);
+        const float bottom = bounds.y + bounds.height - end;
+        if (top < width) {
+            const float span = bounds.width - 2 * outer;
+            renderer->fill_rectangle(renderer->context, (xui_rect){bounds.x + outer, bounds.y + top, span, height}, color);
+            renderer->fill_rectangle(renderer->context, (xui_rect){bounds.x + outer, bottom, span, height}, color);
+        } else {
+            const float inner = width + rounded_inset(inner_radius, y - width);
+            const float span = fmaxf(0, inner - outer);
+            const float right = bounds.x + bounds.width - inner;
+            renderer->fill_rectangle(renderer->context, (xui_rect){bounds.x + outer, bounds.y + top, span, height}, color);
+            renderer->fill_rectangle(renderer->context, (xui_rect){right, bounds.y + top, span, height}, color);
+            renderer->fill_rectangle(renderer->context, (xui_rect){bounds.x + outer, bottom, span, height}, color);
+            renderer->fill_rectangle(renderer->context, (xui_rect){right, bottom, span, height}, color);
+        }
+        top = end;
+    }
+    const float side = bounds.height - 2 * cap;
+    if (side > 0) {
+        renderer->fill_rectangle(renderer->context, (xui_rect){bounds.x, bounds.y + cap, width, side}, color);
+        renderer->fill_rectangle(renderer->context,
+            (xui_rect){bounds.x + bounds.width - width, bounds.y + cap, width, side}, color);
+    }
+}
+
 void _xui_draw_focus(const xui_renderer *renderer, xui_rect bounds, xui_color color)
 {
-    if (bounds.width < 4 || bounds.height < 4) return;
-    void *context = renderer->context;
-    renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y, bounds.width, 1}, color);
-    renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y + bounds.height - 1, bounds.width, 1}, color);
-    renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y, 1, bounds.height}, color);
-    renderer->fill_rectangle(context, (xui_rect){bounds.x + bounds.width - 1, bounds.y, 1, bounds.height}, color);
+    _xui_draw_rounded_focus(renderer, bounds, 0, color);
 }
 
 void _xui_draw_rounded_focus(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color)
 {
-    if (bounds.width < 4 || bounds.height < 4) return;
-    radius = fminf(radius, fminf(bounds.width, bounds.height) / 2);
-    if (radius <= 1) {
-        _xui_draw_focus(renderer, bounds, color);
-        return;
-    }
-    void *context = renderer->context;
-    const float inner_radius = radius - 1;
-    /* Draw only the outline so transparent trees and row contents stay visible. */
-    for (float offset = 0; offset < radius; ) {
-        const float height = fminf(offset < 1 ? 1 : fmaxf(1, radius / 32), radius - offset);
-        const float distance = radius - offset - height / 2;
-        const float left = radius - sqrtf(radius * radius - distance * distance);
-        const float right = bounds.width - left;
-        const float top = bounds.y + offset, bottom = bounds.y + bounds.height - offset - height;
-        if (offset < 1) {
-            renderer->fill_rectangle(context, (xui_rect){bounds.x + left, top, right - left, height}, color);
-            renderer->fill_rectangle(context, (xui_rect){bounds.x + left, bottom, right - left, height}, color);
-        } else {
-            const float inner_left = radius - sqrtf(fmaxf(0, inner_radius * inner_radius - distance * distance));
-            renderer->fill_rectangle(context, (xui_rect){bounds.x + left, top, inner_left - left, height}, color);
-            renderer->fill_rectangle(context, (xui_rect){bounds.x + bounds.width - inner_left, top, inner_left - left, height}, color);
-            renderer->fill_rectangle(context, (xui_rect){bounds.x + left, bottom, inner_left - left, height}, color);
-            renderer->fill_rectangle(context, (xui_rect){bounds.x + bounds.width - inner_left, bottom, inner_left - left, height}, color);
-        }
-        offset += height;
-    }
-    const float side = bounds.height - 2 * radius;
-    if (side > 0) {
-        renderer->fill_rectangle(context, (xui_rect){bounds.x, bounds.y + radius, 1, side}, color);
-        renderer->fill_rectangle(context, (xui_rect){bounds.x + bounds.width - 1, bounds.y + radius, 1, side}, color);
-    }
+    if (bounds.width >= 4 && bounds.height >= 4) stroke_widget(renderer, bounds, radius, 1, color);
 }
 
 void _xui_fill_widget(const xui_renderer *renderer, xui_rect bounds, float radius, xui_color color)
@@ -607,21 +623,31 @@ bool xui_set_panel_focus_target(xui_ui *ui, xui_widget_id panel, xui_widget_id t
     return true;
 }
 
+bool xui_panel_set_frame(xui_ui *ui, xui_widget_id id, float width, xui_color color)
+{
+    if (!ui || id >= ui->count || !isfinite(width) || width < 0 || ui->widgets[id].kind != PANEL) return false;
+    ui->widgets[id].frame_width = width;
+    ui->widgets[id].frame_color = color;
+    return true;
+}
+
 static void draw_panel(const xui_ui *ui, const widget *value,
                        const xui_renderer *renderer, xui_rect bounds)
 {
-    if (value->paint_focus_target == XUI_ROOT || value->paint_focus_target == ui->focused) {
-        float radius = value->corner_radius;
-        if (value->frame_width > 0) {
-            const float inset = fminf(value->frame_width, fminf(bounds.width, bounds.height) / 2);
-            _xui_fill_widget(renderer, bounds, radius, value->frame_color);
-            bounds = (xui_rect){bounds.x + inset, bounds.y + inset, bounds.width - 2 * inset,
-                bounds.height - 2 * inset};
-            if (bounds.width <= 0 || bounds.height <= 0) return;
-            radius = fmaxf(0, radius - inset);
-        }
+    if (value->paint_focus_target != XUI_ROOT && value->paint_focus_target != ui->focused) return;
+    const float half = fminf(bounds.width, bounds.height) / 2;
+    const float radius = fminf(value->corner_radius, half);
+    const float width = fminf(value->frame_width, half);
+    if (width <= 0) {
         _xui_fill_widget(renderer, bounds, radius, value->color);
+        return;
     }
+    stroke_widget(renderer, bounds, radius, width, value->frame_color);
+
+    const xui_rect inner = {bounds.x + width, bounds.y + width, bounds.width - 2 * width,
+        bounds.height - 2 * width};
+    if (value->color.a && inner.width > 0 && inner.height > 0)
+        _xui_fill_widget(renderer, inner, fmaxf(0, radius - width), value->color);
 }
 
 /* Label */
@@ -706,16 +732,9 @@ static void draw_button(const xui_ui *ui, xui_widget_id id, const widget *value,
         text.g = (text.g + fill.g) / 2;
         text.b = (text.b + fill.b) / 2;
     }
-    if (id == ui->focused && value->corner_radius > 1 && renderer->fill_rounded_rectangle &&
-        fill.a == 255 && bounds.width >= 4 && bounds.height >= 4) {
-        const float radius = fminf(value->corner_radius, fminf(bounds.width, bounds.height) / 2);
-        renderer->fill_rounded_rectangle(context, bounds, radius, _xui_control_outline(&ui->theme));
-        const xui_rect inner = {bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2};
-        renderer->fill_rounded_rectangle(context, inner, radius - 1, fill);
-    } else {
-        _xui_fill_widget(renderer, bounds, value->corner_radius, fill);
-        if (id == ui->focused) _xui_draw_focus(renderer, bounds, _xui_control_outline(&ui->theme));
-    }
+    _xui_fill_widget(renderer, bounds, value->corner_radius, fill);
+    if (id == ui->focused)
+        _xui_draw_rounded_focus(renderer, bounds, value->corner_radius, _xui_control_outline(&ui->theme));
     renderer->draw_text(context, bounds, value->text, style->text_size, text, XUI_TEXT_CENTER);
 }
 

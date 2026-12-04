@@ -42,15 +42,23 @@ static NSString *const shader_source =
     @"vertex Varying xui_vertex(device const Vertex *vertices [[buffer(0)]], uint i [[vertex_id]]) {\n"
     @"    return {float4(vertices[i].position, 0, 1), vertices[i].uv};\n"
     @"}\n"
+    @"float rounded_coverage(float2 point, float2 half_size, float radius) {\n"
+    @"    float2 q = abs(point) - half_size + radius;\n"
+    @"    float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;\n"
+    @"    return saturate(0.5 - edge / max(fwidth(edge), 0.001));\n"
+    @"}\n"
     @"fragment float4 xui_fragment(Varying input [[stage_in]], texture2d<float> image [[texture(0)]],\n"
     @"    constant float4 &tint [[buffer(0)]], constant float4 &rounding [[buffer(1)]]) {\n"
     @"    constexpr sampler sample_image(address::clamp_to_edge, filter::linear);\n"
     @"    float coverage = 1;\n"
-    @"    if (rounding.z > 0) {\n"
-    @"        float2 q = abs(input.uv - 0.5) * rounding.xy - rounding.xy * 0.5 + rounding.z;\n"
-    @"        float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rounding.z;\n"
-    @"        float pixel = max(fwidth(edge), 0.001);\n"
-    @"        coverage = saturate(0.5 - edge / pixel);\n"
+    @"    if (rounding.z > 0 || rounding.w > 0) {\n"
+    @"        float2 point = (input.uv - 0.5) * rounding.xy;\n"
+    @"        float2 half_size = rounding.xy * 0.5;\n"
+    @"        coverage = rounded_coverage(point, half_size, rounding.z);\n"
+    @"        if (rounding.w > 0 && rounding.w < min(half_size.x, half_size.y)) {\n"
+    @"            float inner = rounded_coverage(point, half_size - rounding.w, max(0.0, rounding.z - rounding.w));\n"
+    @"            coverage = max(0.0, coverage - inner);\n"
+    @"        }\n"
     @"    }\n"
     @"    return image.sample(sample_image, input.uv) * tint * coverage;\n"
     @"}\n";
@@ -188,7 +196,8 @@ static void set_clip(void *context, xui_rect bounds)
     pass->visible = apply_clip(pass, bounds);
 }
 
-static void quad(render_pass *pass, id<MTLTexture> texture, xui_rect uv, xui_rect bounds, xui_color color, float radius)
+static void quad(render_pass *pass, id<MTLTexture> texture, xui_rect uv, xui_rect bounds, xui_color color,
+    float radius, float stroke_width)
 {
     if (!pass->visible || !(bounds.width > 0 && bounds.height > 0)) return;
     const float left = 2 * bounds.x / pass->logical_width - 1;
@@ -202,7 +211,8 @@ static void quad(render_pass *pass, id<MTLTexture> texture, xui_rect uv, xui_rec
     const float alpha = color.a / 255.0f;
     const float tint[4] = {color.r * alpha / 255.0f, color.g * alpha / 255.0f,
         color.b * alpha / 255.0f, alpha};
-    const float rounding[4] = {bounds.width, bounds.height, fminf(radius, fminf(bounds.width, bounds.height) / 2), 0};
+    const float rounding[4] = {bounds.width, bounds.height,
+        fminf(radius, fminf(bounds.width, bounds.height) / 2), stroke_width};
     [pass->encoder setVertexBytes:vertices length:sizeof(vertices) atIndex:0];
     [pass->encoder setFragmentBytes:tint length:sizeof(tint) atIndex:0];
     [pass->encoder setFragmentBytes:rounding length:sizeof(rounding) atIndex:1];
@@ -213,7 +223,13 @@ static void quad(render_pass *pass, id<MTLTexture> texture, xui_rect uv, xui_rec
 static void fill_rounded_rectangle(void *context, xui_rect bounds, float radius, xui_color color)
 {
     render_pass *pass = context;
-    quad(pass, pass->backend->_white, (xui_rect){0, 0, 1, 1}, bounds, color, radius);
+    quad(pass, pass->backend->_white, (xui_rect){0, 0, 1, 1}, bounds, color, radius, 0);
+}
+
+static void stroke_rounded_rectangle(void *context, xui_rect bounds, float radius, float width, xui_color color)
+{
+    render_pass *pass = context;
+    quad(pass, pass->backend->_white, (xui_rect){0, 0, 1, 1}, bounds, color, radius, width);
 }
 
 static void fill_rectangle(void *context, xui_rect bounds, xui_color color)
@@ -292,7 +308,7 @@ static void draw_line(render_pass *pass, xui_rect bounds, NSString *text, float 
         const float baseline = bounds.y + (bounds.height + glyphs->_ascent - glyphs->_descent) / 2;
         quad(pass, glyphs->_texture, (xui_rect){0, 0, 1, 1},
             (xui_rect){origin + glyphs->_left, baseline - glyphs->_top, glyphs->_width, glyphs->_height},
-            (xui_color){255, 255, 255, 255}, 0);
+            (xui_color){255, 255, 255, 255}, 0, 0);
     } else {
         pass->failed = true;
     }
@@ -506,7 +522,7 @@ static void draw_texture(void *context, xui_texture handle, xui_rect source, xui
     id<MTLTexture> texture = (__bridge id<MTLTexture>)handle;
     const float width = (float)texture.width, height = (float)texture.height;
     quad(context, texture, (xui_rect){source.x / width, source.y / height,
-        source.width / width, source.height / height}, bounds, (xui_color){255, 255, 255, 255}, 0);
+        source.width / width, source.height / height}, bounds, (xui_color){255, 255, 255, 255}, 0, 0);
 }
 
 static bool measure_text(void *context, const char *text, float size, xui_point *extent)
@@ -531,7 +547,7 @@ bool xui_metal_draw(xui_metal_renderer *renderer, const xui_ui *ui, void *encode
     [encoder setCullMode:MTLCullModeNone];
     [encoder setViewport:(MTLViewport){0, 0, pixel_width, pixel_height, 0, 1}];
     const xui_renderer callbacks = {&pass, set_clip, fill_rectangle, draw_text, measure_text, draw_texture,
-        fill_rounded_rectangle, draw_bold_text};
+        fill_rounded_rectangle, draw_bold_text, stroke_rounded_rectangle};
     backend->_pass = &pass;
     @autoreleasepool {
         xui_draw(ui, &callbacks);

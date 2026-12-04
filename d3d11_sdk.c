@@ -90,6 +90,50 @@ void _xui_d2d_fill(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, xui
     }
 }
 
+void _xui_d2d_stroke(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, xui_rect bounds,
+    float radius, float width, xui_color color)
+{
+    if (width * 2 >= bounds.width || width * 2 >= bounds.height) {
+        _xui_d2d_fill(context, brush, bounds, radius, color);
+        return;
+    }
+    const D2D1_COLOR_F ink = device_color(color);
+    ID2D1SolidColorBrush_SetColor(brush, &ink);
+    const float inset = width / 2;
+    const D2D_RECT_F path = {bounds.x + inset, bounds.y + inset,
+        bounds.x + bounds.width - inset, bounds.y + bounds.height - inset};
+    if (radius == 0) {
+        ID2D1DeviceContext_DrawRectangle(context, &path, (ID2D1Brush *)brush, width, NULL);
+        return;
+    }
+    if (radius >= width) {
+        const D2D1_ROUNDED_RECT rounded = {path, radius - inset, radius - inset};
+        ID2D1DeviceContext_DrawRoundedRectangle(context, &rounded, (ID2D1Brush *)brush, width, NULL);
+        return;
+    }
+
+    /* A thick outline can have rounded outer corners and square inner corners. */
+    ID2D1Factory *factory = NULL;
+    ID2D1DeviceContext_GetFactory(context, &factory);
+    const D2D1_ROUNDED_RECT outer_bounds = {device_rect(bounds), radius, radius};
+    const D2D_RECT_F inner_bounds = {bounds.x + width, bounds.y + width,
+        bounds.x + bounds.width - width, bounds.y + bounds.height - width};
+    ID2D1RoundedRectangleGeometry *outer = NULL;
+    ID2D1RectangleGeometry *inner = NULL;
+    ID2D1GeometryGroup *ring = NULL;
+    HRESULT status = ID2D1Factory_CreateRoundedRectangleGeometry(factory, &outer_bounds, &outer);
+    if (SUCCEEDED(status)) status = ID2D1Factory_CreateRectangleGeometry(factory, &inner_bounds, &inner);
+    if (SUCCEEDED(status)) {
+        ID2D1Geometry *parts[] = {(ID2D1Geometry *)outer, (ID2D1Geometry *)inner};
+        status = ID2D1Factory_CreateGeometryGroup(factory, D2D1_FILL_MODE_ALTERNATE, parts, 2, &ring);
+    }
+    if (SUCCEEDED(status)) ID2D1DeviceContext_FillGeometry(context, (ID2D1Geometry *)ring, (ID2D1Brush *)brush, NULL);
+    if (ring) ID2D1GeometryGroup_Release(ring);
+    if (inner) ID2D1RectangleGeometry_Release(inner);
+    if (outer) ID2D1RoundedRectangleGeometry_Release(outer);
+    ID2D1Factory_Release(factory);
+}
+
 void _xui_d2d_draw_bitmap(ID2D1DeviceContext *context, xui_texture texture, xui_rect source, xui_rect bounds)
 {
     const D2D_RECT_F src = device_rect(source), dest = device_rect(bounds);

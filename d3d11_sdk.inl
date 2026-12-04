@@ -25,6 +25,8 @@ void _xui_d2d_pop_clip(ID2D1DeviceContext *context);
 void _xui_d2d_push_clip(ID2D1DeviceContext *context, xui_rect bounds);
 void _xui_d2d_fill(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, xui_rect bounds,
     float radius, xui_color color);
+void _xui_d2d_stroke(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, xui_rect bounds,
+    float radius, float width, xui_color color);
 void _xui_d2d_draw_bitmap(ID2D1DeviceContext *context, xui_texture texture, xui_rect source, xui_rect bounds);
 void _xui_d2d_draw_text(ID2D1DeviceContext *context, ID2D1SolidColorBrush *brush, const wchar_t *text,
     UINT32 length, IDWriteTextFormat *format, xui_rect bounds, xui_color color);

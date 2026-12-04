@@ -38,7 +38,7 @@ int main(void)
         CHECK(image && !xui_metal_create_texture(renderer, rgba, sizeof(rgba) - 1, 2, 1, sizeof(rgba)));
         xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
         CHECK(ui);
-        xui_resize(ui, 80, 100);
+        xui_resize(ui, 80, 120);
         xui_widget_id panel = xui_add_panel(ui, XUI_ROOT, (xui_rect){2, 2, 12, 12},
             (xui_color){255, 0, 0, 255});
         CHECK(panel != XUI_INVALID_WIDGET);
@@ -69,7 +69,11 @@ int main(void)
         CHECK(xui_tree_set_text_layout(ui, tree, &layout));
         CHECK(xui_set_tree_styled_nodes(ui, tree, rows, 1, &style, false, false));
 
-        enum { width = 160, height = 200, pitch = 768 };
+        const xui_widget_id frame = xui_add_panel(ui, XUI_ROOT, (xui_rect){4, 102, 26, 15}, (xui_color){0});
+        CHECK(xui_set_corner_radius(ui, frame, 6));
+        CHECK(xui_panel_set_frame(ui, frame, 2, (xui_color){255, 0, 0, 128}));
+
+        enum { width = 160, height = 240, pitch = 768 };
         MTLTextureDescriptor *description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
             width:width height:height mipmapped:NO];
         description.storageMode = MTLStorageModePrivate;
@@ -84,7 +88,7 @@ int main(void)
         id<MTLCommandQueue> queue = [device newCommandQueue];
         id<MTLCommandBuffer> commands = [queue commandBuffer];
         id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
-        CHECK(encoder && xui_metal_draw(renderer, ui, (__bridge void *)encoder, 80, 100, width, height));
+        CHECK(encoder && xui_metal_draw(renderer, ui, (__bridge void *)encoder, 80, 120, width, height));
         [encoder endEncoding];
         id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
         CHECK(blit);
@@ -103,6 +107,9 @@ int main(void)
         CHECK(pixel(data, pitch, 64, 12) == 0x0000ff);
         CHECK(pixel(data, pitch, 92, 12) == 0x808080);
         CHECK(pixel(data, pitch, 124, 4) == 0 && pixel(data, pitch, 136, 12) == 0x00ffff);
+        CHECK(pixel(data, pitch, 34, 205) == 0x800000);
+        CHECK(pixel(data, pitch, 34, 216) == 0);
+        CHECK(pixel(data, pitch, 8, 204) == 0);
         size_t text_pixels = 0;
         for (unsigned y = 36; y < 88; ++y) {
             for (unsigned x = 4; x < 148; ++x) {

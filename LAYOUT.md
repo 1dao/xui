@@ -334,9 +334,10 @@ assert(window:apply_layout_styles{
 The C equivalent is `xui_window_apply_layout_styles`. Panels and buttons
 accept an optional `radius` and labels accept a positive `text_size`. If
 omitted, radius and label size keep their current values. A panel frame
-requires an opaque background, uses the same radius as the panel, and
-does not move its children. A palette without a frame removes the
-previous frame. Base button and tree styles are controlled by `set_theme`.
+is drawn inside the panel bounds, uses the panel's outer radius, supports
+transparent backgrounds, and does not move its children. A palette without
+a frame removes the previous frame. Base button and tree styles are
+controlled by `set_theme`.
 
 ### Modal forms
 

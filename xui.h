@@ -43,7 +43,7 @@ typedef struct {
     bool has_radius;       /* Panel or button, including zero to remove rounding. */
     float radius;
     float label_text_size; /* Zero retains the label's current size. */
-    float frame_width;     /* Panel only, with an opaque background. */
+    float frame_width;     /* Inside frame, panel only. */
     xui_color frame_color;
 } xui_layout_style;
 

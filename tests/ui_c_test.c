@@ -154,14 +154,19 @@ static void rounded_focus_fill(void *context, xui_rect bounds, float radius, xui
 {
     fixture *test = context;
     const xui_theme theme = xui_get_theme(test->ui);
-    if (test->rounded_focus_paints++ == 0) {
-        CHECK(bounds.x == 4 && bounds.y == 8 && bounds.width == 60 && bounds.height == 28 && radius == 6);
-        const xui_color expected = theme.control.outline.a ? theme.control.outline : theme.tree.indicator;
-        CHECK(memcmp(&expected, &color, sizeof(color)) == 0);
-    } else {
-        CHECK(bounds.x == 5 && bounds.y == 9 && bounds.width == 58 && bounds.height == 26 && radius == 5);
-        CHECK(memcmp(&theme.button.normal, &color, sizeof(color)) == 0);
-    }
+    CHECK(test->rounded_focus_paints++ == 0);
+    CHECK(bounds.x == 4 && bounds.y == 8 && bounds.width == 60 && bounds.height == 28 && radius == 6);
+    CHECK(memcmp(&theme.button.normal, &color, sizeof(color)) == 0);
+}
+
+static void rounded_focus_stroke(void *context, xui_rect bounds, float radius, float width, xui_color color)
+{
+    fixture *test = context;
+    const xui_theme theme = xui_get_theme(test->ui);
+    CHECK(test->rounded_focus_paints++ == 1);
+    CHECK(bounds.x == 4 && bounds.y == 8 && bounds.width == 60 && bounds.height == 28 && radius == 6 && width == 1);
+    const xui_color expected = theme.control.outline.a ? theme.control.outline : theme.tree.indicator;
+    CHECK(memcmp(&expected, &color, sizeof(color)) == 0);
 }
 
 static void test_rounded_button_focus(void)
@@ -173,7 +178,8 @@ static void test_rounded_button_focus(void)
     const xui_widget_id button = xui_add_button(test.ui, XUI_ROOT, (xui_rect){4, 8, 60, 28}, "Click", NULL, NULL, NULL);
     CHECK(xui_set_corner_radius(test.ui, button, 6) && xui_focus(test.ui, button));
     const xui_renderer renderer = {.context = &test, .set_clip = set_clip, .fill_rectangle = fill,
-        .draw_text = draw_text, .fill_rounded_rectangle = rounded_focus_fill};
+        .draw_text = draw_text, .fill_rounded_rectangle = rounded_focus_fill,
+        .stroke_rounded_rectangle = rounded_focus_stroke};
     xui_draw(test.ui, &renderer);
     CHECK(test.rounded_focus_paints == 2);
     xui_theme theme = xui_get_theme(test.ui);
