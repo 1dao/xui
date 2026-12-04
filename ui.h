@@ -17,6 +17,7 @@ typedef size_t xui_widget_id;
 
 typedef struct { float x, y; } xui_point;
 typedef struct { float x, y, width, height; } xui_rect;
+typedef struct { float left, top, right, bottom; } xui_insets;
 typedef struct { uint8_t r, g, b, a; } xui_color;
 /* A renderer-owned texture. Widgets borrow the handle. */
 typedef void *xui_texture;
@@ -197,6 +198,8 @@ bool xui_set_corner_radius(xui_ui *ui, xui_widget_id id, float radius);
 /* Explicit bounds override any layout rules on this widget. Rules on its
  * children still respond to its size. */
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds);
+/* Add insets to existing anchors, preserving the original layout rules. */
+bool xui_set_layout_insets(xui_ui *ui, xui_widget_id id, xui_insets insets);
 /* Hidden widgets keep their layout. Hiding a container also hides its children. */
 bool xui_set_visible(xui_ui *ui, xui_widget_id id, bool visible);
 /* A disabled widget and its descendants stay visible but cannot receive input. */

@@ -196,6 +196,31 @@ static int widget_set_bounds(lua_State *L)
     return 1;
 }
 
+static int widget_set_layout_insets(lua_State *L)
+{
+    luaL_checktype(L, 2, LUA_TTABLE);
+    const char *const sides[] = {"left", "top", "right", "bottom"};
+    float offsets[4] = {0};
+    lua_pushnil(L);
+    while (lua_next(L, 2)) {
+        const char *name = lua_type(L, -2) == LUA_TSTRING ? c_string(L, -2) : NULL;
+        size_t side = 0;
+        while (name && side < 4 && strcmp(sides[side], name) != 0) ++side;
+        luaL_argcheck(L, name && side < 4, 2, "unknown layout inset");
+        const lua_Number offset = luaL_checknumber(L, -1);
+        luaL_argcheck(L, isfinite(offset) && offset >= 0 && offset <= 1000000, 2, "invalid layout inset");
+        offsets[side] = (float)offset;
+        lua_pop(L, 1);
+    }
+    const xui_insets insets = {offsets[0], offsets[1], offsets[2], offsets[3]};
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    if (!xui_window_set_layout_insets(window, widget.id, insets))
+        return fail(L, "Insets require matching layout anchors");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int widget_has_focus(lua_State *L)
 {
     lua_widget widget;
@@ -1487,6 +1512,7 @@ int luaopen_xui(lua_State *L)
     };
     static const luaL_Reg widget_methods[] = {
         {"bounds", widget_bounds}, {"set_bounds", widget_set_bounds},
+        {"set_layout_insets", widget_set_layout_insets},
         {"set_visible", widget_set_visible}, {"focus", widget_focus},
         {"has_focus", widget_has_focus},
         {"set_enabled", widget_set_enabled}, {"is_enabled", widget_is_enabled},

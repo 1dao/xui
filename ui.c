@@ -93,15 +93,16 @@ static void place_anchored_widget(xui_ui *ui, xui_widget_id id)
 {
     const widget *value = &ui->widgets[id];
     const xui_layout_rules rules = value->layout;
+    const xui_insets insets = value->insets;
     const xui_rect parent = ui->widgets[value->parent].bounds;
-    xui_rect bounds = {rules.left, rules.top, rules.width, rules.height};
+    xui_rect bounds = {rules.left + insets.left, rules.top + insets.top, rules.width, rules.height};
     if (rules.edges & XUI_LAYOUT_RIGHT) {
-        const float end = fmaxf(0, parent.width) - rules.right;
+        const float end = fmaxf(0, parent.width) - rules.right - insets.right;
         if (rules.edges & XUI_LAYOUT_LEFT) bounds.width = fmaxf(0, end - bounds.x);
         else bounds.x = end - bounds.width;
     }
     if (rules.edges & XUI_LAYOUT_BOTTOM) {
-        const float end = fmaxf(0, parent.height) - rules.bottom;
+        const float end = fmaxf(0, parent.height) - rules.bottom - insets.bottom;
         if (rules.edges & XUI_LAYOUT_TOP) bounds.height = fmaxf(0, end - bounds.y);
         else bounds.y = end - bounds.height;
     }
@@ -122,13 +123,31 @@ static void update_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds)
 void _xui_apply_layout_rules(xui_ui *ui, xui_widget_id id, xui_layout_rules rules)
 {
     ui->widgets[id].layout = rules;
+    ui->widgets[id].insets = (xui_insets){0};
     place_anchored_widget(ui, id);
+}
+
+bool xui_set_layout_insets(xui_ui *ui, xui_widget_id id, xui_insets insets)
+{
+    if (!ui || id == XUI_ROOT || id >= ui->count) return false;
+    widget *value = &ui->widgets[id];
+    if (!value->layout.edges) return false;
+    const float offsets[] = {insets.left, insets.top, insets.right, insets.bottom};
+    const unsigned anchors[] = {XUI_LAYOUT_LEFT, XUI_LAYOUT_TOP, XUI_LAYOUT_RIGHT, XUI_LAYOUT_BOTTOM};
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
+        if (!isfinite(offsets[i]) || offsets[i] < 0 || offsets[i] > 1000000 ||
+            (offsets[i] != 0 && !(value->layout.edges & anchors[i]))) return false;
+    }
+    value->insets = insets;
+    place_anchored_widget(ui, id);
+    return true;
 }
 
 bool xui_set_bounds(xui_ui *ui, xui_widget_id id, xui_rect bounds)
 {
     if (!ui || id >= ui->count || !valid_bounds(bounds)) return false;
     ui->widgets[id].layout.edges = 0;
+    ui->widgets[id].insets = (xui_insets){0};
     update_bounds(ui, id, bounds);
     return true;
 }

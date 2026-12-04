@@ -735,8 +735,13 @@ static void test_resource_layout(void)
     xui_rect bounds;
     CHECK(xui_get_visible_bounds(ui, button_a, &bounds) && bounds.x == 83 && bounds.y == 17);
     CHECK(xui_get_visible_bounds(ui, tree_a, &bounds) && bounds.width == 88 && bounds.height == 50);
+    CHECK(!xui_set_layout_insets(ui, button_a, (xui_insets){.left = 5}));
+    CHECK(xui_set_layout_insets(ui, tree_a, (xui_insets){.right = 12, .top = 5}));
+    CHECK(xui_get_visible_bounds(ui, tree_a, &bounds) && bounds.width == 76 && bounds.height == 45);
     CHECK(xui_set_bounds(ui, first, (xui_rect){10, 10, 130, 90}));
     CHECK(xui_get_visible_bounds(ui, button_a, &bounds) && bounds.x == 113);
+    CHECK(xui_get_visible_bounds(ui, tree_a, &bounds) && bounds.width == 106 && bounds.height == 55);
+    CHECK(xui_set_layout_insets(ui, tree_a, (xui_insets){0}));
     CHECK(xui_get_visible_bounds(ui, tree_a, &bounds) && bounds.width == 118 && bounds.height == 60);
     CHECK(click_primary(ui, (xui_point){115, 20}));
     CHECK(click_primary(ui, (xui_point){240, 20}));

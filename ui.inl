@@ -68,6 +68,7 @@ typedef struct {
     xui_texture texture;
     xui_rect source;
     xui_layout_rules layout;
+    xui_insets insets;
     void *layout_event;
 } widget;
 

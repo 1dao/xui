@@ -94,6 +94,7 @@ bool xui_window_size(const xui_window *window, float *width, float *height);
 bool xui_window_bounds(const xui_window *window, xui_widget_id id, xui_rect *bounds);
 /* Set parent-relative bounds and replace the widget's declarative anchors. */
 bool xui_window_set_bounds(xui_window *window, xui_widget_id id, xui_rect bounds);
+bool xui_window_set_layout_insets(xui_window *window, xui_widget_id id, xui_insets insets);
 bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color);
 /* NULL restores the window theme for this button. */
 bool xui_window_set_button_style(xui_window *window, xui_widget_id id, const xui_button_style *style);

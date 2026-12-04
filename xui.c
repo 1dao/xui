@@ -470,6 +470,14 @@ bool xui_window_set_bounds(xui_window *window, xui_widget_id id, xui_rect bounds
     return redraw(window, true);
 }
 
+bool xui_window_set_layout_insets(xui_window *window, xui_widget_id id, xui_insets insets)
+{
+    if (xui_window_closed(window) || !xui_set_layout_insets(window->ui, id, insets)) return false;
+    layout_splitters(window);
+    _xui_window_host_sync_controls(window->host);
+    return redraw(window, true);
+}
+
 bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color)
 {
     if (xui_window_closed(window) || !xui_set_color(window->ui, id, color)) return false;
