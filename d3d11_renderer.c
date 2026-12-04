@@ -645,6 +645,13 @@ xui_text_layout xui_win32_surface_text_layout(xui_win32_surface *surface)
     return xui_d3d11_wrapped_text_layout(surface->renderer);
 }
 
+HRESULT xui_win32_surface_create_texture(xui_win32_surface *surface, const void *pixels,
+    size_t byte_count, uint32_t width, uint32_t height, uint32_t pitch, xui_texture *out)
+{
+    return xui_d3d11_create_texture(surface ? surface->renderer : NULL, pixels, byte_count,
+        width, height, pitch, out);
+}
+
 HRESULT xui_win32_surface_draw(xui_win32_surface *surface, HWND window, xui_ui *ui)
 {
     xui_d3d11_viewport viewport;

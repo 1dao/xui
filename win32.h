@@ -3,12 +3,19 @@
 
 #include "ui.h"
 #include <windows.h>
+#include "xui.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /* Input and message dispatch */
+
+/* The edit HWND is borrowed on the window's UI thread. */
+HWND xui_window_win32_edit(xui_window *window, xui_widget_id slot);
+/* Returns an owned texture. Release it with xui_d3d11_destroy_texture. */
+xui_texture xui_window_win32_create_texture(xui_window *window, const void *rgba, size_t length,
+    uint32_t width, uint32_t height, uint32_t pitch);
 
 typedef struct xui_win32_input xui_win32_input;
 

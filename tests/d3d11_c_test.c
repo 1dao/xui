@@ -23,6 +23,20 @@ static void record_rect(void *context, xui_rect rect)
     *(xui_rect *)context = rect;
 }
 
+static void select_picture(void *context, const char *id, const char *label)
+{
+    CHECK(strcmp(id, "picture") == 0 && strcmp(label, "[image]") == 0);
+    ++*(unsigned *)context;
+}
+
+static void click_at(xui_ui *ui, xui_point position)
+{
+    xui_input_event event = {.type = XUI_INPUT_POINTER_DOWN, .data.pointer = {position, XUI_POINTER_PRIMARY}};
+    xui_dispatch_input(ui, &event);
+    event.type = XUI_INPUT_POINTER_UP;
+    xui_dispatch_input(ui, &event);
+}
+
 static void test_wrapped_text(xui_d3d11_renderer *renderer)
 {
     const xui_text_layout layout = xui_d3d11_wrapped_text_layout(renderer);
@@ -177,6 +191,20 @@ int main(void)
     xui_resize(ui, 64, 64);
     CHECK(xui_add_image(ui, XUI_ROOT, (xui_rect){12, 12, 20, 20}, texture, (xui_rect){1, 0, 1, 1})
         != XUI_INVALID_WIDGET);
+    uint8_t red_pixels[8 * 8 * 4] = {0};
+    for (size_t i = 0; i < sizeof(red_pixels); i += 4) red_pixels[i] = red_pixels[i + 3] = 255;
+    xui_texture picture_texture = NULL;
+    OK(xui_d3d11_create_texture(renderer, red_pixels, sizeof(red_pixels), 8, 8, 8 * 4, &picture_texture));
+    const xui_tree_node picture = {"picture", "[image]", 0, false};
+    unsigned picture_clicks = 0;
+    const xui_widget_id picture_tree = xui_add_tree(ui, XUI_ROOT, (xui_rect){0, 36, 90, 28},
+        &picture, 1, select_picture, &picture_clicks, NULL);
+    const xui_text_layout picture_layout = xui_d3d11_wrapped_text_layout(renderer);
+    const xui_text_style picture_style = {
+        .bubble = true, .image = picture_texture, .image_source = {0, 0, 8, 8}
+    };
+    CHECK(xui_tree_set_text_layout(ui, picture_tree, &picture_layout));
+    CHECK(xui_set_tree_styled_nodes(ui, picture_tree, &picture, 1, &picture_style, false, false));
     OK(xui_d3d11_draw(renderer, ui));
     xui_d3d11_unbind_target(renderer);
     CHECK(FAILED(xui_d3d11_draw(renderer, ui)));
@@ -193,9 +221,26 @@ int main(void)
     const uint8_t *image = base + 22 * mapped.RowPitch + 22 * 4;
     CHECK(base[0] == 24 && base[1] == 18 && base[2] == 12);
     CHECK(image[0] == 0 && image[1] == 255 && image[2] == 0);
+    bool drew_picture = false;
+    xui_point picture_point = {0};
+    for (size_t y = 36; y < 64; ++y) {
+        for (size_t x = 0; x < 64; ++x) {
+            const uint8_t *pixel = base + y * mapped.RowPitch + x * 4;
+            if (pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 255) {
+                drew_picture = true;
+                picture_point = (xui_point){(float)x + 0.5f, (float)y + 0.5f};
+            }
+        }
+    }
+    CHECK(drew_picture);
     ID3D11DeviceContext_Unmap(gpu, (ID3D11Resource *)staging, 0);
+    click_at(ui, (xui_point){4, picture_point.y});
+    CHECK(picture_clicks == 0);
+    click_at(ui, picture_point);
+    CHECK(picture_clicks == 1);
 
     xui_destroy(ui);
+    xui_d3d11_destroy_texture(picture_texture);
     ui = xui_create((xui_color){255, 255, 255, 255});
     CHECK(ui);
     xui_resize(ui, 52, 51);

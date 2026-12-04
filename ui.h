@@ -103,6 +103,8 @@ typedef struct {
     size_t color_count;
     unsigned table_columns; /* Tab-separated cells with equal column widths. */
     xui_color table_border;
+    xui_texture image; /* Borrowed for the lifetime of the installed rows. */
+    xui_rect image_source;
 } xui_text_style;
 
 typedef struct xui_text_color_span {

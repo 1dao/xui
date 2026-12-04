@@ -93,6 +93,20 @@ static window_edit *edit_state(HWND edit)
     return edit && GetWindowSubclass(edit, edit_proc, 0, &state) ? (window_edit *)state : NULL;
 }
 
+HWND _xui_window_host_win32_edit(xui_window_host *host, xui_widget_id slot)
+{
+    const HWND edit = GetDlgItem(host->hwnd, (int)slot);
+    return edit_state(edit) ? edit : NULL;
+}
+
+xui_texture _xui_window_host_win32_create_texture(xui_window_host *host, const void *rgba, size_t length,
+    uint32_t width, uint32_t height, uint32_t pitch)
+{
+    xui_texture texture;
+    return SUCCEEDED(xui_win32_surface_create_texture(host->surface, rgba, length, width, height, pitch, &texture))
+        ? texture : NULL;
+}
+
 static bool filter_key(void *context, const MSG *message)
 {
     xui_window_host *window = context;

@@ -1,6 +1,9 @@
 #include "xui.h"
 #include "xui_host.h"
 #include "ui.inl"
+#ifdef _WIN32
+#include "win32.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -486,6 +489,26 @@ bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color)
 #endif
     return redraw(window, true);
 }
+
+bool xui_window_set_image(xui_window *window, xui_widget_id id, xui_texture texture, xui_rect source)
+{
+    return !xui_window_closed(window) && redraw(window, xui_set_image(window->ui, id, texture, source));
+}
+
+#ifdef _WIN32
+HWND xui_window_win32_edit(xui_window *window, xui_widget_id slot)
+{
+    return xui_window_closed(window) || !xui_window_is_slot(window, slot) ? NULL :
+        _xui_window_host_win32_edit(window->host, slot);
+}
+
+xui_texture xui_window_win32_create_texture(xui_window *window, const void *rgba, size_t length,
+    uint32_t width, uint32_t height, uint32_t pitch)
+{
+    return xui_window_closed(window) ? NULL :
+        _xui_window_host_win32_create_texture(window->host, rgba, length, width, height, pitch);
+}
+#endif
 
 bool xui_window_set_button_style(xui_window *window, xui_widget_id id, const xui_button_style *style)
 {

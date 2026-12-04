@@ -18,11 +18,42 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#include "d3d11_renderer.h"
+#include "win32.h"
 #include <wchar.h>
 #endif
 
 static const char window_type[] = "xui.window";
 static const char widget_type[] = "xui.widget";
+
+#ifdef _WIN32
+static const char texture_type[] = "xui.win32.texture";
+
+typedef struct {
+    xui_window *window;
+    xui_texture handle;
+    xui_rect source;
+} lua_texture;
+
+static int destroy_texture(lua_State *L)
+{
+    lua_texture *texture = luaL_checkudata(L, 1, texture_type);
+    xui_d3d11_destroy_texture(texture->handle);
+    texture->handle = NULL;
+    return 0;
+}
+
+bool xui_lua_push_win32_texture(lua_State *L, xui_window *window, const void *rgba, size_t length,
+    uint32_t width, uint32_t height, uint32_t pitch)
+{
+    lua_texture *texture = lua_newuserdatauv(L, sizeof(*texture), 0);
+    *texture = (lua_texture){.window = window, .source = {0, 0, (float)width, (float)height}};
+    luaL_setmetatable(L, texture_type);
+    texture->handle = xui_window_win32_create_texture(window, rgba, length, width, height, pitch);
+    if (!texture->handle) lua_pop(L, 1);
+    return texture->handle != NULL;
+}
+#endif
 
 typedef struct {
     xui_widget_id id;
@@ -61,9 +92,11 @@ static lua_Integer window_dimension(lua_State *L, int index, const char *name)
 
 xui_window **xui_lua_window_handle(lua_State *L)
 {
-    xui_window **handle = lua_newuserdatauv(L, sizeof(*handle), 1);
+    xui_window **handle = lua_newuserdatauv(L, sizeof(*handle), 2);
     *handle = NULL;
     luaL_setmetatable(L, window_type);
+    lua_newtable(L);
+    lua_setiuservalue(L, -2, 2);
     return handle;
 }
 
@@ -209,6 +242,17 @@ static xui_window *widget_window(lua_State *L, lua_widget *widget)
     return *handle_ptr;
 }
 
+#ifdef _WIN32
+static int push_texture_refs(lua_State *L)
+{
+    if (luaL_testudata(L, 1, widget_type)) lua_getiuservalue(L, 1, 1);
+    else lua_pushvalue(L, 1);
+    lua_getiuservalue(L, -1, 2);
+    lua_remove(L, -2);
+    return lua_gettop(L);
+}
+#endif
+
 static int widget_bounds(lua_State *L)
 {
     lua_widget widget;
@@ -284,6 +328,24 @@ static int widget_set_layout_insets(lua_State *L)
     lua_pushboolean(L, true);
     return 1;
 }
+
+#ifdef _WIN32
+static int widget_set_image(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    const lua_texture *texture = lua_isnoneornil(L, 2) ? NULL : luaL_checkudata(L, 2, texture_type);
+    luaL_argcheck(L, !texture || (texture->window == window && texture->handle), 2, "invalid texture for window");
+    if (!xui_window_set_image(window, widget.id, texture ? texture->handle : NULL,
+        texture ? texture->source : (xui_rect){0})) return fail(L, "Could not set widget image");
+    const int refs = push_texture_refs(L);
+    if (texture) lua_pushvalue(L, 2);
+    else lua_pushnil(L);
+    lua_rawseti(L, refs, (lua_Integer)widget.id);
+    lua_pushboolean(L, true);
+    return 1;
+}
+#endif
 
 static int widget_has_focus(lua_State *L)
 {
@@ -442,11 +504,28 @@ static void read_rich_colors(lua_State *L, xui_text_style *style, int keep, int 
     lua_pop(L, 1);
 }
 
-static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Integer key, int arg)
+static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Integer key, int arg,
+    xui_window *window, int images, lua_Integer row_index)
 {
     static const char *const kinds[] = {"paragraph", "heading", "list", "quote", "rule", "code", NULL};
     *style = (xui_text_style){0};
     const int row = lua_gettop(L);
+#ifdef _WIN32
+    raw_field(L, row, "image");
+    if (!lua_isnil(L, -1)) {
+        const lua_texture *texture = luaL_checkudata(L, -1, texture_type);
+        luaL_argcheck(L, texture->window == window && texture->handle, arg, "invalid texture for window");
+        style->image = texture->handle;
+        style->image_source = texture->source;
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, images, row_index);
+    }
+    lua_pop(L, 1);
+#else
+    (void)window;
+    (void)images;
+    (void)row_index;
+#endif
     raw_field(L, row, "kind");
     style->kind = (xui_text_block_kind)luaL_checkoption(L, -1, "paragraph", kinds);
     lua_pop(L, 1);
@@ -510,6 +589,13 @@ static int apply_tree_nodes(lua_State *L, xui_window *window, xui_widget_id widg
     // Keep the source nodes alive even if the caller supplied a weak table.
     lua_createtable(L, (int)count, 0);
     const int source = lua_gettop(L);
+    int images = 0;
+#ifdef _WIN32
+    if (rich) {
+        lua_newtable(L);
+        images = lua_gettop(L);
+    }
+#endif
     for (size_t i = 0; i < count; ++i) {
         lua_rawgeti(L, index, (lua_Integer)i + 1);
         luaL_argcheck(L, lua_istable(L, -1), index, "expected a tree node table");
@@ -541,7 +627,8 @@ static int apply_tree_nodes(lua_State *L, xui_window *window, xui_widget_id widg
         luaL_argcheck(L, lua_isnil(L, -1) || lua_isboolean(L, -1), index, "expected a boolean expanded value");
         nodes[i].expanded = lua_toboolean(L, -1);
         lua_pop(L, 1);
-        if (rich) read_rich_row(L, &styles[i], source, (lua_Integer)(count + i + 1), index);
+        if (rich) read_rich_row(L, &styles[i], source, (lua_Integer)(count + i + 1), index, window,
+            images, (lua_Integer)i + 1);
         lua_pop(L, 1);
     }
 
@@ -549,6 +636,12 @@ static int apply_tree_nodes(lua_State *L, xui_window *window, xui_widget_id widg
         ? xui_window_set_rich_nodes(window, widget, nodes, count, styles, (xui_window_scroll_mode)(update - TREE_RICH_TOP))
         : xui_window_set_nodes(window, widget, nodes, count, update == TREE_REFRESH);
     if (!changed) return fail(L, "Could not set xui tree nodes");
+#ifdef _WIN32
+    const int refs = push_texture_refs(L);
+    if (images) lua_pushvalue(L, images);
+    else lua_pushnil(L);
+    lua_rawseti(L, refs, (lua_Integer)widget);
+#endif
     lua_pushboolean(L, true);
     return 1;
 }
@@ -1557,6 +1650,12 @@ __declspec(dllexport)
 #endif
 int luaopen_xui(lua_State *L)
 {
+#ifdef _WIN32
+    luaL_newmetatable(L, texture_type);
+    lua_pushcfunction(L, destroy_texture);
+    lua_setfield(L, -2, "__gc");
+    lua_pop(L, 1);
+#endif
     static const luaL_Reg methods[] = {
         {"step", step}, {"should_close", should_close}, {"close", close_window}, {"size", window_size},
         {"load_layout", load_layout}, {"load_layout_file", load_layout_file},
@@ -1577,6 +1676,9 @@ int luaopen_xui(lua_State *L)
     static const luaL_Reg widget_methods[] = {
         {"bounds", widget_bounds}, {"set_bounds", widget_set_bounds},
         {"set_layout_insets", widget_set_layout_insets},
+#ifdef _WIN32
+        {"set_image", widget_set_image},
+#endif
         {"set_visible", widget_set_visible}, {"focus", widget_focus},
         {"has_focus", widget_has_focus},
         {"set_enabled", widget_set_enabled}, {"is_enabled", widget_is_enabled},

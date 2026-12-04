@@ -158,6 +158,11 @@ static bool copy_text_style(xui_text_style *target, const xui_text_style *style,
     target->caption = style->caption;
     target->table_border = style->table_border;
     target->table_columns = style->table_columns;
+    if (style->image && (style->kind != XUI_TEXT_PARAGRAPH || style->table_columns ||
+        !isfinite(style->image_source.width) || !isfinite(style->image_source.height) ||
+        style->image_source.width <= 0 || style->image_source.height <= 0)) return false;
+    target->image = style->image;
+    target->image_source = style->image_source;
     if (style->language && !(target->language = xui_copy_string(style->language))) return false;
     if (style->bold_count) {
         if (!style->bold || style->bold_count > SIZE_MAX / sizeof(*style->bold)) return false;
@@ -324,7 +329,8 @@ static bool same_text_style(const xui_text_style *a, const xui_text_style *b)
         memcmp(&a->background, &b->background, sizeof(a->background)) ||
         memcmp(&a->caption, &b->caption, sizeof(a->caption)) ||
         memcmp(&a->table_border, &b->table_border, sizeof(a->table_border)) ||
-        a->table_columns != b->table_columns || a->color_count != b->color_count) return false;
+        a->table_columns != b->table_columns || a->color_count != b->color_count ||
+        a->image != b->image || memcmp(&a->image_source, &b->image_source, sizeof(a->image_source))) return false;
     for (size_t i = 0; i < a->color_count; ++i) {
         if (a->colors[i].range.start != b->colors[i].range.start ||
             a->colors[i].range.end != b->colors[i].range.end ||
@@ -601,6 +607,17 @@ static float block_font_size(const tree_node *node, const xui_tree_style *style)
 
 static const float cell_padding_x = 7.0f, cell_padding_y = 3.0f;
 
+static float image_scale(xui_rect source, float width)
+{
+    return fmaxf(0, fminf(1, fminf(width / source.width, 320.0f / source.height)));
+}
+
+static xui_rect row_image_bounds(xui_rect source, xui_rect text)
+{
+    const float scale = image_scale(source, text.width);
+    return (xui_rect){text.x, text.y, source.width * scale, source.height * scale};
+}
+
 static xui_rect cell_bounds(xui_rect row, unsigned columns, unsigned column)
 {
     const float width = row.width / columns;
@@ -640,12 +657,16 @@ static void update_tree_layout(const widget *value, const xui_tree_style *style,
         if (bubble) {
             if (!node->bubble_width) {
                 const float cap = bubble_text_width(width);
-                const float natural = layout->width ? layout->width(layout->geometry.context, node->label, style->text_size) : cap;
+                const float natural = node->style.image ?
+                    node->style.image_source.width * image_scale(node->style.image_source, cap) :
+                    layout->width ? layout->width(layout->geometry.context, node->label, style->text_size) : cap;
                 node->bubble_width = fminf(cap, fmaxf(12, natural));
             }
             text_width = node->bubble_width;
         }
-        if (!node->text_height && text_width > 0 && node->cells) {
+        if (node->style.image) {
+            node->text_height = node->style.image_source.height * image_scale(node->style.image_source, text_width);
+        } else if (!node->text_height && text_width > 0 && node->cells) {
             const unsigned columns = node->style.table_columns;
             const float cell_width = cell_bounds((xui_rect){0, 0, text_width, 0}, columns, 0).width;
             const xui_text_style cell = cell_style(node);
@@ -876,7 +897,10 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
                 }
             }
         }
-        if (text_bounds.width > 0 && node->cells) {
+        if (text_bounds.width > 0 && node->style.image && renderer->draw_texture) {
+            const xui_rect source = node->style.image_source;
+            renderer->draw_texture(context, node->style.image, source, row_image_bounds(source, text_bounds));
+        } else if (text_bounds.width > 0 && node->cells) {
             const bool selected = has_text && index >= selected_start.row && index <= selected_end.row;
             const size_t start = selected && index == selected_start.row ? selected_start.offset : 0;
             const size_t end = !selected ? 0 : index == selected_end.row ? selected_end.offset : strlen(node->label);
@@ -971,6 +995,15 @@ hit _xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
     if (row < tree->visible_count && position.x < right) {
         result.node = tree->visible[row];
         const tree_node *node = &tree->nodes[result.node];
+        if (node->style.image && value->select) {
+            const float top = tree_row_top(tree, style->row_height, row);
+            const float height = tree_row_top(tree, style->row_height, row + 1) - top;
+            const xui_rect text = tree_text_bounds(bounds, style, node, bounds.y + top - scroll,
+                height, is_bubble(value, node));
+            const xui_rect image = row_image_bounds(node->style.image_source, text);
+            if (position.x >= image.x && position.x < image.x + image.width &&
+                position.y >= image.y && position.y < image.y + image.height) result.text = false;
+        }
         const float left = bounds.x + tree_padding + (float)node->depth * style->indent;
         result.disclosure = result.node + 1 < node->subtree_end &&
             (value->show_folders || (position.x >= left && position.x < left + disclosure_width &&
