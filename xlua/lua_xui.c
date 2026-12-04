@@ -1488,6 +1488,20 @@ static int patch_theme_group(lua_State *L, const char *name, const theme_field *
     return 0;
 }
 
+static bool read_layout_style_size(lua_State *L, int entry, const char *name, float *out)
+{
+    lua_getfield(L, entry, name);
+    const bool present = !lua_isnil(L, -1);
+    if (present) {
+        const lua_Number size = lua_tonumber(L, -1);
+        luaL_argcheck(L, lua_type(L, -1) == LUA_TNUMBER && isfinite(size) && size >= 0 &&
+            size <= FLT_MAX, 2, "layout style sizes must be finite and nonnegative");
+        *out = (float)size;
+    }
+    lua_pop(L, 1);
+    return present;
+}
+
 static int window_apply_layout_styles(lua_State *L)
 {
     luaL_checktype(L, 2, LUA_TTABLE);
@@ -1501,7 +1515,7 @@ static int window_apply_layout_styles(lua_State *L)
         luaL_checktype(L, -1, LUA_TTABLE);
         const int entry = lua_gettop(L);
         xui_layout_style *style = &styles[i];
-        style->name = retained_string(L, entry, "name", keys, false);
+        *style = (xui_layout_style){.name = retained_string(L, entry, "name", keys, false)};
         lua_getfield(L, entry, "color");
         lua_getfield(L, entry, "button");
         lua_getfield(L, entry, "edit");
@@ -1526,6 +1540,18 @@ static int window_apply_layout_styles(lua_State *L)
             luaL_argcheck(L, read_theme_color(L, &style->value.edit.text), 2, "invalid edit text color");
             lua_pop(L, 1);
             luaL_argcheck(L, read_theme_color(L, &style->value.edit.background), 2, "invalid edit background color");
+            lua_pop(L, 1);
+        }
+        style->has_radius = read_layout_style_size(L, entry, "radius", &style->radius);
+        if (read_layout_style_size(L, entry, "text_size", &style->label_text_size))
+            luaL_argcheck(L, style->label_text_size > 0, 2, "label text_size must be positive");
+        lua_getfield(L, entry, "frame");
+        if (!lua_isnil(L, -1)) {
+            luaL_checktype(L, -1, LUA_TTABLE);
+            luaL_argcheck(L, read_layout_style_size(L, lua_gettop(L), "width", &style->frame_width) &&
+                style->frame_width > 0, 2, "frame width must be positive");
+            lua_getfield(L, -1, "color");
+            luaL_argcheck(L, read_theme_color(L, &style->frame_color), 2, "invalid frame color");
             lua_pop(L, 1);
         }
         lua_settop(L, keys);

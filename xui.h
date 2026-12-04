@@ -39,6 +39,11 @@ typedef struct {
         xui_button_style button;
         struct { xui_color background, text; } edit;
     } value;
+    bool has_radius;       /* Panel or button, including zero to remove rounding. */
+    float radius;
+    float label_text_size; /* Zero retains the label's current size. */
+    float frame_width;     /* Panel only, with an opaque background. */
+    xui_color frame_color;
 } xui_layout_style;
 
 #define XUI_FORM_MAX_FIELDS 32u

@@ -285,14 +285,19 @@ themes. Each binding must resolve before any declared styles change.
 
 ```lua
 assert(window:apply_layout_styles{
-    {name = "heading", color = "#223344"},
-    {name = "primary", button = {normal = "#336699", text = "#FFFFFF"}},
+    {name = "heading", color = "#223344", text_size = 15},
+    {name = "surface", color = "#FFFFFF", radius = 8, frame = {width = 1, color = "#CCDDEE"}},
+    {name = "primary", button = {normal = "#336699", text = "#FFFFFF"}, radius = 6},
     {name = "editor", edit = {background = "#FFFFFF", text = "#223344"}},
 })
 ```
 
-The C equivalent is `xui_window_apply_layout_styles`. Base button and tree
-styles remain controlled by `set_theme`.
+The C equivalent is `xui_window_apply_layout_styles`. Panels and buttons
+accept an optional `radius` and labels accept a positive `text_size`. If
+omitted, radius and label size keep their current values. A panel frame
+requires an opaque background, uses the same radius as the panel, and
+does not move its children. A palette without a frame removes the
+previous frame. Base button and tree styles are controlled by `set_theme`.
 
 ### Modal forms
 

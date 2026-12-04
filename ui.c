@@ -509,7 +509,16 @@ static void draw_panel(const xui_ui *ui, const widget *value,
                        const xui_renderer *renderer, xui_rect bounds)
 {
     if (value->paint_focus_target == XUI_ROOT || value->paint_focus_target == ui->focused) {
-        _xui_fill_widget(renderer, bounds, value->corner_radius, value->color);
+        float radius = value->corner_radius;
+        if (value->frame_width > 0) {
+            const float inset = fminf(value->frame_width, fminf(bounds.width, bounds.height) / 2);
+            _xui_fill_widget(renderer, bounds, radius, value->frame_color);
+            bounds = (xui_rect){bounds.x + inset, bounds.y + inset, bounds.width - 2 * inset,
+                bounds.height - 2 * inset};
+            if (bounds.width <= 0 || bounds.height <= 0) return;
+            radius = fmaxf(0, radius - inset);
+        }
+        _xui_fill_widget(renderer, bounds, radius, value->color);
     }
 }
 

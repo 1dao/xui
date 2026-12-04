@@ -793,6 +793,19 @@ static const xui_layout_style *find_layout_style(const xui_layout_style *styles,
     return found;
 }
 
+static bool valid_layout_style(const xui_layout_style *style, widget_kind widget_type)
+{
+    if (!style) return false;
+    if (style->kind == XUI_STYLE_BUTTON && !_xui_valid_font_size(style->value.button.text_size)) return false;
+    if (style->has_radius && (style->kind == XUI_STYLE_EDIT ||
+        (widget_type != PANEL && widget_type != BUTTON) || !isfinite(style->radius) || style->radius < 0))
+        return false;
+    if (style->label_text_size != 0 &&
+        (widget_type != LABEL || !_xui_valid_font_size(style->label_text_size))) return false;
+    return style->frame_width == 0 || (style->kind == XUI_STYLE_COLOR && widget_type == PANEL &&
+        isfinite(style->frame_width) && style->frame_width > 0 && style->value.color.a == 255);
+}
+
 bool xui_window_apply_layout_styles(xui_window *window, const xui_layout_style *styles, size_t count,
     char *error, size_t capacity)
 {
@@ -805,21 +818,26 @@ bool xui_window_apply_layout_styles(xui_window *window, const xui_layout_style *
             const char *key = xui_layout_theme_at(window->layout, i, &id);
             if (!key) continue;
             const xui_layout_control *control = xui_layout_control_at(window->layout, i);
+            widget *value = &window->ui->widgets[id];
             const xui_layout_style_kind kind = control && control->type == XUI_LAYOUT_CONTROL_EDIT
-                ? XUI_STYLE_EDIT : window->ui->widgets[id].kind == BUTTON ? XUI_STYLE_BUTTON : XUI_STYLE_COLOR;
+                ? XUI_STYLE_EDIT : value->kind == BUTTON ? XUI_STYLE_BUTTON : XUI_STYLE_COLOR;
             const xui_layout_style *style = find_layout_style(styles, count, key, kind);
             if (!pass) {
-                if (style && (kind != XUI_STYLE_BUTTON || _xui_valid_font_size(style->value.button.text_size)))
-                    continue;
+                if (valid_layout_style(style, value->kind)) continue;
                 if (error && capacity) snprintf(error, capacity, "Missing, duplicate or invalid theme style '%.128s'", key);
                 return false;
             }
-            if (kind == XUI_STYLE_COLOR) xui_set_color(window->ui, id, style->value.color);
-            else if (kind == XUI_STYLE_BUTTON) {
-                window->ui->widgets[id].button_style = style->value.button;
-                window->ui->widgets[id].use_theme = false;
+            if (kind == XUI_STYLE_COLOR) {
+                value->color = style->value.color;
+                value->frame_width = style->frame_width;
+                value->frame_color = style->frame_color;
+                if (style->label_text_size > 0) value->text_size = style->label_text_size;
+            } else if (kind == XUI_STYLE_BUTTON) {
+                value->button_style = style->value.button;
+                value->use_theme = false;
             } else if (!_xui_window_host_set_edit_colors(window->host, id, style->value.edit.background,
                 style->value.edit.text)) return window_error(error, capacity, "Could not style native edit");
+            if (style->has_radius) value->corner_radius = style->radius;
         }
     }
     return redraw(window, true);

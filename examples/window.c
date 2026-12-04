@@ -52,9 +52,9 @@ int main(int argc, char **argv)
     }
     if (!xui_window_load_layout(window, layout, sizeof(layout) - 1, error, sizeof(error))) goto done;
     const xui_layout_style styles[] = {
-        {"heading", XUI_STYLE_COLOR, {.color = {255, 255, 255, 255}}},
-        {"field", XUI_STYLE_EDIT, {.edit = {{26, 36, 50, 255}, {255, 255, 255, 255}}}},
-        {"action", XUI_STYLE_BUTTON, {.button = xui_default_button_style()}},
+        {.name = "heading", .kind = XUI_STYLE_COLOR, .value = {.color = {255, 255, 255, 255}}},
+        {.name = "field", .kind = XUI_STYLE_EDIT, .value = {.edit = {{26, 36, 50, 255}, {255, 255, 255, 255}}}},
+        {.name = "action", .kind = XUI_STYLE_BUTTON, .value = {.button = xui_default_button_style()}},
     };
     if (self_test && (xui_window_apply_layout_styles(window, styles, 2, error, sizeof(error)) ||
         !strstr(error, "action"))) goto done;

@@ -52,6 +52,8 @@ typedef struct {
     char *text;
     float text_size;
     float corner_radius;
+    float frame_width;
+    xui_color frame_color;
     xui_text_alignment text_alignment;
     xui_widget_id parent, first_child, last_child, next, previous;
     xui_widget_id paint_focus_target;
