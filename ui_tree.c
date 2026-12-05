@@ -52,7 +52,7 @@ static const float bubble_gap = 6.0f;
 xui_tree_style xui_default_tree_style(void)
 {
     return (xui_tree_style){{26, 35, 49, 255}, {40, 54, 73, 255}, {43, 77, 120, 255},
-        {225, 235, 248, 255}, {142, 165, 193, 255}, 24.0f, 16.0f, 15.0f};
+        {225, 235, 248, 255}, {142, 165, 193, 255}, 24.0f, 16.0f, 15.0f, {0}};
 }
 
 bool _xui_valid_tree_style(xui_tree_style style)
@@ -775,9 +775,10 @@ typedef struct { const xui_renderer *renderer; xui_rect clip; xui_color color; }
 
 static xui_color text_selection_color(const xui_tree_style *style)
 {
+    if (style->text_selection.a) return style->text_selection;
     const xui_color ink = style->text;
     return 299 * ink.r + 587 * ink.g + 114 * ink.b < 128000
-        ? (xui_color){168, 208, 252, 255} : (xui_color){45, 85, 133, 255};
+        ? (xui_color){168, 208, 252, 255} : (xui_color){73, 72, 62, 255};
 }
 
 static xui_rect copy_button_bounds(xui_rect text)

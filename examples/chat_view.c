@@ -103,7 +103,7 @@ bool codua_chat_apply_palette(const codua_chat_view *view, xui_ui *ui, codua_cha
     const xui_theme style = {
         .button = {palette->title_badge, palette->mode_badge, palette->tab_rule, palette->heading, 14},
         .tree = {{0}, palette->theme.tree.hover, palette->theme.tree.selected,
-            palette->theme.tree.text, palette->theme.tree.indicator, 31, 16, 14},
+            palette->theme.tree.text, palette->theme.tree.indicator, 31, 16, 14, {0}},
     };
     const xui_tree_bubble_style bubbles = {user_message, palette->user_bubble, palette->user_text};
     const xui_color code_background = theme == CODUA_THEME_LIGHT || theme == CODUA_THEME_CLASSIC

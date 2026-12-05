@@ -1448,6 +1448,7 @@ static const theme_field tree_fields[] = {
     THEME_COLOR(xui_tree_style, selected), THEME_COLOR(xui_tree_style, text),
     THEME_COLOR(xui_tree_style, indicator), THEME_NUMBER(xui_tree_style, row_height),
     THEME_NUMBER(xui_tree_style, indent), THEME_NUMBER(xui_tree_style, text_size),
+    THEME_COLOR(xui_tree_style, text_selection),
     {NULL, 0, false},
 };
 static const theme_field control_fields[] = {

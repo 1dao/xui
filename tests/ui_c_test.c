@@ -422,7 +422,7 @@ static void test_scrollbar(void)
 
 typedef struct {
     unsigned ranges;
-    bool focus_top, focus_corner, focus_interior, selection_fill;
+    bool focus_top, focus_corner, focus_interior, selection_fill, custom_selection_fill;
 } text_probe;
 
 static bool hit_utf8(void *context, const char *text, float size, xui_rect bounds, xui_point point, size_t *offset)
@@ -460,7 +460,8 @@ static bool covers(xui_rect rect, float x, float y)
 static void selection_fill(void *context, xui_rect rect, xui_color color)
 {
     text_probe *probe = context;
-    if (color.r == 45 && color.g == 85 && color.b == 133) probe->selection_fill = true;
+    if (color.r == 73 && color.g == 72 && color.b == 62 && color.a == 255) probe->selection_fill = true;
+    if (color.r == 105 && color.g == 191 && color.b == 161 && color.a == 192) probe->custom_selection_fill = true;
     if (color.r != 233 || color.g != 13 || color.b != 111) return;
     probe->focus_top |= covers(rect, 25, 4.5f);
     probe->focus_corner |= covers(rect, 4.5f, 4.5f);
@@ -507,6 +508,11 @@ static void test_text_selection(void)
     const xui_renderer renderer = {&probe, selection_clip, selection_fill, selection_text, NULL, NULL, NULL};
     xui_draw(ui, &renderer);
     CHECK(probe.ranges == 3 && probe.selection_fill && probe.focus_top && !probe.focus_corner && !probe.focus_interior);
+    theme.tree.text_selection = (xui_color){105, 191, 161, 192};
+    CHECK(xui_set_theme(ui, &theme));
+    probe.selection_fill = false;
+    xui_draw(ui, &renderer);
+    CHECK(probe.custom_selection_fill && !probe.selection_fill);
 
     rows[2].label = "next update";
     CHECK(xui_set_tree_nodes(ui, tree, rows, 4, true));

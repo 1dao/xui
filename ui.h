@@ -54,6 +54,7 @@ typedef struct {
 typedef struct {
     xui_color background, hover, selected, text, indicator;
     float row_height, indent, text_size;
+    xui_color text_selection; /* Zero alpha selects an automatic text highlight. */
 } xui_tree_style;
 
 typedef struct {
