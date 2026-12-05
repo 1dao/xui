@@ -619,3 +619,30 @@ register `luaopen_xui_native_chat` in its main Lua state's
 The chat app decides when the sidebar, welcome view and inspector appear.
 It fits the conversation between the visible side panels, then centers
 and adapts the welcome action row to the available width.
+## Windows Lua images and forms
+
+Load these APIs with `require('xui')`. Use the same window for a texture and the
+widget or rich text row that displays it.
+
+- `window:create_texture(pixels, width, height [, pitch])` uploads premultiplied
+  RGBA8. The pitch defaults to `width * 4` and the string includes all scanlines.
+- `window:image_texture(bytes)` decodes an image through Windows Imaging
+  Component and returns the texture, width and height. Images are scaled to at
+  most 1024 pixels on their longest side.
+- `xui.read_image_file(path)` returns the bytes and MIME type for PNG and JPEG
+  files within the module's 20 MiB input limit.
+- `window:enable_image_paste(edit_id)` enables image paste on an attached edit.
+  Call `window:take_image_paste(edit_id)` after `step()` to consume queued PNG
+  bytes. An empty queue returns no values and a failed image read returns
+  `nil, error`. Ordinary text paste uses the edit control's normal behavior.
+- `window:set_background(color)` sets the root background. Pass a table with
+  `background`, `text`, `heading`, `outline`, `button`, `button_pressed`, `focus`
+  and `field` to `window:set_form_style(style)` to style future forms. Pass
+  `nil` to restore automatic styling. Color strings use `#RRGGBB` or
+  `#RRGGBBAA`.
+- A `window:show_form(form, submit)` text field can set `color_swatch = true`
+  and a `reset_value`. The form may supply `preview(values)`, an `apply` button
+  label, a `reset` button label, and `preview_on_enter = true`. Preview receives
+  the current values without closing the form. Reset repopulates the specified
+  fields and runs preview. Return an error string from either callback to show
+  it in the dialog. Use either `reset` or `alternate` for the secondary button.

@@ -238,6 +238,7 @@ typedef struct {
     void *context;
     bool show_cancel; /* Also show Cancel on forms with no editable fields. */
     bool preview_on_enter; /* Preview single-line edits on Enter instead of on change. */
+    bool alternate_closes;
 } xui_win32_form;
 
 /* Fields and labels stay valid throughout the modal call. Result pointers are

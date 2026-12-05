@@ -168,7 +168,7 @@ embed: $(EMBED_LIB) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(CHAT_
 
 lua: $(LUA_MODULE)
 
-$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c Makefile | $(LUA_OBJ_DIR)
+$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_images_win32.inl Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/xui_host_win32.o: xui_host_win32.c Makefile | $(OBJ_DIR)
@@ -186,7 +186,7 @@ WINDOW_LIBS := $(WINDOWS_LIBS) -lcomctl32 -ldwmapi -lole32 -luuid
 $(LUA_MODULE): $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE) $(WINDOW_LIB) $(LUA_IMPORT_LIB)
 	$(if $(LUA_IMPORT_LIB),,$(error Set LUA_IMPORT_LIB to the import library for the selected Lua runtime))
 	$(call mkdir_if_needed,$(@D))
-	$(CC) $(LDFLAGS) -shared -static -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
+	$(CC) $(LDFLAGS) -shared -static -o $@ $^ $(WINDOW_LIBS) -lwindowscodecs $(LDLIBS)
 
 $(WINDOW_EXAMPLE): examples/window.c $(DEMO_WIN32_RESOURCE) $(WINDOW_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)

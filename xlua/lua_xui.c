@@ -18,8 +18,11 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#define COBJMACROS
 #include "d3d11_renderer.h"
 #include "win32.h"
+#include <commctrl.h>
+#include <wincodec.h>
 #include <wchar.h>
 #endif
 
@@ -31,6 +34,7 @@ static const char texture_type[] = "xui.win32.texture";
 
 typedef struct {
     xui_window *window;
+    xui_window **owner;
     xui_texture handle;
     xui_rect source;
 } lua_texture;
@@ -46,12 +50,25 @@ static int destroy_texture(lua_State *L)
 bool xui_lua_push_win32_texture(lua_State *L, xui_window *window, const void *rgba, size_t length,
     uint32_t width, uint32_t height, uint32_t pitch)
 {
-    lua_texture *texture = lua_newuserdatauv(L, sizeof(*texture), 0);
+    lua_texture *texture = lua_newuserdatauv(L, sizeof(*texture), 1);
     *texture = (lua_texture){.window = window, .source = {0, 0, (float)width, (float)height}};
     luaL_setmetatable(L, texture_type);
     texture->handle = xui_window_win32_create_texture(window, rgba, length, width, height, pitch);
     if (!texture->handle) lua_pop(L, 1);
     return texture->handle != NULL;
+}
+
+static void retain_texture_owner(lua_State *L, int owner)
+{
+    lua_texture *texture = lua_touserdata(L, -1);
+    texture->owner = luaL_checkudata(L, owner, window_type);
+    lua_pushvalue(L, owner);
+    lua_setiuservalue(L, -2, 1);
+}
+
+static bool valid_texture(const lua_texture *texture, const xui_window *window)
+{
+    return texture->window == window && texture->handle && (!texture->owner || *texture->owner == window);
 }
 #endif
 
@@ -77,6 +94,51 @@ static const char *c_string(lua_State *L, int index)
 
 static xui_window **window_handle(lua_State *L) { return luaL_checkudata(L, 1, window_type); }
 static xui_window *get_window(lua_State *L) { return *window_handle(L); }
+
+#ifdef _WIN32
+#include "lua_xui_images_win32.inl"
+
+static int window_create_texture(lua_State *L)
+{
+    size_t length;
+    const char *pixels = luaL_checklstring(L, 2, &length);
+    const lua_Integer width = luaL_checkinteger(L, 3);
+    const lua_Integer height = luaL_checkinteger(L, 4);
+    luaL_argcheck(L, width > 0 && width <= 16384, 3, "invalid texture width");
+    luaL_argcheck(L, height > 0 && height <= 16384, 4, "invalid texture height");
+    const lua_Integer pitch = luaL_optinteger(L, 5, width * 4);
+    luaL_argcheck(L, pitch >= width * 4 && (lua_Unsigned)pitch <= UINT32_MAX, 5, "invalid texture pitch");
+    luaL_argcheck(L, xui_valid_rgba8(pixels, length, (uint32_t)width, (uint32_t)height, (size_t)pitch),
+        2, "incomplete RGBA pixels");
+    xui_window *window = get_window(L);
+    if (!xui_lua_push_win32_texture(L, window, pixels, length, (uint32_t)width,
+            (uint32_t)height, (uint32_t)pitch)) return fail(L, "Could not upload the texture");
+    retain_texture_owner(L, 1);
+    return 1;
+}
+
+static int window_image_texture(lua_State *L)
+{
+    xui_window *window = get_window(L);
+    if (xui_window_closed(window)) return fail(L, "The xui window is closed");
+    return _xui_lua_image_texture(L, 1, 2);
+}
+
+static int window_enable_image_paste(lua_State *L)
+{
+    xui_window *window = get_window(L);
+    const xui_widget_id target = xui_window_find(window, c_string(L, 2));
+    if (!_xui_lua_enable_image_paste(window, target)) return fail(L, "Expected an attached Win32 edit control");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int window_take_image_paste(lua_State *L)
+{
+    xui_window *window = get_window(L);
+    return _xui_lua_take_image_paste(L, window, xui_window_find(window, c_string(L, 2)));
+}
+#endif
 
 static lua_Integer window_dimension(lua_State *L, int index, const char *name)
 {
@@ -335,7 +397,7 @@ static int widget_set_image(lua_State *L)
     lua_widget widget;
     xui_window *window = widget_window(L, &widget);
     const lua_texture *texture = lua_isnoneornil(L, 2) ? NULL : luaL_checkudata(L, 2, texture_type);
-    luaL_argcheck(L, !texture || (texture->window == window && texture->handle), 2, "invalid texture for window");
+    luaL_argcheck(L, !texture || valid_texture(texture, window), 2, "invalid texture for window");
     if (!xui_window_set_image(window, widget.id, texture ? texture->handle : NULL,
         texture ? texture->source : (xui_rect){0})) return fail(L, "Could not set widget image");
     const int refs = push_texture_refs(L);
@@ -514,7 +576,7 @@ static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Int
     raw_field(L, row, "image");
     if (!lua_isnil(L, -1)) {
         const lua_texture *texture = luaL_checkudata(L, -1, texture_type);
-        luaL_argcheck(L, texture->window == window && texture->handle, arg, "invalid texture for window");
+        luaL_argcheck(L, valid_texture(texture, window), arg, "invalid texture for window");
         style->image = texture->handle;
         style->image_source = texture->source;
         lua_pushvalue(L, -1);
@@ -1288,19 +1350,38 @@ static int call_form_submit(lua_State *L)
     return 1;
 }
 
-static const char *submit_lua_form(void *context, const char *const *values, size_t count)
+static const char *run_lua_form_callback(void *context, int callback, const char *const *values, size_t count)
 {
     const lua_form_submit *submit = context;
     lua_State *L = submit->lua;
     lua_settop(L, submit->top);
     const lua_form_values submission = {values, count};
     lua_pushcfunction(L, call_form_submit);
-    lua_pushvalue(L, 3);
+    lua_pushvalue(L, callback);
     lua_pushlightuserdata(L, (void *)&submission);
     const int result = lua_pcall(L, 2, 1, 0);
     if (result == LUA_OK && lua_isnil(L, -1)) return NULL;
     const char *error = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
     return error ? error : "Could not submit form";
+}
+
+static const char *submit_lua_form(void *context, const char *const *values, size_t count)
+{
+    return run_lua_form_callback(context, 3, values, count);
+}
+
+static const char *preview_lua_form(void *context, const char *const *values, size_t count)
+{
+    return run_lua_form_callback(context, 4, values, count);
+}
+
+static bool form_flag(lua_State *L, int object, const char *name)
+{
+    lua_getfield(L, object, name);
+    if (!lua_isnil(L, -1)) luaL_checktype(L, -1, LUA_TBOOLEAN);
+    const bool enabled = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return enabled;
 }
 
 static const char *retained_string(lua_State *L, int table, const char *name, int strings, bool optional)
@@ -1344,6 +1425,8 @@ static int window_show_form(lua_State *L)
     luaL_checktype(L, 2, LUA_TTABLE);
     if (!lua_isnoneornil(L, 3)) luaL_checktype(L, 3, LUA_TFUNCTION);
     lua_settop(L, 3);
+    lua_getfield(L, 2, "preview");
+    if (!lua_isnil(L, 4)) luaL_checktype(L, 4, LUA_TFUNCTION);
     lua_newtable(L);
     const int strings = lua_gettop(L);
     xui_form form = {
@@ -1352,6 +1435,9 @@ static int window_show_form(lua_State *L)
         .cancel = retained_string(L, 2, "cancel", strings, false),
         .alternate = retained_string(L, 2, "alternate", strings, true),
         .confirm_alternate = retained_string(L, 2, "confirm_alternate", strings, true),
+        .apply = retained_string(L, 2, "apply", strings, true),
+        .reset = retained_string(L, 2, "reset", strings, true),
+        .preview_on_enter = form_flag(L, 2, "preview_on_enter"),
     };
     xui_form_field fields[XUI_FORM_MAX_FIELDS] = {0};
     lua_getfield(L, 2, "fields");
@@ -1366,10 +1452,9 @@ static int window_show_form(lua_State *L)
             const int field = lua_gettop(L);
             fields[i].label = retained_string(L, field, "label", strings, false);
             fields[i].value = retained_string(L, field, "value", strings, true);
-            lua_getfield(L, field, "password");
-            if (!lua_isnil(L, -1)) luaL_checktype(L, -1, LUA_TBOOLEAN);
-            fields[i].password = lua_toboolean(L, -1);
-            lua_pop(L, 1);
+            fields[i].password = form_flag(L, field, "password");
+            fields[i].color_swatch = form_flag(L, field, "color_swatch");
+            fields[i].reset_value = retained_string(L, field, "reset_value", strings, true);
             lua_getfield(L, field, "options");
             read_form_choices(L, &fields[i], strings);
             lua_pop(L, 2);
@@ -1378,10 +1463,9 @@ static int window_show_form(lua_State *L)
     lua_pop(L, 1);
     form.fields = fields;
     lua_form_submit context = {L, lua_gettop(L)};
-    if (!lua_isnil(L, 3)) {
-        form.submit = submit_lua_form;
-        form.context = &context;
-    }
+    if (!lua_isnil(L, 3)) form.submit = submit_lua_form;
+    if (!lua_isnil(L, 4)) form.preview = preview_lua_form;
+    form.context = &context;
     // A submit callback can access the window, but cannot destroy its modal owner.
     xui_window **handle = window_handle(L);
     if (*handle != window) return fail(L, "The xui window was closed while preparing the form");
@@ -1487,6 +1571,40 @@ static bool read_theme_color(lua_State *L, xui_color *color)
     if (length == 7) rgba = (rgba << 8) | 255u;
     *color = (xui_color){(uint8_t)(rgba >> 24), (uint8_t)(rgba >> 16), (uint8_t)(rgba >> 8), (uint8_t)rgba};
     return true;
+}
+
+static int window_set_form_style(lua_State *L)
+{
+    xui_form_style style;
+    xui_form_style *custom = NULL;
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        const struct { const char *name; xui_color *color; } fields[] = {
+            {"background", &style.background}, {"text", &style.text}, {"heading", &style.heading},
+            {"outline", &style.outline}, {"button", &style.button}, {"button_pressed", &style.button_pressed},
+            {"focus", &style.focus}, {"field", &style.field},
+        };
+        for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
+            raw_field(L, 2, fields[i].name);
+            if (!read_theme_color(L, fields[i].color))
+                return luaL_error(L, "form style %s must be #RRGGBB or #RRGGBBAA", fields[i].name);
+            lua_pop(L, 1);
+        }
+        custom = &style;
+    }
+    if (!xui_window_set_form_style(get_window(L), custom)) return fail(L, "The xui window is closed");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int window_set_background(lua_State *L)
+{
+    lua_settop(L, 2);
+    xui_color color;
+    luaL_argcheck(L, read_theme_color(L, &color), 2, "expected #RRGGBB or #RRGGBBAA");
+    if (!xui_window_set_color(get_window(L), XUI_ROOT, color)) return fail(L, "Could not set the window background");
+    lua_pushboolean(L, true);
+    return 1;
 }
 
 static int patch_theme_group(lua_State *L, const char *name, const theme_field *fields, unsigned char *style)
@@ -1716,12 +1834,17 @@ int luaopen_xui(lua_State *L)
         {"attach_splitter", attach_splitter}, {"set_splitter_position", set_splitter_position},
         {"set_splitter_collapsed", set_splitter_collapsed},
         {"popup_menu", popup_menu}, {"popup_menu_at", popup_menu_at}, {"show_form", window_show_form},
+        {"set_form_style", window_set_form_style}, {"set_background", window_set_background},
         {"get_theme", window_get_theme}, {"set_theme", window_set_theme},
         {"apply_layout_styles", window_apply_layout_styles},
         {"set_frame_colors", window_set_frame_colors},
         {"set_title_bar", window_set_title_bar},
         {"open_file", window_open_file}, {"save_file", window_save_file}, {"select_folder", window_select_folder},
         {"get_clipboard", window_get_clipboard}, {"set_clipboard", window_set_clipboard},
+#ifdef _WIN32
+        {"create_texture", window_create_texture}, {"image_texture", window_image_texture},
+        {"enable_image_paste", window_enable_image_paste}, {"take_image_paste", window_take_image_paste},
+#endif
         {NULL, NULL},
     };
     static const luaL_Reg widget_methods[] = {
@@ -1745,7 +1868,13 @@ int luaopen_xui(lua_State *L)
         {"set_folder_icons", widget_set_folder_icons},
         {"get_selection", widget_get_selection}, {"set_selection", widget_set_selection}, {NULL, NULL},
     };
-    static const luaL_Reg module[] = {{"open", open_window}, {"list_directory", list_directory}, {NULL, NULL}};
+    static const luaL_Reg module[] = {
+        {"open", open_window}, {"list_directory", list_directory},
+#ifdef _WIN32
+        {"read_image_file", _xui_lua_read_image_file},
+#endif
+        {NULL, NULL},
+    };
     if (luaL_newmetatable(L, window_type)) {
         lua_pushcfunction(L, close_window);
         lua_setfield(L, -2, "__gc");

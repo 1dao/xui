@@ -788,6 +788,16 @@ xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form
     const xui_form_style *style, char *error, size_t capacity)
 {
     (void)style;
+    if (form->preview || form->apply || form->reset || form->preview_on_enter) {
+        snprintf(error, capacity, "Form preview and reset require Win32");
+        return XUI_FORM_ERROR;
+    }
+    for (size_t i = 0; i < form->field_count; ++i) {
+        if (form->fields[i].color_swatch || form->fields[i].reset_value) {
+            snprintf(error, capacity, "Form color fields and reset values require Win32");
+            return XUI_FORM_ERROR;
+        }
+    }
     @autoreleasepool {
         NSString *title = optional_string(form->title);
         NSString *accept = optional_string(form->accept);

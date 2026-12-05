@@ -1058,14 +1058,38 @@ static wchar_t *optional_wide_string(const char *text)
 typedef struct {
     const xui_form *form;
     xui_win32_form native;
+    xui_color swatches[XUI_FORM_MAX_FIELDS];
+    const wchar_t *reset_values[XUI_FORM_MAX_FIELDS];
+    xui_color field_color;
+    HWND owner;
+    bool resetting;
+    bool has_swatches;
+    bool dispatching;
 } window_form;
+
+static void update_form_swatch(window_form *state, size_t index, const char *text)
+{
+    const size_t length = strlen(text);
+    uint32_t rgba;
+    xui_color color = state->field_color;
+    if ((length == 7 || length == 9) && text[0] == '#' && xui_parse_hex(text + 1, length - 1, &rgba)) {
+        if (length == 7) rgba = (rgba << 8) | 255u;
+        color = (xui_color){(uint8_t)(rgba >> 24), (uint8_t)(rgba >> 16), (uint8_t)(rgba >> 8), (uint8_t)rgba};
+    }
+    state->swatches[index] = color;
+    HWND swatch = state->native.fields[index].swatch_control;
+    if (swatch) InvalidateRect(swatch, NULL, FALSE);
+}
 
 static bool submit_window_form(void *context, HWND dialog, bool saving)
 {
-    const window_form *state = context;
+    window_form *state = context;
     const xui_form *form = state->form;
     const xui_win32_form *native = &state->native;
-    if (!saving || !form->submit) return true;
+    if (state->resetting) return true;
+    if (state->dispatching) return false;
+    const xui_form_submit_fn callback = saving ? form->submit : form->preview;
+    if (!callback && (saving || !state->has_swatches)) return true;
     char *values[XUI_FORM_MAX_FIELDS] = {0};
     const char *borrowed[XUI_FORM_MAX_FIELDS];
     const char *message = NULL;
@@ -1078,16 +1102,35 @@ static bool submit_window_form(void *context, HWND dialog, bool saving)
             break;
         }
         borrowed[i] = values[i];
+        if (form->fields[i].color_swatch) update_form_swatch(state, i, values[i]);
     }
-    if (!message) message = form->submit(form->context, borrowed, form->field_count);
+    state->dispatching = true;
+    if (!message && callback) message = callback(form->context, borrowed, form->field_count);
     const bool accepted = message == NULL;
     if (message) {
         wchar_t *wide = optional_wide_string(message);
         MessageBoxW(dialog, wide ? wide : L"Could not submit form", native->title, MB_OK | MB_ICONWARNING);
         free(wide);
     }
+    state->dispatching = false;
     for (size_t i = 0; i < form->field_count; ++i) free(values[i]);
     return accepted;
+}
+
+static void update_window_form(void *context, WORD button)
+{
+    window_form *state = context;
+    if (state->dispatching) return;
+    const xui_win32_form *native = &state->native;
+    if (button == IDRETRY && state->form->reset) {
+        state->resetting = true;
+        for (size_t i = 0; i < native->field_count; ++i) {
+            if (state->reset_values[i]) SetWindowTextW(native->fields[i].control, state->reset_values[i]);
+        }
+        state->resetting = false;
+    }
+    const HWND field = native->field_count ? native->fields[0].control : NULL;
+    submit_window_form(state, field ? GetParent(field) : state->owner, false);
 }
 
 static bool prepare_form_field(xui_win32_form_field *target, const xui_form_field *field)
@@ -1114,16 +1157,33 @@ xui_form_result _xui_window_host_show_form(xui_window_host *window, const xui_fo
     const xui_form_style *style, char *error, size_t capacity)
 {
     xui_win32_form_field fields[XUI_FORM_MAX_FIELDS] = {0};
-    window_form state = {.form = form, .native = {
+    window_form state = {.form = form, .field_color = style->field, .owner = window->hwnd, .native = {
         .title = optional_wide_string(form->title), .fields = fields, .field_count = form->field_count,
         .accept = optional_wide_string(form->accept), .cancel = optional_wide_string(form->cancel),
-        .alternate = optional_wide_string(form->alternate), .preview = submit_window_form, .show_cancel = true,
+        .alternate = optional_wide_string(form->reset ? form->reset : form->alternate),
+        .apply = optional_wide_string(form->apply), .preview = submit_window_form, .show_cancel = true,
+        .preview_on_enter = form->preview_on_enter,
+        .alternate_closes = form->alternate != NULL,
     }};
+    if (form->apply || form->reset) state.native.accessory = update_window_form;
     state.native.context = &state;
     wchar_t *confirm = optional_wide_string(form->confirm_alternate);
     bool ready = state.native.title && state.native.accept && state.native.cancel &&
-        (!form->alternate || state.native.alternate) && (!form->confirm_alternate || confirm);
-    for (size_t i = 0; i < form->field_count && ready; ++i) ready = prepare_form_field(&fields[i], &form->fields[i]);
+        (!(form->alternate || form->reset) || state.native.alternate) &&
+        (!form->confirm_alternate || confirm) && (!form->apply || state.native.apply);
+    for (size_t i = 0; i < form->field_count && ready; ++i) {
+        const xui_form_field *field = &form->fields[i];
+        ready = prepare_form_field(&fields[i], field);
+        if (field->color_swatch) {
+            state.has_swatches = true;
+            update_form_swatch(&state, i, field->value ? field->value : "");
+            fields[i].swatch = &state.swatches[i];
+        }
+        if (field->reset_value) {
+            state.reset_values[i] = optional_wide_string(field->reset_value);
+            ready = ready && state.reset_values[i];
+        }
+    }
     const xui_win32_form_style native_style = {
         style->background, style->text, style->heading, style->outline,
         style->button, style->button_pressed, style->focus, {style->background, style->field, style->outline},
@@ -1139,11 +1199,13 @@ xui_form_result _xui_window_host_show_form(xui_window_host *window, const xui_fo
             free((void *)fields[i].options[j].value);
         }
         free((void *)fields[i].options);
+        free((void *)state.reset_values[i]);
     }
     free((void *)state.native.title);
     free((void *)state.native.accept);
     free((void *)state.native.cancel);
     free((void *)state.native.alternate);
+    free((void *)state.native.apply);
     free(confirm);
     if (result == IDOK) return XUI_FORM_ACCEPTED;
     if (alternate) return XUI_FORM_ALTERNATE;

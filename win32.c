@@ -1452,7 +1452,7 @@ static INT_PTR form_command(HWND window, const form_window *state, WPARAM wparam
     }
     const WORD id = LOWORD(wparam);
     if (id != IDOK && id != IDCANCEL && id != IDRETRY && id != IDYES) return FALSE;
-    if (form->accessory && (id == IDRETRY || id == IDYES)) {
+    if (form->accessory && (id == IDYES || (id == IDRETRY && !form->alternate_closes))) {
         form->accessory(form->context, id);
         return TRUE;
     }

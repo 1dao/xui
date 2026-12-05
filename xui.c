@@ -122,13 +122,18 @@ static bool valid_form(const xui_form *form)
 {
     if (!form || !form->title || !*form->title || !form->accept || !*form->accept || !form->cancel ||
         !*form->cancel || (form->alternate && !*form->alternate) ||
-        (form->confirm_alternate && !form->alternate) || form->field_count > XUI_FORM_MAX_FIELDS ||
+        (form->confirm_alternate && !form->alternate) || (form->reset && form->alternate) ||
+        (form->apply && !*form->apply) || (form->reset && !*form->reset) ||
+        form->field_count > XUI_FORM_MAX_FIELDS ||
         (form->field_count && (!form->fields || !form->submit))) return false;
     for (size_t i = 0; i < form->field_count; ++i) {
         const xui_form_field *field = &form->fields[i];
         if (!field->label || !*field->label || (field->options != NULL) != (field->option_count != 0) ||
             field->option_count > XUI_LAYOUT_MAX_SELECT_ITEMS ||
-            (field->password && field->option_count) || (field->value && strpbrk(field->value, "\r\n"))) return false;
+            (field->password && field->option_count) ||
+            (field->color_swatch && (field->password || field->option_count)) ||
+            (field->reset_value && (field->option_count || strpbrk(field->reset_value, "\r\n"))) ||
+            (field->value && strpbrk(field->value, "\r\n"))) return false;
         for (size_t j = 0; j < field->option_count; ++j) {
             if (!field->options[j].label || !field->options[j].value) return false;
         }

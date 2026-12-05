@@ -54,6 +54,8 @@ typedef struct {
     bool password;
     const xui_form_option *options;
     size_t option_count;
+    bool color_swatch;       /* Win32 text fields can show a #RRGGBB[AA] swatch. */
+    const char *reset_value; /* Value used by the Win32 reset button, when provided. */
 } xui_form_field;
 typedef struct {
     xui_color background, text, heading, outline;
@@ -68,6 +70,9 @@ typedef struct {
     size_t field_count;
     xui_form_submit_fn submit;
     void *context;
+    xui_form_submit_fn preview;
+    const char *apply, *reset;
+    bool preview_on_enter;
 } xui_form;
 typedef enum { XUI_FORM_ERROR, XUI_FORM_CANCELLED, XUI_FORM_ACCEPTED, XUI_FORM_ALTERNATE } xui_form_result;
 
