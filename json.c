@@ -29,7 +29,6 @@
  *    Strings must be valid UTF-8 unless built with -DJSON_VALIDATE_UTF8=0.
  */
 
-#define JSON_MAX_DEPTH 128
 #define JSON_BLOCK_SIZE 4096
 #define JSON_ALIGN 8u
 
@@ -365,7 +364,7 @@ static bool json_parse_string(json_ctx *ctx, json_val *out)
 
 /*
  * Grammar: -? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?
- * Non-negative integers that fit in uint64 are kept exactly; everything else
+ * Integers that fit in uint64 or int64 are kept exactly; everything else
  * is converted with strtod() after translating JSON's decimal point if needed.
  */
 static bool json_parse_number(json_ctx *ctx, json_val *out)
@@ -422,6 +421,12 @@ static bool json_parse_number(json_ctx *ctx, json_val *out)
         out->type = JSON_NUMBER;
         out->is_uinteger = true;
         out->as.uinteger = iv;
+        return true;
+    }
+    if (integral && neg && fits && iv && iv <= (uint64_t)INT64_MAX + 1) {
+        out->type = JSON_NUMBER;
+        out->is_sinteger = true;
+        out->as.sinteger = -(int64_t)(iv - 1) - 1;
         return true;
     }
 
@@ -635,7 +640,7 @@ static bool json_parse_value(json_ctx *ctx, json_val *out)
         case '{':
         case '[': {
             bool ok;
-            if (ctx->depth >= JSON_MAX_DEPTH)
+            if (ctx->depth >= XUI_JSON_MAX_DEPTH)
                 return json_fail(ctx, ctx->cur, JSON_READ_ERROR_DEPTH,
                                  "nesting too deep");
             ctx->depth++;
@@ -814,6 +819,7 @@ size_t json_get_len(json_val *value)
 double json_get_num(json_val *value)
 {
     if (!value || value->type != JSON_NUMBER) return 0.0;
+    if (value->is_sinteger) return (double)value->as.sinteger;
     return value->is_uinteger ? (double)value->as.uinteger : value->as.number;
 }
 
@@ -827,6 +833,7 @@ uint64_t json_get_uint(json_val *value)
     double d;
     if (!value || value->type != JSON_NUMBER) return 0;
     if (value->is_uinteger) return value->as.uinteger;
+    if (value->is_sinteger) return 0;
     d = value->as.number;
     if (!(d > 0.0)) return 0;                      /* negative, -0.0 or NaN */
     if (d >= 18446744073709551616.0) return UINT64_MAX; /* 2^64: saturate   */
@@ -901,8 +908,9 @@ static bool json_write_number(json_output *out, const json_val *value)
 {
     char text[128];
     int len;
-    if (value->is_uinteger) {
-        len = snprintf(text, sizeof(text), "%" PRIu64, value->as.uinteger);
+    if (value->is_uinteger || value->is_sinteger) {
+        len = value->is_uinteger ? snprintf(text, sizeof(text), "%" PRIu64, value->as.uinteger) :
+            snprintf(text, sizeof(text), "%" PRId64, value->as.sinteger);
         return len > 0 && (size_t)len < sizeof(text) &&
             json_output_append(out, text, (size_t)len);
     }
@@ -950,7 +958,7 @@ static bool json_write_value(json_output *out, const json_val *value, unsigned d
         case JSON_ARRAY: {
             const json_val *items = value->as.array.items;
             size_t count = value->as.array.count;
-            if (depth >= JSON_MAX_DEPTH || (count && !items) ||
+            if (depth >= XUI_JSON_MAX_DEPTH || (count && !items) ||
                 !json_output_append(out, "[", 1)) return false;
             for (size_t i = 0; i < count; ++i) {
                 if ((i && !json_output_append(out, ",", 1)) ||
@@ -962,7 +970,7 @@ static bool json_write_value(json_output *out, const json_val *value, unsigned d
         case JSON_OBJECT: {
             const json_member *members = value->as.object.members;
             size_t count = value->as.object.count;
-            if (depth >= JSON_MAX_DEPTH || (count && !members) ||
+            if (depth >= XUI_JSON_MAX_DEPTH || (count && !members) ||
                 !json_output_append(out, "{", 1)) return false;
             for (size_t i = 0; i < count; ++i) {
                 const json_val *key = members[i].key;

@@ -168,7 +168,7 @@ embed: $(EMBED_LIB) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(CHAT_
 
 lua: $(LUA_MODULE)
 
-$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_images_win32.inl Makefile | $(LUA_OBJ_DIR)
+$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_images_win32.inl xlua/lua_xui_json.inl Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/xui_host_win32.o: xui_host_win32.c Makefile | $(OBJ_DIR)
@@ -251,7 +251,7 @@ ifeq ($(PLATFORM),macos)
 .PHONY: lua
 lua: $(LUA_MODULE)
 
-$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c Makefile | $(LUA_OBJ_DIR)
+$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_json.inl Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/xui_host_appkit.o: xui_host_appkit.m Makefile | $(OBJ_DIR)

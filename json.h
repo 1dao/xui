@@ -20,6 +20,8 @@ extern "C" {
 typedef struct json_doc json_doc;
 typedef struct json_val json_val;
 
+#define XUI_JSON_MAX_DEPTH 128
+
 typedef struct json_member {
     struct json_val *key;
     struct json_val *value;
@@ -64,6 +66,7 @@ struct json_val {
     union {
         double number;
         uint64_t uinteger;
+        int64_t sinteger;
         struct {
             const char *ptr;
             size_t len;
@@ -78,6 +81,7 @@ struct json_val {
         } object;
     } as;
     bool is_uinteger; /* number is a non-negative integer that fits in uint64 */
+    bool is_sinteger; /* number is a negative integer that fits in int64 */
 };
 
 typedef struct {

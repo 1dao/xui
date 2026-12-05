@@ -9,9 +9,11 @@
 #endif
 
 #include "lua_xui.h"
+#include "json.h"
 #include "utils.h"
 
 #include <float.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -91,6 +93,8 @@ static const char *c_string(lua_State *L, int index)
     luaL_argcheck(L, !memchr(text, '\0', length), index, "embedded NUL");
     return text;
 }
+
+#include "lua_xui_json.inl"
 
 static xui_window **window_handle(lua_State *L) { return luaL_checkudata(L, 1, window_type); }
 static xui_window *get_window(lua_State *L) { return *window_handle(L); }
@@ -1870,6 +1874,8 @@ int luaopen_xui(lua_State *L)
     };
     static const luaL_Reg module[] = {
         {"open", open_window}, {"list_directory", list_directory},
+        {"json_encode", lua_json_encode}, {"json_decode", lua_json_decode}, {"json_array", lua_json_array},
+        {"read_layout_file", lua_read_layout_file}, {"save_layout_file", lua_save_layout_file},
 #ifdef _WIN32
         {"read_image_file", _xui_lua_read_image_file},
 #endif
@@ -1889,6 +1895,9 @@ int luaopen_xui(lua_State *L)
         lua_setfield(L, -2, "__index");
     }
     lua_pop(L, 1);
+    register_json_types(L);
     luaL_newlib(L, module);
+    lua_pushlightuserdata(L, &json_null_token);
+    lua_setfield(L, -2, "json_null");
     return 1;
 }

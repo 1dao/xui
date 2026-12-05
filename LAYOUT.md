@@ -619,6 +619,32 @@ register `luaopen_xui_native_chat` in its main Lua state's
 The chat app decides when the sidebar, welcome view and inspector appear.
 It fits the conversation between the visible side panels, then centers
 and adapts the welcome action row to the available width.
+## Lua JSON and layout files
+
+```lua
+local xui = require('xui')
+local layout = assert(xui.read_layout_file('example.layout.json'))
+layout.metadata = layout.metadata or {}
+layout.metadata.theme = 'dark'
+assert(xui.save_layout_file('example.layout.json', layout))
+```
+
+- `xui.read_layout_file(path)` reads a UTF-8 JSON object as a Lua table. Pass
+  the path to `window:load_layout_file(path)` to load it into a window.
+- `xui.save_layout_file(path, document [, pretty])` validates the layout
+  document, then atomically replaces the destination. Pass a Lua table or
+  encoded JSON. Tables are pretty-printed by default. JSON strings retain
+  their original formatting. Both file APIs use the 1 MiB layout limit.
+- `xui.json_decode(text)` and `xui.json_encode(value [, pretty])` work with
+  general JSON data. Use `xui.json_null` for an explicit null and
+  `xui.json_array()` for an empty array. Decoded empty arrays retain their
+  type through re-encoding. Unsigned 64-bit integers above Lua's integer range
+  are returned as opaque values that can be passed back to the encoder or
+  read as decimal strings with `tostring`.
+- File and conversion failures return `nil, message`. Layout saving uses
+  the supplied document. Track any window changes you want to persist and
+  put them in that document before saving.
+
 ## Windows Lua images and forms
 
 Load these APIs with `require('xui')`. Use the same window for a texture and the
