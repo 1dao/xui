@@ -548,6 +548,30 @@ a unique string ID within one conversion. An optional second argument
 `highlight_code(text, language)` can annotate fenced blocks with syntax
 spans for the caller to map to colors.
 
+The native API in `markdown.h` is available from the xui static library or a
+standalone shared library. It accepts UTF-8 and produces rows, table columns,
+fenced-code info, and half-open byte ranges for bold, inline code and links.
+Caller code can use the ranges for rendering and supply its own syntax colors.
+
+```c
+#include "markdown.h"
+
+xui_markdown_document *doc = xui_markdown_compile(source, size);
+for (size_t i = 0; i < xui_markdown_row_count(doc); ++i) {
+    const xui_markdown_row *row = xui_markdown_row_at(doc, i);
+    /* Consume row->text (pointer and length), row->spans, and row metadata. */
+}
+xui_markdown_free(doc);
+```
+
+The document owns its rows and text until `xui_markdown_free()`. To build
+the shared library, run `make markdown` in the xui directory. On Windows
+with MinGW this is `mingw32-make markdown` and the output is
+`bin/mingw/xui_markdown.dll`. Run
+`python tests/markdown_ctypes_test.py bin/mingw/xui_markdown.dll` to exercise
+the same C API from Python. The shared library has no Lua or windowing
+dependencies.
+
 ### Native popup menus
 
 A secondary click on the xui canvas queues

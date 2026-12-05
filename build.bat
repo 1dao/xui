@@ -75,6 +75,7 @@ echo [INFO] Building xui with MSVC x64 (%BUILD_MODE%)...
 cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c ui.c /Fo"%OBJDIR%\ui.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c ui_tree.c /Fo"%OBJDIR%\ui_tree.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c utils.c /Fo"%OBJDIR%\utils.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c markdown.c /Fo"%OBJDIR%\markdown.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c layout.c /Fo"%OBJDIR%\layout.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c json.c /Fo"%OBJDIR%\json.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c examples\chat_view.c /Fo"%OBJDIR%\chat_view.obj" || goto failed
@@ -92,7 +93,7 @@ cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN3
 cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c examples\win32_workspace.c /Fo"%OBJDIR%\win32_workspace.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c examples\workspace_directory.c /Fo"%OBJDIR%\workspace_directory.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c examples\win32_inspector.c /Fo"%OBJDIR%\win32_inspector.obj" || goto failed
-lib /nologo /OUT:"bin\xui%SUFFIX%.lib" "%OBJDIR%\ui.obj" "%OBJDIR%\ui_tree.obj" "%OBJDIR%\utils.obj" || goto failed
+lib /nologo /OUT:"bin\xui%SUFFIX%.lib" "%OBJDIR%\ui.obj" "%OBJDIR%\ui_tree.obj" "%OBJDIR%\utils.obj" "%OBJDIR%\markdown.obj" || goto failed
 lib /nologo /OUT:"bin\xui_layout%SUFFIX%.lib" "%OBJDIR%\layout.obj" "%OBJDIR%\json.obj" || goto failed
 lib /nologo /OUT:"bin\xui_d3d11%SUFFIX%.lib" "%OBJDIR%\d3d11_renderer.obj" "%OBJDIR%\d3d11_sdk.obj" || goto failed
 lib /nologo /OUT:"bin\xui_win32%SUFFIX%.lib" "%OBJDIR%\win32_input.obj" "%OBJDIR%\win32.obj" || goto failed
@@ -147,7 +148,7 @@ exit /b 0
 
 :clean_objects
 if exist "%~1\" (
-    for %%F in (ui.obj ui_tree.obj utils.obj layout.obj json.obj chat_view.obj chat_session.obj chat_protocol.obj chat_history.obj d3d11_renderer.obj d3d11_sdk.obj win32_tests.obj win32_host.obj win32_controls.obj win32_settings.obj win32_workspace.obj workspace_directory.obj win32_inspector.obj win32_input.obj win32.obj xui.obj xui_host_win32.obj window_example.obj lua_xui.obj lua_xui_markdown.obj lua_xui_win32.obj lua_chat.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
+    for %%F in (ui.obj ui_tree.obj utils.obj markdown.obj layout.obj json.obj chat_view.obj chat_session.obj chat_protocol.obj chat_history.obj d3d11_renderer.obj d3d11_sdk.obj win32_tests.obj win32_host.obj win32_controls.obj win32_settings.obj win32_workspace.obj workspace_directory.obj win32_inspector.obj win32_input.obj win32.obj xui.obj xui_host_win32.obj window_example.obj lua_xui.obj lua_xui_markdown.obj lua_xui_win32.obj lua_chat.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
     rd "%~1" 2>nul
 )
 if exist ".obj-msvc\" rd ".obj-msvc" 2>nul

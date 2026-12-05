@@ -56,7 +56,7 @@ CORE_LIB := $(BIN_DIR)/libxui$(SUFFIX).a
 LAYOUT_LIB := $(BIN_DIR)/libxui_layout$(SUFFIX).a
 LAYOUT_OBJECTS := $(OBJ_DIR)/layout.o $(OBJ_DIR)/json.o
 TARGETS := $(CORE_LIB) $(LAYOUT_LIB)
-CORE_OBJECTS := $(OBJ_DIR)/ui_c.o $(OBJ_DIR)/ui_tree.o $(OBJ_DIR)/utils.o
+CORE_OBJECTS := $(OBJ_DIR)/ui_c.o $(OBJ_DIR)/ui_tree.o $(OBJ_DIR)/utils.o $(OBJ_DIR)/markdown.o
 OBJECTS := $(CORE_OBJECTS) $(LAYOUT_OBJECTS)
 C_TEST := $(BIN_DIR)/xui_c_test$(SUFFIX)
 CHAT_TEST := $(BIN_DIR)/xui_chat_test$(SUFFIX)
@@ -65,7 +65,11 @@ CHAT_OBJECTS := $(OBJ_DIR)/chat_view.o $(OBJ_DIR)/chat_session.o $(OBJ_DIR)/chat
 WORKSPACE_OBJECT := $(OBJ_DIR)/workspace_directory.o
 OBJECTS += $(CHAT_OBJECTS) $(WORKSPACE_OBJECT)
 
+MARKDOWN_EXT := so
+MARKDOWN_LINK := -shared -fPIC -fvisibility=hidden
 ifeq ($(OS),Windows_NT)
+    MARKDOWN_EXT := dll
+    MARKDOWN_LINK := -shared
     RENDER_LIB := $(BIN_DIR)/libxui_d3d11$(SUFFIX).a
     WIN32_LIB := $(BIN_DIR)/libxui_win32$(SUFFIX).a
     WIN32_OBJECTS := $(OBJ_DIR)/win32_input.o $(OBJ_DIR)/win32.o
@@ -90,6 +94,8 @@ ifeq ($(OS),Windows_NT)
 endif
 
 ifeq ($(PLATFORM),macos)
+    MARKDOWN_EXT := dylib
+    MARKDOWN_LINK := -dynamiclib -fPIC -fvisibility=hidden
     METAL_LIB := $(BIN_DIR)/libxui_metal$(SUFFIX).a
     APPKIT_LIB := $(BIN_DIR)/libxui_appkit$(SUFFIX).a
     METAL_TEST := $(BIN_DIR)/xui_metal_test$(SUFFIX)
@@ -103,6 +109,13 @@ ifeq ($(PLATFORM),macos)
     TARGETS += $(METAL_LIB) $(APPKIT_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/appkit.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(LUA_OBJECTS)
 endif
+
+MARKDOWN_MODULE := $(BIN_DIR)/xui_markdown$(SUFFIX).$(MARKDOWN_EXT)
+.PHONY: markdown
+markdown: $(MARKDOWN_MODULE)
+
+$(MARKDOWN_MODULE): markdown.c markdown.h markdown_internal.h Makefile | $(BIN_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) -std=c11 -DXUI_MARKDOWN_BUILD_DLL $(MARKDOWN_LINK) $(LDFLAGS) -o $@ $< $(LDLIBS)
 
 ifneq ($(WINDOW_LIB),)
 TARGETS += $(WINDOW_LIB)
@@ -137,6 +150,9 @@ $(OBJ_DIR)/ui_tree.o: ui_tree.c Makefile | $(OBJ_DIR)
 
 $(OBJ_DIR)/utils.o: utils.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/markdown.o: markdown.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
 $(CORE_LIB): $(CORE_OBJECTS) | $(BIN_DIR)
 	$(call remove_files,$@)
@@ -307,7 +323,7 @@ $(METAL_TEST): $(OBJ_DIR)/metal_renderer_test.o $(METAL_LIB) $(CORE_LIB)
 endif
 
 clean:
-	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(WINDOW_EXAMPLE) $(LUA_MODULE) $(EMBED_LIB) $(OBJECTS) $(OBJECTS:.o=.d))
+	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(WINDOW_EXAMPLE) $(LUA_MODULE) $(EMBED_LIB) $(MARKDOWN_MODULE) $(OBJECTS) $(OBJECTS:.o=.d))
 ifneq ($(LUA_MODULE),)
 	@$(call remove_empty_dir,$(dir $(LUA_MODULE)))
 	@$(call remove_empty_dir,$(LUA_OBJ_DIR))
