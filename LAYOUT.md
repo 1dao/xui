@@ -209,6 +209,28 @@ process main thread. Call `xui_window_step(window, 0, ...)` in an existing
 poll loop, then drain `xui_window_poll_event()`. Copy strings that must
 outlive the next poll, and release owned text with `xui_window_free_text()`.
 
+### Using the shared C window library
+
+The standalone shared library exports the window functions in
+[`xui.h`](xui.h) and uses the same types as the static library. It loads
+without Lua or xnet.
+
+| Build | Shared library | C import library |
+| --- | --- | --- |
+| Windows, `mingw32-make window-shared` | `bin/mingw/xui_window.dll` | `bin/mingw/libxui_window_import.a` |
+| Windows, `build.bat release shared` | `bin/xui_window.dll` | `bin/xui_window_import.lib` |
+| macOS, `make window-shared` | `bin/xui_window.dylib` | Link the dylib directly |
+
+Use the caller's UI thread and follow the same event and string lifetimes
+as for the static API. On Windows the DLL also exports
+`xui_win32_enable_thread_message_pump()` for hosts that want xui to dispatch
+the thread's IME and TSF helper messages. `xui_window_load_layout_file()`
+takes UTF-16 paths on Windows. Text and layout JSON use UTF-8.
+
+The [Python ctypes example](tests/window_ctypes_test.py) shows the structure
+declarations and demonstrates layout loading, native edits, rich tree rows,
+and queued events. Run it on Windows with the path to either built DLL.
+
 ## Using xui from Lua on Windows and macOS
 
 The Lua binding in `xlua/` links the same C window library.

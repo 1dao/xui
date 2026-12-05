@@ -5,6 +5,7 @@ pushd "%~dp0" || exit /b 1
 set "BUILD_MODE=release"
 set "RUN_TEST=0"
 set "BUILD_LUA=0"
+set "BUILD_SHARED=0"
 set "CLEAN=0"
 set "OBJDIR="
 
@@ -19,6 +20,8 @@ if /I "%~1"=="debug" (
     set "RUN_TEST=1"
 ) else if /I "%~1"=="lua" (
     set "BUILD_LUA=1"
+) else if /I "%~1"=="shared" (
+    set "BUILD_SHARED=1"
 ) else if /I "%~1"=="clean" (
     set "CLEAN=1"
 ) else (
@@ -30,7 +33,7 @@ shift
 goto parse_args
 
 :help
-echo Usage: build.bat [debug^|release] [test] [lua]
+echo Usage: build.bat [debug^|release] [test] [lua] [shared]
 echo        Set XNET_ROOT to a built xnet2lua checkout when building lua.
 echo        build.bat clean
 popd
@@ -102,6 +105,10 @@ set WIN32_LIBS=d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib ole
 cl %COMMON% %FLAGS% /c xui.c /Fo"%OBJDIR%\xui.obj" || goto failed
 cl %COMMON% %FLAGS% /c xui_host_win32.c /Fo"%OBJDIR%\xui_host_win32.obj" || goto failed
 lib /nologo /OUT:"bin\xui_window%SUFFIX%.lib" "%OBJDIR%\xui.obj" "%OBJDIR%\xui_host_win32.obj" "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
+if "%BUILD_SHARED%"=="1" (
+    rc /nologo /d XUI_MANIFEST_ID=2 /i examples /fo "%OBJDIR%\dll_manifest.res" examples\win32_manifest.rc || goto failed
+    link /nologo /DLL /MACHINE:X64 /MANIFEST:NO /INCREMENTAL:NO /DEF:xui_window.def /OUT:"bin\xui_window%SUFFIX%.dll" /IMPLIB:"bin\xui_window_import%SUFFIX%.lib" "%OBJDIR%\dll_manifest.res" "bin\xui_window%SUFFIX%.lib" %WIN32_LIBS% || goto failed
+)
 if "%BUILD_LUA%"=="1" (
     if not exist "%XNET_ROOT%\bin\xnet.lib" (
         echo [ERROR] Set XNET_ROOT to the built xnet2lua checkout with the Lua import library.
@@ -139,7 +146,7 @@ exit /b 0
 :clean
 call :clean_objects .obj-msvc\release
 call :clean_objects .obj-msvc\debug
-for %%F in (xui.lib xui_layout.lib xui_d3d11.lib xui_win32.lib xui_window.lib xui_window_example.exe xui_demo.exe xui_debug.lib xui_layout_debug.lib xui_d3d11_debug.lib xui_win32_debug.lib xui_window_debug.lib xui_window_example_debug.exe xui_demo_debug.exe xui_demo_debug.pdb chat.layout.json) do (
+for %%F in (xui.lib xui_layout.lib xui_d3d11.lib xui_win32.lib xui_window.lib xui_window.dll xui_window_import.lib xui_window_import.exp xui_window_example.exe xui_demo.exe xui_debug.lib xui_layout_debug.lib xui_d3d11_debug.lib xui_win32_debug.lib xui_window_debug.lib xui_window_debug.dll xui_window_import_debug.lib xui_window_import_debug.exp xui_window_example_debug.exe xui_demo_debug.exe xui_demo_debug.pdb chat.layout.json) do (
     if exist "bin\%%F" del /q "bin\%%F" || goto failed
 )
 if exist "bin\" rd "bin" 2>nul
@@ -148,7 +155,7 @@ exit /b 0
 
 :clean_objects
 if exist "%~1\" (
-    for %%F in (ui.obj ui_tree.obj utils.obj markdown.obj layout.obj json.obj chat_view.obj chat_session.obj chat_protocol.obj chat_history.obj d3d11_renderer.obj d3d11_sdk.obj win32_tests.obj win32_host.obj win32_controls.obj win32_settings.obj win32_workspace.obj workspace_directory.obj win32_inspector.obj win32_input.obj win32.obj xui.obj xui_host_win32.obj window_example.obj lua_xui.obj lua_xui_markdown.obj lua_xui_win32.obj lua_chat.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
+    for %%F in (ui.obj ui_tree.obj utils.obj markdown.obj layout.obj json.obj chat_view.obj chat_session.obj chat_protocol.obj chat_history.obj d3d11_renderer.obj d3d11_sdk.obj win32_tests.obj win32_host.obj win32_controls.obj win32_settings.obj win32_workspace.obj workspace_directory.obj win32_inspector.obj win32_input.obj win32.obj xui.obj xui_host_win32.obj dll_manifest.res window_example.obj lua_xui.obj lua_xui_markdown.obj lua_xui_win32.obj lua_chat.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
     rd "%~1" 2>nul
 )
 if exist ".obj-msvc\" rd ".obj-msvc" 2>nul

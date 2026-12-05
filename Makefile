@@ -82,11 +82,13 @@ ifeq ($(OS),Windows_NT)
     LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o $(LUA_OBJ_DIR)/lua_xui_markdown.o
     EMBED_MARKDOWN := $(LUA_OBJ_DIR)/lua_xui_markdown_static.o
     WINDOW_LIB := $(BIN_DIR)/libxui_window$(SUFFIX).a
+    WINDOW_SHARED := $(BIN_DIR)/xui_window$(SUFFIX).dll
+    WINDOW_IMPORT := $(BIN_DIR)/libxui_window_import$(SUFFIX).a
     WINDOW_EXAMPLE := $(BIN_DIR)/xui_window_example$(SUFFIX).exe
     WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_host_win32.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(WIN32_OBJECTS) $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o
-    LUA_WIN32_RESOURCE := $(OBJ_DIR)/lua_manifest.o
+    DLL_WIN32_RESOURCE := $(OBJ_DIR)/dll_manifest.o
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(WIN32_OBJECTS)
-    OBJECTS += $(OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE) $(EMBED_MARKDOWN)
+    OBJECTS += $(OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(DLL_WIN32_RESOURCE) $(EMBED_MARKDOWN)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
@@ -104,6 +106,8 @@ ifeq ($(PLATFORM),macos)
     LUA_MODULE := $(BIN_DIR)/lua$(SUFFIX)/xui.so
     LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o $(LUA_OBJ_DIR)/lua_xui_markdown.o
     WINDOW_LIB := $(BIN_DIR)/libxui_window$(SUFFIX).a
+    WINDOW_SHARED := $(BIN_DIR)/xui_window$(SUFFIX).dylib
+    WINDOW_EXPORTS := $(OBJ_DIR)/window_exports.txt
     WINDOW_EXAMPLE := $(BIN_DIR)/xui_window_example$(SUFFIX)
     WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_host_appkit.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(OBJ_DIR)/appkit.o $(OBJ_DIR)/metal_renderer.o
     TARGETS += $(METAL_LIB) $(APPKIT_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
@@ -120,8 +124,9 @@ $(MARKDOWN_MODULE): markdown.c markdown.h markdown_internal.h Makefile | $(BIN_D
 ifneq ($(WINDOW_LIB),)
 TARGETS += $(WINDOW_LIB)
 OBJECTS += $(filter-out $(OBJECTS),$(WINDOW_OBJECTS))
-.PHONY: window window-example
+.PHONY: window window-shared window-example
 window: $(WINDOW_LIB)
+window-shared: $(WINDOW_SHARED)
 window-example: $(WINDOW_EXAMPLE)
 
 $(OBJ_DIR)/xui.o: xui.c Makefile | $(OBJ_DIR)
@@ -207,16 +212,19 @@ $(EMBED_LIB): $(OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) $(WORK
 
 WINDOW_LIBS := $(WINDOWS_LIBS) -lcomctl32 -ldwmapi -lole32 -luuid
 
-$(LUA_MODULE): $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE) $(WINDOW_LIB) $(LUA_IMPORT_LIB)
+$(LUA_MODULE): $(LUA_OBJECTS) $(DLL_WIN32_RESOURCE) $(WINDOW_LIB) $(LUA_IMPORT_LIB)
 	$(if $(LUA_IMPORT_LIB),,$(error Set LUA_IMPORT_LIB to the import library for the selected Lua runtime))
 	$(call mkdir_if_needed,$(@D))
 	$(CC) $(LDFLAGS) -shared -static -o $@ $^ $(WINDOW_LIBS) -lwindowscodecs $(LDLIBS)
+
+$(WINDOW_SHARED): xui_window.def $(DLL_WIN32_RESOURCE) $(WINDOW_LIB) Makefile
+	$(CC) $(LDFLAGS) -shared -static -o $@ $(filter-out Makefile,$^) -Wl,--exclude-all-symbols,--out-implib,$(WINDOW_IMPORT) $(WINDOW_LIBS) $(LDLIBS)
 
 $(WINDOW_EXAMPLE): examples/window.c $(DEMO_WIN32_RESOURCE) $(WINDOW_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
 
 # DLLs use resource 2 to resolve Common Controls v6 in a generic host.
-$(LUA_WIN32_RESOURCE): examples/win32_manifest.rc examples/win32.manifest Makefile | $(OBJ_DIR)
+$(DLL_WIN32_RESOURCE): examples/win32_manifest.rc examples/win32.manifest Makefile | $(OBJ_DIR)
 	$(WINDRES) --define XUI_MANIFEST_ID=2 --include-dir examples --input $< --output $@ --output-format coff
 
 $(DEMO_WIN32_OBJECTS): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
@@ -290,6 +298,12 @@ $(LUA_MODULE): $(LUA_OBJECTS) $(WINDOW_LIB) $(LUA_IMPORT_LIB)
 	$(call mkdir_if_needed,$(@D))
 	$(CC) $(LDFLAGS) -bundle -undefined dynamic_lookup -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
 
+$(WINDOW_EXPORTS): xui_window.def | $(OBJ_DIR)
+	awk '/^ *xui_window_/ { print "_" $$1 }' $< > $@
+
+$(WINDOW_SHARED): $(WINDOW_OBJECTS) $(WINDOW_EXPORTS) Makefile | $(BIN_DIR)
+	$(CC) $(LDFLAGS) -dynamiclib -Wl,-exported_symbols_list,$(WINDOW_EXPORTS) -o $@ $(WINDOW_OBJECTS) $(WINDOW_LIBS) $(LDLIBS)
+
 $(WINDOW_EXAMPLE): examples/window.c $(WINDOW_LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
 
@@ -323,7 +337,7 @@ $(METAL_TEST): $(OBJ_DIR)/metal_renderer_test.o $(METAL_LIB) $(CORE_LIB)
 endif
 
 clean:
-	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(WINDOW_EXAMPLE) $(LUA_MODULE) $(EMBED_LIB) $(MARKDOWN_MODULE) $(OBJECTS) $(OBJECTS:.o=.d))
+	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(WINDOW_EXAMPLE) $(WINDOW_SHARED) $(WINDOW_IMPORT) $(WINDOW_EXPORTS) $(LUA_MODULE) $(EMBED_LIB) $(MARKDOWN_MODULE) $(OBJECTS) $(OBJECTS:.o=.d))
 ifneq ($(LUA_MODULE),)
 	@$(call remove_empty_dir,$(dir $(LUA_MODULE)))
 	@$(call remove_empty_dir,$(LUA_OBJ_DIR))
