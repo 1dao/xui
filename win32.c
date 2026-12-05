@@ -443,7 +443,9 @@ static void _xui_win32_repaint_popup_outline(HWND popup, UINT message, WPARAM wp
 }
 
 typedef struct {
-    HWND combo, list;
+    HWND combo, list, scrollbar;
+    RECT scrollbar_bounds, scrollbar_popup;
+    int thumb_top, thumb_bottom;
     xui_win32_combo_style style;
 } styled_combo;
 
@@ -479,35 +481,80 @@ static void paint_combo_field(HWND combo, HDC dc, const wchar_t *label, xui_win3
     xui_win32_paint_control_text(dc, combo, bounds, label ? label : L"", -1, text, DT_LEFT);
 }
 
-static void paint_combo_scrollbar(HWND list, HDC dc, UINT dpi, xui_win32_combo_style style)
+static bool combo_scrollbar_info(HWND list, SCROLLBARINFO *bar)
 {
-    SCROLLBARINFO scrollbar = {.cbSize = sizeof(scrollbar)};
-    RECT window;
-    if (!GetScrollBarInfo(list, OBJID_VSCROLL, &scrollbar) ||
-        (scrollbar.rgstate[0] & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN)) ||
-        !GetWindowRect(list, &window)) return;
+    bar->cbSize = sizeof(*bar);
+    return GetScrollBarInfo(list, OBJID_VSCROLL, bar) &&
+        !(bar->rgstate[0] & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN)) &&
+        !IsRectEmpty(&bar->rcScrollBar);
+}
 
-    RECT track = scrollbar.rcScrollBar;
-    OffsetRect(&track, -window.left, -window.top);
-    if (IsRectEmpty(&track)) return;
-    // The system still handles all hit testing and scrolling for this strip.
+static void paint_combo_scrollbar(HDC dc, RECT track, const SCROLLBARINFO *scrollbar,
+    UINT dpi, xui_win32_combo_style style)
+{
     xui_win32_paint_rect(dc, track, style.background, style.background);
-    const int center = (track.left + track.right) / 2;
-    const int half = smaller((track.right - track.left) / 2, larger(1, MulDiv(2, dpi, 96)));
-    const xui_color ink = style.disabled_text;
-    RECT thumb = {center - half, track.top + scrollbar.xyThumbTop, center + half + 1,
-        track.top + scrollbar.xyThumbBottom};
-    if (IntersectRect(&thumb, &thumb, &track)) {
-        const xui_color fill = (scrollbar.rgstate[3] & STATE_SYSTEM_PRESSED) ? style.text : ink;
-        xui_win32_paint_rounded_rect(dc, thumb, thumb.right - thumb.left, fill, fill);
+    const int width = MulDiv(3, dpi, 96);
+    const int left = (track.left + track.right - width) / 2;
+    RECT thumb = {left, track.top + scrollbar->xyThumbTop, left + width,
+        track.top + scrollbar->xyThumbBottom};
+    if (IntersectRect(&thumb, &thumb, &track))
+        xui_win32_paint_rect(dc, thumb, style.disabled_text, style.disabled_text);
+}
+
+static void update_combo_scrollbar(styled_combo *state, UINT dpi)
+{
+    const HWND list = state->list;
+    SCROLLBARINFO bar = {0};
+    RECT popup;
+    if (!IsWindowVisible(list) || !combo_scrollbar_info(list, &bar) || !GetWindowRect(list, &popup)) {
+        if (state->scrollbar) ShowWindow(state->scrollbar, SW_HIDE);
+        return;
     }
-    const int button = scrollbar.dxyLineButton;
-    if (button > 2 * half && 2 * button < track.bottom - track.top) {
-        if (!(scrollbar.rgstate[1] & STATE_SYSTEM_UNAVAILABLE))
-            xui_win32_paint_chevron(dc, (POINT){center, track.top + button / 2}, half, true, ink);
-        if (!(scrollbar.rgstate[5] & STATE_SYSTEM_UNAVAILABLE))
-            xui_win32_paint_chevron(dc, (POINT){center, track.bottom - button / 2}, half, false, ink);
+
+    // The native list paints during scrollbar tracking as well as window paints.
+    // Let the compositor keep the themed strip above it while input still reaches the list.
+    if (!state->scrollbar) {
+        const DWORD ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        state->scrollbar = CreateWindowExW(ex, L"STATIC", NULL, WS_POPUP, 0, 0, 0, 0,
+            list, NULL, GetModuleHandleW(NULL), NULL);
+        if (!state->scrollbar) return;
     }
+    const RECT bounds = bar.rcScrollBar;
+    const bool moved = !EqualRect(&state->scrollbar_bounds, &bounds) || !EqualRect(&state->scrollbar_popup, &popup);
+    if (!moved && state->thumb_top == bar.xyThumbTop && state->thumb_bottom == bar.xyThumbBottom &&
+        IsWindowVisible(state->scrollbar)) return;
+    SIZE size = {bounds.right - bounds.left, bounds.bottom - bounds.top};
+    POINT destination = {bounds.left, bounds.top}, source = {0, 0};
+    const HDC screen = GetDC(NULL);
+    if (!screen) return;
+    const HDC dc = CreateCompatibleDC(screen);
+    const HBITMAP bitmap = dc ? CreateCompatibleBitmap(screen, size.cx, size.cy) : NULL;
+    if (bitmap) {
+        const HGDIOBJ previous = SelectObject(dc, bitmap);
+        paint_combo_scrollbar(dc, (RECT){0, 0, size.cx, size.cy}, &bar, dpi, state->style);
+        if (UpdateLayeredWindow(state->scrollbar, screen, &destination, &size, dc, &source, 0, NULL, ULW_OPAQUE)) {
+            if (moved) {
+                const int inset = MulDiv(1, dpi, 96);
+                const HRGN region = popup_region(popup.right - popup.left, popup.bottom - popup.top,
+                    inset, dpi, state->style.radius);
+                if (region) {
+                    OffsetRgn(region, popup.left - bounds.left, popup.top - bounds.top);
+                    if (!SetWindowRgn(state->scrollbar, region, FALSE)) DeleteObject(region);
+                }
+            }
+            state->scrollbar_bounds = bounds;
+            state->scrollbar_popup = popup;
+            state->thumb_top = bar.xyThumbTop;
+            state->thumb_bottom = bar.xyThumbBottom;
+            if (!IsWindowVisible(state->scrollbar))
+                SetWindowPos(state->scrollbar, HWND_TOPMOST, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+        }
+        SelectObject(dc, previous);
+        DeleteObject(bitmap);
+    }
+    if (dc) DeleteDC(dc);
+    ReleaseDC(NULL, screen);
 }
 
 static LRESULT CALLBACK combo_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM lparam,
@@ -515,6 +562,8 @@ static LRESULT CALLBACK combo_list_proc(HWND list, UINT message, WPARAM wparam, 
 {
     styled_combo *state = (styled_combo *)context;
     if (message == WM_NCDESTROY) {
+        if (state->scrollbar) DestroyWindow(state->scrollbar);
+        state->scrollbar = NULL;
         state->list = NULL;
         RemoveWindowSubclass(list, combo_list_proc, id);
         return DefSubclassProc(list, message, wparam, lparam);
@@ -531,25 +580,28 @@ static LRESULT CALLBACK combo_list_proc(HWND list, UINT message, WPARAM wparam, 
     if (message == WM_WINDOWPOSCHANGING)
         _xui_win32_fit_dropdown(list, combo, GetParent(combo), (WINDOWPOS*)lparam);
     const LRESULT result = DefSubclassProc(list, message, wparam, lparam);
+    DWORD_PTR current = 0;
+    if (!GetWindowSubclass(list, combo_list_proc, id, &current) || current != context) return result;
     if (message == WM_WINDOWPOSCHANGED && IsWindow(list)) {
         const WINDOWPOS *position = (const WINDOWPOS *)lparam;
         if (position->flags & SWP_SHOWWINDOW) _xui_win32_round_popup(list, dpi, style.radius);
         else if (position->flags & SWP_HIDEWINDOW) SetWindowRgn(list, NULL, FALSE);
     }
-    const xui_win32_popup_style frame = {style.radius, style.background, style.outline};
     if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
-        paint_combo_scrollbar(list, (HDC)wparam, dpi, style);
-        paint_popup_outline(list, (HDC)wparam, dpi, frame);
-    } else if ((message == WM_PAINT || message == WM_NCPAINT || message == WM_VSCROLL ||
-        message == WM_MOUSEWHEEL || message == LB_SETTOPINDEX || message == WM_NCLBUTTONDOWN ||
-        message == WM_NCMOUSEMOVE || message == WM_NCMOUSELEAVE) &&
-        IsWindowVisible(list)) {
-        HDC dc = GetWindowDC(list);
-        if (dc) {
-            paint_combo_scrollbar(list, dc, dpi, style);
-            paint_popup_outline(list, dc, dpi, frame);
-            ReleaseDC(list, dc);
+        SCROLLBARINFO bar = {0};
+        RECT bounds;
+        if (combo_scrollbar_info(list, &bar) && GetWindowRect(list, &bounds)) {
+            OffsetRect(&bar.rcScrollBar, -bounds.left, -bounds.top);
+            paint_combo_scrollbar((HDC)wparam, bar.rcScrollBar, &bar, dpi, style);
         }
+    }
+    _xui_win32_repaint_popup_outline(list, message, wparam, lparam, dpi,
+        (xui_win32_popup_style){style.radius, style.background, style.outline});
+    switch (message) {
+    case WM_WINDOWPOSCHANGED: case WM_PAINT: case WM_NCPAINT: case WM_VSCROLL:
+    case WM_MOUSEWHEEL: case WM_KEYDOWN: case LB_SETTOPINDEX: case WM_NCLBUTTONDOWN:
+        update_combo_scrollbar(state, dpi);
+        break;
     }
     return result;
 }
@@ -561,6 +613,7 @@ static LRESULT CALLBACK combo_field_proc(HWND combo, UINT message, WPARAM wparam
     if (message == WM_NCDESTROY) {
         RemoveWindowSubclass(combo, combo_field_proc, id);
         if (state->list) RemoveWindowSubclass(state->list, combo_list_proc, id);
+        if (state->scrollbar) DestroyWindow(state->scrollbar);
         free(state);
         return DefSubclassProc(combo, message, wparam, lparam);
     }
@@ -594,6 +647,7 @@ bool xui_win32_attach_combo(HWND combo, xui_win32_combo_style style)
     if (GetWindowSubclass(combo, combo_field_proc, 0, &context)) {
         styled_combo *state = (styled_combo *)context;
         state->style = style;
+        SetRectEmpty(&state->scrollbar_bounds);
         InvalidateRect(combo, NULL, FALSE);
         const HWND list = state->list;
         if (IsWindowVisible(list)) {
@@ -611,7 +665,7 @@ bool xui_win32_attach_combo(HWND combo, xui_win32_combo_style style)
     if (!GetComboBoxInfo(combo, &info) || !info.hwndList) return false;
     styled_combo *state = malloc(sizeof(*state));
     if (!state) return false;
-    *state = (styled_combo){combo, info.hwndList, style};
+    *state = (styled_combo){.combo = combo, .list = info.hwndList, .style = style};
     context = (DWORD_PTR)state;
     if (!SetWindowSubclass(combo, combo_field_proc, 0, context)) {
         free(state);
