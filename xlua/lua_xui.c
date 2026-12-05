@@ -9,6 +9,7 @@
 #endif
 
 #include "lua_xui.h"
+#include "lua_xui_markdown.h"
 #include "json.h"
 #include "utils.h"
 
@@ -1836,6 +1837,8 @@ int luaopen_xui(lua_State *L)
     lua_pop(L, 1);
     register_json_types(L);
     luaL_newlib(L, module);
+    xui_lua_open_markdown(L);
+    lua_setfield(L, -2, "markdown");
     lua_pushlightuserdata(L, &json_null_token);
     lua_setfield(L, -2, "json_null");
     return 1;

@@ -533,12 +533,12 @@ requested position, clamped to the available space.
 
 ### Markdown rows in Lua
 
-The optional pure Lua module `xlua/xui_markdown.lua` converts lightweight
-Markdown into rows for `tree:set_rich_nodes`. Add its directory to
-`package.path` and load `require("xui_markdown")`.
+The native `xui.markdown` module converts lightweight Markdown into rows for
+`tree:set_rich_nodes`. It also exposes `parse(text [, palette [, loose_tables]])`
+for logical blocks and `strip_inline(text)` for plain text.
 
 ```lua
-local markdown = require("xui_markdown")
+local markdown = require("xui").markdown
 assert(tree:set_rich_nodes(markdown.rich_rows("# Help\n\nChoose **Open**.")))
 ```
 

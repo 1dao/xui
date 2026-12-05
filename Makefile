@@ -75,13 +75,14 @@ ifeq ($(OS),Windows_NT)
     DEMO_WIN32_RESOURCE := $(OBJ_DIR)/win32_manifest.o
     EMBED_LIB := $(BIN_DIR)/libxui_embed$(SUFFIX).a
     LUA_MODULE := $(BIN_DIR)/lua$(SUFFIX)/xui.dll
-    LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o
+    LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o $(LUA_OBJ_DIR)/lua_xui_markdown.o
+    EMBED_MARKDOWN := $(LUA_OBJ_DIR)/lua_xui_markdown_static.o
     WINDOW_LIB := $(BIN_DIR)/libxui_window$(SUFFIX).a
     WINDOW_EXAMPLE := $(BIN_DIR)/xui_window_example$(SUFFIX).exe
     WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_host_win32.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(WIN32_OBJECTS) $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o
     LUA_WIN32_RESOURCE := $(OBJ_DIR)/lua_manifest.o
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(WIN32_OBJECTS)
-    OBJECTS += $(OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE)
+    OBJECTS += $(OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(LUA_WIN32_RESOURCE) $(EMBED_MARKDOWN)
     C_TEST := $(C_TEST).exe
     CHAT_TEST := $(CHAT_TEST).exe
     D3D_TEST := $(BIN_DIR)/xui_d3d11_c_test$(SUFFIX).exe
@@ -95,7 +96,7 @@ ifeq ($(PLATFORM),macos)
     METAL_LIBS := -framework Foundation -framework CoreGraphics -framework CoreText -framework Metal
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX)
     LUA_MODULE := $(BIN_DIR)/lua$(SUFFIX)/xui.so
-    LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o
+    LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o $(LUA_OBJ_DIR)/lua_xui_markdown.o
     WINDOW_LIB := $(BIN_DIR)/libxui_window$(SUFFIX).a
     WINDOW_EXAMPLE := $(BIN_DIR)/xui_window_example$(SUFFIX)
     WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_host_appkit.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(OBJ_DIR)/appkit.o $(OBJ_DIR)/metal_renderer.o
@@ -172,13 +173,19 @@ lua: $(LUA_MODULE)
 $(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_images_win32.inl xlua/lua_xui_json.inl Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
+$(LUA_OBJ_DIR)/lua_xui_markdown.o: xlua/lua_xui_markdown.c Makefile | $(LUA_OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
+
+$(EMBED_MARKDOWN): xlua/lua_xui_markdown.c Makefile | $(LUA_OBJ_DIR)
+	$(CC) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
+
 $(OBJ_DIR)/xui_host_win32.o: xui_host_win32.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/lua_chat.o: examples/lua_chat.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
 
-$(EMBED_LIB): $(OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) $(WORKSPACE_OBJECT) Makefile | $(BIN_DIR)
+$(EMBED_LIB): $(OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) $(WORKSPACE_OBJECT) $(EMBED_MARKDOWN) Makefile | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $(filter %.o,$^)
 
@@ -253,6 +260,9 @@ ifeq ($(PLATFORM),macos)
 lua: $(LUA_MODULE)
 
 $(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_json.inl Makefile | $(LUA_OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
+
+$(LUA_OBJ_DIR)/lua_xui_markdown.o: xlua/lua_xui_markdown.c Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/xui_host_appkit.o: xui_host_appkit.m Makefile | $(OBJ_DIR)
