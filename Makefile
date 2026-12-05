@@ -18,7 +18,6 @@ endif
 
 WARNINGS := -Wall -Wextra
 INCLUDES := -I.
-JSON_FLAGS := -I3rd/yyjson -DYYJSON_DISABLE_WRITER=1 -DYYJSON_DISABLE_UTILS=1 -DYYJSON_DISABLE_INCR_READER=1
 PLATFORM := native
 BIN_DIR := bin
 
@@ -55,7 +54,7 @@ endif
 LUA_OBJ_DIR := $(OBJ_DIR)/xlua
 CORE_LIB := $(BIN_DIR)/libxui$(SUFFIX).a
 LAYOUT_LIB := $(BIN_DIR)/libxui_layout$(SUFFIX).a
-LAYOUT_OBJECTS := $(OBJ_DIR)/layout.o $(OBJ_DIR)/yyjson.o
+LAYOUT_OBJECTS := $(OBJ_DIR)/layout.o $(OBJ_DIR)/json.o
 TARGETS := $(CORE_LIB) $(LAYOUT_LIB)
 CORE_OBJECTS := $(OBJ_DIR)/ui_c.o $(OBJ_DIR)/ui_tree.o $(OBJ_DIR)/utils.o
 OBJECTS := $(CORE_OBJECTS) $(LAYOUT_OBJECTS)
@@ -142,10 +141,10 @@ $(CORE_LIB): $(CORE_OBJECTS) | $(BIN_DIR)
 	$(AR) rcs $@ $^
 
 $(OBJ_DIR)/layout.o: layout.c Makefile | $(OBJ_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(JSON_FLAGS) -std=c11 -MMD -MP -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/yyjson.o: 3rd/yyjson/yyjson.c Makefile | $(OBJ_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(JSON_FLAGS) -std=c11 -MMD -MP -c $< -o $@
+$(OBJ_DIR)/json.o: json.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
 $(LAYOUT_LIB): $(LAYOUT_OBJECTS) | $(BIN_DIR)
 	$(call remove_files,$@)

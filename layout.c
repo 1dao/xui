@@ -1,7 +1,7 @@
 #include "layout.h"
 #include "ui.inl"
 #include "utils.h"
-#include "yyjson.h"
+#include "json.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -33,7 +33,7 @@ typedef struct {
 } layout_entry;
 
 struct xui_layout {
-    yyjson_doc *document;
+    json_doc *document;
     layout_entry *entries;
     size_t count, capacity;
     xui_layout_title_bar title_bar;
@@ -59,27 +59,27 @@ static bool fail(xui_layout_error *error, const char *id, const char *message)
     return false;
 }
 
-static const char *string_value(yyjson_val *value)
+static const char *string_value(json_val *value)
 {
-    const char *string = yyjson_get_str(value);
-    return string && strlen(string) == yyjson_get_len(value) ? string : NULL;
+    const char *string = json_get_str(value);
+    return string && strlen(string) == json_get_len(value) ? string : NULL;
 }
 
-static bool read_number(yyjson_val *value, float *out)
+static bool read_number(json_val *value, float *out)
 {
     if (!value) return true;
-    if (!yyjson_is_num(value)) return false;
-    const double number = yyjson_get_num(value);
+    if (!json_is_num(value)) return false;
+    const double number = json_get_num(value);
     if (!isfinite(number) || number < 0 || number > 1000000) return false;
     *out = (float)number;
     return true;
 }
 
-static bool read_color(yyjson_val *value, xui_color *out)
+static bool read_color(json_val *value, xui_color *out)
 {
     if (!value) return true;
     const char *color = string_value(value);
-    const size_t length = yyjson_get_len(value);
+    const size_t length = json_get_len(value);
     if (!color || color[0] != '#' || (length != 7 && length != 9)) return false;
     uint32_t rgba;
     if (!xui_parse_hex(color + 1, length - 1, &rgba)) return false;
@@ -89,23 +89,23 @@ static bool read_color(yyjson_val *value, xui_color *out)
     return true;
 }
 
-static bool collect_properties(yyjson_val *node, yyjson_val **values, xui_layout_error *error)
+static bool collect_properties(json_val *node, json_val **values, xui_layout_error *error)
 {
-    if (!yyjson_is_obj(node)) return fail(error, NULL, "expected a widget object");
-    const char *id = string_value(yyjson_obj_get(node, "id"));
-    yyjson_obj_iter iterator = yyjson_obj_iter_with(node);
-    yyjson_val *key;
-    while ((key = yyjson_obj_iter_next(&iterator))) {
+    if (!json_is_obj(node)) return fail(error, NULL, "expected a widget object");
+    const char *id = string_value(json_obj_get(node, "id"));
+    json_obj_iter iterator = json_obj_iter_with(node);
+    json_val *key;
+    while ((key = json_obj_iter_next(&iterator))) {
         size_t index = 0;
-        while (index < PROPERTY_COUNT && !yyjson_equals_str(key, property_names[index])) ++index;
+        while (index < PROPERTY_COUNT && !json_equals_str(key, property_names[index])) ++index;
         if (index == PROPERTY_COUNT) return fail(error, id, "unknown widget property");
         if (values[index]) return fail(error, id, "duplicate widget property");
-        values[index] = yyjson_obj_iter_get_val(key);
+        values[index] = json_obj_iter_get_val(key);
     }
     return true;
 }
 
-static bool read_rules(yyjson_val **values, xui_layout_rules *rules)
+static bool read_rules(json_val **values, xui_layout_rules *rules)
 {
     if ((values[LEFT] && values[RIGHT] && values[WIDTH]) ||
         (values[TOP] && values[BOTTOM] && values[HEIGHT]) ||
@@ -121,7 +121,7 @@ static bool read_rules(yyjson_val **values, xui_layout_rules *rules)
         read_number(values[WIDTH], &rules->width) && read_number(values[HEIGHT], &rules->height);
 }
 
-static bool read_flow(yyjson_val **values, bool panel, xui_flow_axis parent_flow,
+static bool read_flow(json_val **values, bool panel, xui_flow_axis parent_flow,
                       const xui_layout_rules *rules, xui_flow_layout *flow, float *grow)
 {
     if (values[FLOW]) {
@@ -155,7 +155,7 @@ static bool remember_widget(xui_layout *layout, const char *name, xui_widget_id 
     return true;
 }
 
-static bool read_control(xui_layout_control *control, yyjson_val **values, xui_layout_error *error)
+static bool read_control(xui_layout_control *control, json_val **values, xui_layout_error *error)
 {
     if (control->type == XUI_LAYOUT_CONTROL_EDIT) {
         const char *mode = values[MODE] ? string_value(values[MODE]) : "single_line";
@@ -182,41 +182,41 @@ static bool read_control(xui_layout_control *control, yyjson_val **values, xui_l
                 return fail(error, control->id, "scrollbar requires a multiline or read-only edit");
         }
     } else if (control->type == XUI_LAYOUT_CONTROL_CHECKBOX) {
-        if (values[CHECKED] && !yyjson_is_bool(values[CHECKED]))
+        if (values[CHECKED] && !json_is_bool(values[CHECKED]))
             return fail(error, control->id, "expected a boolean checked value");
-        control->value = yyjson_get_bool(values[CHECKED]);
+        control->value = json_get_bool(values[CHECKED]);
     } else if (control->type == XUI_LAYOUT_CONTROL_SELECT) {
-        yyjson_val *items = values[ITEMS];
-        if (items && !yyjson_is_arr(items)) return fail(error, control->id, "expected an array of select items");
-        const size_t count = items ? yyjson_arr_size(items) : 0;
+        json_val *items = values[ITEMS];
+        if (items && !json_is_arr(items)) return fail(error, control->id, "expected an array of select items");
+        const size_t count = items ? json_arr_size(items) : 0;
         if (count > XUI_LAYOUT_MAX_SELECT_ITEMS) return fail(error, control->id, "too many select items");
-        if (values[SELECTED] && (!yyjson_is_uint(values[SELECTED]) || yyjson_get_uint(values[SELECTED]) > count))
+        if (values[SELECTED] && (!json_is_uint(values[SELECTED]) || json_get_uint(values[SELECTED]) > count))
             return fail(error, control->id, "selected index is out of range");
-        control->value = (int)yyjson_get_uint(values[SELECTED]);
+        control->value = (int)json_get_uint(values[SELECTED]);
         control->items = count ? calloc(count, sizeof(*control->items)) : NULL;
         if (count && !control->items) return fail(error, control->id, "could not allocate select items");
         control->item_count = count;
-        yyjson_arr_iter iterator = yyjson_arr_iter_with(items);
+        json_arr_iter iterator = json_arr_iter_with(items);
         for (size_t i = 0; i < count; ++i) {
-            control->items[i] = string_value(yyjson_arr_iter_next(&iterator));
+            control->items[i] = string_value(json_arr_iter_next(&iterator));
             if (!control->items[i]) return fail(error, control->id, "expected string select items");
         }
     }
     return true;
 }
 
-static bool read_action(yyjson_val *value, const char *widget, xui_action_event event,
+static bool read_action(json_val *value, const char *widget, xui_action_event event,
                         const layout_load_options *options, xui_layout_event *action)
 {
     if (!value) return true;
     const char *property = event == XUI_ACTION_CLICK ? "on_click" : "on_select";
     const char *name = string_value(value);
     xui_action_source source = XUI_ACTION_DEFAULT;
-    if (yyjson_is_obj(value)) {
-        const char *kind = string_value(yyjson_obj_get(value, "source"));
+    if (json_is_obj(value)) {
+        const char *kind = string_value(json_obj_get(value, "source"));
         name = NULL;
-        if (yyjson_obj_size(value) == 2 && kind) {
-            name = string_value(yyjson_obj_get(value, "name"));
+        if (json_obj_size(value) == 2 && kind) {
+            name = string_value(json_obj_get(value, "name"));
             if (strcmp(kind, "c") == 0) source = XUI_ACTION_C;
             else if (strcmp(kind, "lua") == 0) source = XUI_ACTION_LUA;
             else name = NULL;
@@ -272,50 +272,50 @@ static bool bind_event(xui_ui *ui, xui_widget_id widget, const char *id,
 }
 
 static bool read_splitter(xui_layout_splitter *split, const char *id, xui_widget_id divider,
-                          yyjson_val *config, xui_layout_error *error)
+                          json_val *config, xui_layout_error *error)
 {
-    const char *axis = string_value(yyjson_obj_get(config, "axis"));
+    const char *axis = string_value(json_obj_get(config, "axis"));
     *split = (xui_layout_splitter){
         .id = id, .divider = divider,
-        .first = string_value(yyjson_obj_get(config, "first")),
-        .second = string_value(yyjson_obj_get(config, "second")),
+        .first = string_value(json_obj_get(config, "first")),
+        .second = string_value(json_obj_get(config, "second")),
     };
     if (!axis || (strcmp(axis, "x") != 0 && strcmp(axis, "y") != 0) ||
         !split->first || !*split->first || !split->second || !*split->second)
         return fail(error, id, "invalid splitter axis or pane ids");
     split->axis = strcmp(axis, "x") == 0 ? XUI_SPLIT_X : XUI_SPLIT_Y;
-    yyjson_val *size = yyjson_obj_get(config, "size");
-    yyjson_val *position = yyjson_obj_get(config, "position");
-    yyjson_val *first_min = yyjson_obj_get(config, "first_min");
-    yyjson_val *second_min = yyjson_obj_get(config, "second_min");
-    if (yyjson_obj_size(config) != (size_t)(5 + !!first_min + !!second_min) || !size || !position ||
+    json_val *size = json_obj_get(config, "size");
+    json_val *position = json_obj_get(config, "position");
+    json_val *first_min = json_obj_get(config, "first_min");
+    json_val *second_min = json_obj_get(config, "second_min");
+    if (json_obj_size(config) != (size_t)(5 + !!first_min + !!second_min) || !size || !position ||
         !read_number(size, &split->size) || split->size <= 0 || !read_number(position, &split->position) ||
         !read_number(first_min, &split->first_min) || !read_number(second_min, &split->second_min))
         return fail(error, id, "invalid splitter dimensions or properties");
     return true;
 }
 
-static bool read_title_bar(xui_layout_title_bar *bar, const char *id, yyjson_val *config, xui_layout_error *error)
+static bool read_title_bar(xui_layout_title_bar *bar, const char *id, json_val *config, xui_layout_error *error)
 {
     if (bar->drag) return fail(error, id, "only one window title bar is allowed");
     *bar = (xui_layout_title_bar){
-        string_value(yyjson_obj_get(config, "drag")), string_value(yyjson_obj_get(config, "minimize")),
-        string_value(yyjson_obj_get(config, "maximize")), string_value(yyjson_obj_get(config, "close")),
+        string_value(json_obj_get(config, "drag")), string_value(json_obj_get(config, "minimize")),
+        string_value(json_obj_get(config, "maximize")), string_value(json_obj_get(config, "close")),
     };
-    if (yyjson_obj_size(config) != 4 || !bar->drag || !*bar->drag ||
+    if (json_obj_size(config) != 4 || !bar->drag || !*bar->drag ||
         !bar->minimize || !*bar->minimize || !bar->maximize || !*bar->maximize || !bar->close || !*bar->close)
         return fail(error, id, "expected drag, minimize, maximize and close ids");
     return true;
 }
 
-static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yyjson_val *node,
+static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, json_val *node,
                         xui_flow_axis parent_flow, unsigned depth, const layout_load_options *options)
 {
     xui_layout_error *error = options->error;
     if (depth >= MAX_DEPTH || layout->count >= MAX_WIDGETS)
         return fail(error, NULL, "layout exceeds widget count or nesting limit");
 
-    yyjson_val *values[PROPERTY_COUNT] = {0};
+    json_val *values[PROPERTY_COUNT] = {0};
     if (!collect_properties(node, values, error)) return false;
     const char *name = string_value(values[ID]);
     if (!name || !*name || strlen(name) > MAX_ID_BYTES)
@@ -336,17 +336,17 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
         return fail(error, name, "unknown widget type");
     if (values[ON_CLICK] && !button) return fail(error, name, "on_click requires a button");
     if (values[ON_SELECT] && !tree) return fail(error, name, "on_select requires a tree");
-    if (values[SCROLL] && (!panel || !yyjson_equals_str(values[SCROLL], "vertical")))
+    if (values[SCROLL] && (!panel || !json_equals_str(values[SCROLL], "vertical")))
         return fail(error, name, "scroll must be vertical on a panel");
 
-    if ((values[CHILDREN] && (!panel || !yyjson_is_arr(values[CHILDREN]))) ||
+    if ((values[CHILDREN] && (!panel || !json_is_arr(values[CHILDREN]))) ||
         (values[TEXT] && !label && !button && !edit && !checkbox) || (values[SIZE] && !label) ||
         (values[COLOR] && !panel && !label) || (values[ALIGN] && !label) ||
-        (values[BOLD] && (!label || !yyjson_is_bool(values[BOLD]))) ||
+        (values[BOLD] && (!label || !json_is_bool(values[BOLD]))) ||
         (values[RADIUS] && !panel && !button && !tree) ||
-        (values[FOLDERS] && (!tree || !yyjson_is_bool(values[FOLDERS]))) ||
+        (values[FOLDERS] && (!tree || !json_is_bool(values[FOLDERS]))) ||
         ((values[MODE] || values[PLACEHOLDER] || values[SCROLLBAR]) && !edit) ||
-        (values[VISIBLE] && !yyjson_is_bool(values[VISIBLE])) ||
+        (values[VISIBLE] && !json_is_bool(values[VISIBLE])) ||
         ((values[SPLITTER] || values[TITLE_BAR]) && !panel) || (values[CHECKED] && !checkbox) ||
         (values[THEME] && !panel && !label && !button && !edit) ||
         ((values[ITEMS] || values[SELECTED]) && !select))
@@ -402,7 +402,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
         return fail(error, name, "could not bind widget event");
     if (values[SCROLL]) xui_panel_set_scrollable(ui, widget, true);
     if (rules.edges) _xui_apply_layout_rules(ui, widget, rules);
-    if (values[VISIBLE]) xui_set_visible(ui, widget, yyjson_get_bool(values[VISIBLE]));
+    if (values[VISIBLE]) xui_set_visible(ui, widget, json_get_bool(values[VISIBLE]));
     if (parent_flow) {
         ui->widgets[widget].layout = rules;
         ui->widgets[widget].flow_item = true;
@@ -410,13 +410,13 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, yy
     }
     if (values[RADIUS]) xui_set_corner_radius(ui, widget, radius);
     if (label && strcmp(align, "center") == 0) _xui_set_label_alignment(ui, widget, XUI_TEXT_CENTER);
-    if (values[BOLD]) _xui_set_label_bold(ui, widget, yyjson_get_bool(values[BOLD]));
-    if (values[FOLDERS]) xui_tree_show_folders(ui, widget, yyjson_get_bool(values[FOLDERS]));
+    if (values[BOLD]) _xui_set_label_bold(ui, widget, json_get_bool(values[BOLD]));
+    if (values[FOLDERS]) xui_tree_show_folders(ui, widget, json_get_bool(values[FOLDERS]));
 
     if (values[CHILDREN]) {
-        yyjson_arr_iter iterator = yyjson_arr_iter_with(values[CHILDREN]);
-        yyjson_val *child;
-        while ((child = yyjson_arr_iter_next(&iterator))) {
+        json_arr_iter iterator = json_arr_iter_with(values[CHILDREN]);
+        json_val *child;
+        while ((child = json_arr_iter_next(&iterator))) {
             if (!load_widget(layout, ui, widget, child, flow.axis, depth + 1, options)) return false;
         }
     }
@@ -444,8 +444,8 @@ xui_layout *xui_layout_load_events(xui_ui *ui, xui_widget_id parent, const char 
         return NULL;
     }
 
-    yyjson_read_err parse_error;
-    yyjson_doc *document = yyjson_read_opts((char *)json, size, 0, NULL, &parse_error);
+    json_read_err parse_error;
+    json_doc *document = json_read(json, size, &parse_error);
     if (!document) {
         if (error) error->offset = parse_error.pos;
         fail(error, NULL, parse_error.msg);
@@ -454,14 +454,14 @@ xui_layout *xui_layout_load_events(xui_ui *ui, xui_widget_id parent, const char 
 
     xui_layout *layout = calloc(1, sizeof(*layout));
     if (!layout) {
-        yyjson_doc_free(document);
+        json_doc_free(document);
         fail(error, NULL, "could not allocate layout");
         return NULL;
     }
     layout->document = document;
     const size_t checkpoint = _xui_widget_checkpoint(ui);
     const layout_load_options options = {events, error};
-    if (load_widget(layout, ui, parent, yyjson_doc_get_root(document), XUI_FLOW_NONE, 0, &options)) {
+    if (load_widget(layout, ui, parent, json_doc_get_root(document), XUI_FLOW_NONE, 0, &options)) {
         qsort(layout->entries, layout->count, sizeof(*layout->entries), compare_entries);
         for (size_t i = 1; i < layout->count; ++i) {
             if (compare_entries(&layout->entries[i - 1], &layout->entries[i]) == 0) {
@@ -547,7 +547,7 @@ void xui_layout_free(xui_layout *layout)
 {
     if (!layout) return;
     for (size_t i = 0; i < layout->count; ++i) free(layout->entries[i].control.items);
-    yyjson_doc_free(layout->document);
+    json_doc_free(layout->document);
     free(layout->entries);
     free(layout);
 }

@@ -54,8 +54,8 @@ including rows without children. Pass an empty table to clear those icons.
   `xui_window_set_layout_insets`. Each inset requires a matching anchor.
 - An invalid layout leaves existing widgets intact. The loader accepts up
   to 1 MiB, 4,096 widgets and 64 levels of widgets. IDs may use up to 128
-  UTF-8 bytes. The optional library uses the vendored MIT-licensed yyjson
-  0.12.0 reader.
+  UTF-8 bytes. The optional library uses a small built-in JSON reader
+  (`json.c`) instead of a vendored JSON library.
 
 The Windows chat example loads `chat.layout.json` beside
 `xui_demo.exe`. Both build entry points copy it from

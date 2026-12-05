@@ -2,9 +2,13 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include "json.h"
 #include "layout.h"
 #include "utils.h"
 
+#include <locale.h>
+#include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -651,6 +655,87 @@ static void record_layout_event(void *context, const xui_layout_event *event)
     }
 }
 
+static void test_json_write(void)
+{
+    const char source[] = "{\"values\":[null,true,false,18446744073709551615,1.0,-0.0,"
+        "1.75,1.7976931348623157e308,4.9406564584124654e-324,[],{}],"
+        "\"k\\u0000\":\"\\\"\\\\\\b\\f\\n\\r\\t\\u0000\\u001f\\uD83D\\uDE00\"}";
+    json_doc *doc = json_read(source, sizeof(source) - 1, NULL);
+    CHECK(doc);
+    size_t len;
+    char *text = json_write(json_doc_get_root(doc), &len);
+    CHECK(text && len == strlen(text));
+    CHECK(strstr(text, "\"k\\u0000\"") && strstr(text, "\\u001f"));
+    json_doc *copy = json_read(text, len, NULL);
+    CHECK(copy);
+    size_t copy_len;
+    char *copy_text = json_write(json_doc_get_root(copy), &copy_len);
+    CHECK(copy_text && copy_len == len && !memcmp(text, copy_text, len));
+    json_arr_iter iter = json_arr_iter_with(json_obj_get(json_doc_get_root(copy), "values"));
+    CHECK(json_arr_iter_next(&iter)->type == JSON_NULL);
+    CHECK(json_get_bool(json_arr_iter_next(&iter)));
+    CHECK(json_arr_iter_next(&iter)->type == JSON_FALSE);
+    CHECK(json_get_uint(json_arr_iter_next(&iter)) == UINT64_MAX);
+    CHECK(!json_is_uint(json_arr_iter_next(&iter)));
+    CHECK(signbit(json_get_num(json_arr_iter_next(&iter))));
+    CHECK(json_get_num(json_arr_iter_next(&iter)) == 1.75);
+    CHECK(json_get_num(json_arr_iter_next(&iter)) == DBL_MAX);
+    CHECK(json_get_num(json_arr_iter_next(&iter)) == DBL_TRUE_MIN);
+    free(copy_text);
+    json_doc_free(copy);
+    free(text);
+    json_doc_free(doc);
+
+    const char color[] = "#46A0FF";
+    const char name[] = "background";
+    json_val key = {.type = JSON_STRING, .as.string = {name, sizeof(name) - 1}};
+    json_val value = {.type = JSON_STRING, .as.string = {color, sizeof(color) - 1}};
+    json_member field = {&key, &value};
+    const json_val settings = {.type = JSON_OBJECT, .as.object = {&field, 1}};
+    text = json_write(&settings, NULL);
+    CHECK(text && !strcmp(text, "{\"background\":\"#46A0FF\"}"));
+    free(text);
+
+    char large[300];
+    memset(large, 'x', sizeof(large));
+    const json_val long_string = {.type = JSON_STRING, .as.string = {large, sizeof(large)}};
+    text = json_write(&long_string, &len);
+    CHECK(text && len == sizeof(large) + 2 && !memcmp(text + 1, large, sizeof(large)));
+    free(text);
+
+    const json_val invalid = {.type = JSON_STRING, .as.string = {"\xC0\xAF", 2}};
+    const json_val infinity = {.type = JSON_NUMBER, .as.number = INFINITY};
+    json_val cycle = {.type = JSON_ARRAY, .as.array = {&cycle, 1}};
+    CHECK(!json_write(&invalid, &len) && len == 0);
+    CHECK(!json_write(&infinity, NULL));
+    CHECK(!json_write(&cycle, NULL));
+}
+
+static void test_layout_number_locale(void)
+{
+    const char *locales[] = {"C", "ps_AF.UTF-8", "de_DE.UTF-8", "German_Germany.1252"};
+    const char json[] = "{\"type\":\"panel\",\"id\":\"page\",\"height\":2.5e1,"
+        "\"width\":1.750000000000000000000000000000000000000000000000000000000000000000}";
+    for (size_t i = 0; i < sizeof(locales) / sizeof(*locales); ++i) {
+        if (!setlocale(LC_NUMERIC, locales[i])) continue;
+        xui_ui *ui = xui_create((xui_color){0});
+        CHECK(ui);
+        xui_layout *layout = xui_layout_load(ui, XUI_ROOT, json, sizeof(json) - 1, NULL);
+        CHECK(layout);
+        xui_rect bounds;
+        CHECK(xui_get_bounds(ui, xui_layout_find(layout, "page"), &bounds));
+        CHECK(bounds.width == 1.75f && bounds.height == 25.0f);
+        xui_layout_free(layout);
+        xui_destroy(ui);
+
+        const json_val number = {.type = JSON_NUMBER, .as.number = 1.75};
+        char *text = json_write(&number, NULL);
+        CHECK(text && !strcmp(text, "1.75"));
+        free(text);
+    }
+    CHECK(setlocale(LC_NUMERIC, "C"));
+}
+
 static void test_layout_events(void)
 {
     char json[] = "{\"type\":\"panel\",\"id\":\"page\",\"width\":180,\"height\":100,\"children\":["
@@ -1173,6 +1258,8 @@ int main(void)
     test_resource_layout();
     test_flow_layout();
     test_scroll_panels();
+    test_json_write();
+    test_layout_number_locale();
     test_layout_events();
     test_bold_label();
     test_native_control_layout();
