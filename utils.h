@@ -15,23 +15,6 @@ typedef wchar_t xui_path_char;
 typedef char xui_path_char;
 #endif
 
-typedef struct {
-    xui_path_char *name;
-    bool directory, link, hidden;
-} xui_directory_entry;
-
-typedef struct {
-    xui_directory_entry *entries;
-    size_t count;
-} xui_directory;
-
-/* Reads one level without following entry links, in native enumeration order.
- * Paths and names are UTF-16 on Windows and filesystem bytes on POSIX.
- * Pass an empty output. Returns zero on success or a native error code,
- * leaving an empty output on failure. */
-int xui_list_directory(const xui_path_char *path, xui_directory *out);
-void xui_free_directory(xui_directory *directory);
-
 typedef enum {
     XUI_FILE_OK, XUI_FILE_IO_ERROR, XUI_FILE_TOO_LARGE, XUI_FILE_NO_MEMORY
 } xui_file_result;

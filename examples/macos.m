@@ -7,6 +7,7 @@
 #import "macos_settings.h"
 #include "metal_renderer.h"
 #include "utils.h"
+#include "workspace_directory.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -592,15 +593,15 @@ static bool history_matches(void *context, const char *label)
     if (![_workspaceDirectory isEqualToString:_workspace]) {
         [_inspectorRows addObject:@[@"directory", _workspaceDirectory.stringByDeletingLastPathComponent, @"↰ 上一级"]];
     }
-    xui_directory listing = {0};
-    int status = xui_list_directory(_workspaceDirectory.fileSystemRepresentation, &listing);
+    workspace_directory listing = {0};
+    int status = workspace_list_directory(_workspaceDirectory.fileSystemRepresentation, &listing);
     if (status) {
         NSError *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:status userInfo:nil];
         [_inspectorRows addObject:@[@"info", @"", error.localizedDescription ?: @"无法读取工作区"]];
     }
     NSMutableArray *folders = [NSMutableArray array], *documents = [NSMutableArray array];
     for (size_t i = 0; i < listing.count; ++i) {
-        const xui_directory_entry *entry = &listing.entries[i];
+        const workspace_directory_entry *entry = &listing.entries[i];
         if (entry->hidden) continue;
         NSString *name = [NSFileManager.defaultManager stringWithFileSystemRepresentation:entry->name
             length:strlen(entry->name)];
@@ -614,7 +615,7 @@ static bool history_matches(void *context, const char *label)
         [folder ? folders : documents addObject:@[folder ? @"directory" : @"file", path,
             folder ? [name stringByAppendingString:@"/"] : name]];
     }
-    xui_free_directory(&listing);
+    workspace_free_directory(&listing);
     NSComparator compare_names = ^NSComparisonResult(id left, id right) {
         NSArray<NSString *> *a = left, *b = right;
         return [a[1].lastPathComponent localizedStandardCompare:b[1].lastPathComponent];

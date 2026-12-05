@@ -90,6 +90,7 @@ cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN3
 cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c examples\win32_controls.c /Fo"%OBJDIR%\win32_controls.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c examples\win32_settings.c /Fo"%OBJDIR%\win32_settings.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c examples\win32_workspace.c /Fo"%OBJDIR%\win32_workspace.obj" || goto failed
+cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c examples\workspace_directory.c /Fo"%OBJDIR%\workspace_directory.obj" || goto failed
 cl /nologo /std:c11 /utf-8 /W3 /I. /DWIN32_LEAN_AND_MEAN /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 %FLAGS% /c examples\win32_inspector.c /Fo"%OBJDIR%\win32_inspector.obj" || goto failed
 lib /nologo /OUT:"bin\xui%SUFFIX%.lib" "%OBJDIR%\ui.obj" "%OBJDIR%\ui_tree.obj" "%OBJDIR%\utils.obj" || goto failed
 lib /nologo /OUT:"bin\xui_layout%SUFFIX%.lib" "%OBJDIR%\layout.obj" "%OBJDIR%\json.obj" || goto failed
@@ -109,7 +110,7 @@ if "%BUILD_LUA%"=="1" (
     if not exist "bin\lua%SUFFIX%\" mkdir "bin\lua%SUFFIX%" || goto failed
     link /nologo /DLL /INCREMENTAL:NO /OUT:"bin\lua%SUFFIX%\xui.dll" "%OBJDIR%\lua_xui.obj" "bin\xui_window%SUFFIX%.lib" "%XNET_ROOT%\bin\xnet.lib" %WIN32_LIBS% windowscodecs.lib || goto failed
 )
-link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32_tests.obj" "%OBJDIR%\win32_host.obj" "%OBJDIR%\win32_controls.obj" "%OBJDIR%\win32_settings.obj" "%OBJDIR%\win32_workspace.obj" "%OBJDIR%\win32_inspector.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" %WIN32_LIBS% || goto failed
+link /nologo /SUBSYSTEM:WINDOWS /INCREMENTAL:NO %DEBUG_LINK% /OUT:"bin\xui_demo%SUFFIX%.exe" "%OBJDIR%\win32_tests.obj" "%OBJDIR%\win32_host.obj" "%OBJDIR%\win32_controls.obj" "%OBJDIR%\win32_settings.obj" "%OBJDIR%\win32_workspace.obj" "%OBJDIR%\workspace_directory.obj" "%OBJDIR%\win32_inspector.obj" %CHAT_OBJECTS% "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" %WIN32_LIBS% || goto failed
 copy /Y "examples\chat.layout.json" "bin\chat.layout.json" >nul || goto failed
 
 echo [INFO] Output: %CD%\bin\xui_demo%SUFFIX%.exe
@@ -118,7 +119,7 @@ if "%RUN_TEST%"=="1" (
     link /nologo /INCREMENTAL:NO /OUT:"bin\xui_window_example%SUFFIX%.exe" "%OBJDIR%\window_example.obj" "bin\xui_window%SUFFIX%.lib" %WIN32_LIBS% || goto failed
     "bin\xui_window_example%SUFFIX%.exe" --self-test || goto failed
     cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c tests\ui_c_test.c /Fo"%OBJDIR%\ui_c_test.obj" || goto failed
-    link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_c_test.exe" "%OBJDIR%\ui_c_test.obj" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
+    link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_c_test.exe" "%OBJDIR%\ui_c_test.obj" "%OBJDIR%\workspace_directory.obj" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
     "%OBJDIR%\xui_c_test.exe" || goto failed
     cl /nologo /std:c11 /utf-8 /W3 /I. /Iexamples %FLAGS% /c tests\chat_session_test.c /Fo"%OBJDIR%\chat_session_test.obj" || goto failed
     link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_chat_test.exe" "%OBJDIR%\chat_session_test.obj" %CHAT_OBJECTS% "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
@@ -145,7 +146,7 @@ exit /b 0
 
 :clean_objects
 if exist "%~1\" (
-    for %%F in (ui.obj ui_tree.obj utils.obj layout.obj json.obj chat_view.obj chat_session.obj chat_protocol.obj chat_history.obj d3d11_renderer.obj d3d11_sdk.obj win32_tests.obj win32_host.obj win32_controls.obj win32_settings.obj win32_workspace.obj win32_inspector.obj win32_input.obj win32.obj xui.obj xui_host_win32.obj window_example.obj lua_xui.obj lua_xui_win32.obj lua_chat.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
+    for %%F in (ui.obj ui_tree.obj utils.obj layout.obj json.obj chat_view.obj chat_session.obj chat_protocol.obj chat_history.obj d3d11_renderer.obj d3d11_sdk.obj win32_tests.obj win32_host.obj win32_controls.obj win32_settings.obj win32_workspace.obj workspace_directory.obj win32_inspector.obj win32_input.obj win32.obj xui.obj xui_host_win32.obj window_example.obj lua_xui.obj lua_xui_win32.obj lua_chat.obj ui_c_test.obj xui_c_test.exe chat_session_test.obj xui_chat_test.exe d3d11_c_test.obj xui_d3d11_c_test.exe) do if exist "%~1\%%F" del /q "%~1\%%F"
     rd "%~1" 2>nul
 )
 if exist ".obj-msvc\" rd ".obj-msvc" 2>nul

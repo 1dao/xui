@@ -62,7 +62,8 @@ C_TEST := $(BIN_DIR)/xui_c_test$(SUFFIX)
 CHAT_TEST := $(BIN_DIR)/xui_chat_test$(SUFFIX)
 CHAT_LAYOUT_ASSET := $(BIN_DIR)/chat.layout.json
 CHAT_OBJECTS := $(OBJ_DIR)/chat_view.o $(OBJ_DIR)/chat_session.o $(OBJ_DIR)/chat_protocol.o $(OBJ_DIR)/chat_history.o
-OBJECTS += $(CHAT_OBJECTS)
+WORKSPACE_OBJECT := $(OBJ_DIR)/workspace_directory.o
+OBJECTS += $(CHAT_OBJECTS) $(WORKSPACE_OBJECT)
 
 ifeq ($(OS),Windows_NT)
     RENDER_LIB := $(BIN_DIR)/libxui_d3d11$(SUFFIX).a
@@ -150,10 +151,10 @@ $(LAYOUT_LIB): $(LAYOUT_OBJECTS) | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $^
 
-$(C_TEST): tests/ui_c_test.c $(LAYOUT_LIB) $(CORE_LIB) ui.h layout.h Makefile
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $< $(LAYOUT_LIB) $(CORE_LIB) -lm $(LDLIBS)
+$(C_TEST): tests/ui_c_test.c $(WORKSPACE_OBJECT) $(LAYOUT_LIB) $(CORE_LIB) ui.h layout.h Makefile
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 $(LDFLAGS) -o $@ $< $(WORKSPACE_OBJECT) $(LAYOUT_LIB) $(CORE_LIB) -lm $(LDLIBS)
 
-$(CHAT_OBJECTS): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
+$(CHAT_OBJECTS) $(WORKSPACE_OBJECT): $(OBJ_DIR)/%.o: examples/%.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
 $(CHAT_TEST): tests/chat_session_test.c $(CHAT_OBJECTS) $(LAYOUT_LIB) $(CORE_LIB) examples/chat_history.h Makefile
@@ -177,7 +178,7 @@ $(OBJ_DIR)/xui_host_win32.o: xui_host_win32.c Makefile | $(OBJ_DIR)
 $(OBJ_DIR)/lua_chat.o: examples/lua_chat.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
 
-$(EMBED_LIB): $(OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) Makefile | $(BIN_DIR)
+$(EMBED_LIB): $(OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) $(WORKSPACE_OBJECT) Makefile | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $(filter %.o,$^)
 
@@ -222,7 +223,7 @@ $(WIN32_LIB): $(WIN32_OBJECTS) | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $^
 
-$(DEMO): $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(CHAT_OBJECTS) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
+$(DEMO): $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(CHAT_OBJECTS) $(WORKSPACE_OBJECT) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
 	$(CC) $(LDFLAGS) -municode -mwindows -o $@ $^ $(WINDOWS_LIBS) -lcomctl32 -lole32 -luuid -ldwmapi -ladvapi32 -lwinhttp $(LDLIBS)
 
 $(OBJ_DIR)/d3d11_c_test.o: tests/d3d11_c_test.c Makefile | $(OBJ_DIR)
@@ -279,7 +280,7 @@ $(APPKIT_LIB): $(OBJ_DIR)/appkit.o | $(BIN_DIR)
 	$(call remove_files,$@)
 	$(AR) rcs $@ $<
 
-$(DEMO): $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(CHAT_OBJECTS) $(APPKIT_LIB) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
+$(DEMO): $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(CHAT_OBJECTS) $(WORKSPACE_OBJECT) $(APPKIT_LIB) $(METAL_LIB) $(LAYOUT_LIB) $(CORE_LIB) | $(CHAT_LAYOUT_ASSET)
 	$(CC) $(LDFLAGS) -o $@ $^ $(METAL_LIBS) -framework AppKit -framework MetalKit $(LDLIBS)
 
 $(OBJ_DIR)/metal_renderer.o: metal_renderer.m Makefile | $(OBJ_DIR)

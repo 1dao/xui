@@ -212,67 +212,6 @@ static int load_layout_file(lua_State *L)
     return 1;
 }
 
-typedef struct {
-    xui_directory directory;
-    char *converted_name;
-} lua_directory;
-
-static int directory_rows(lua_State *L)
-{
-    lua_directory *listing = lua_touserdata(L, 1);
-    lua_createtable(L, (int)listing->directory.count, 0);
-    for (size_t i = 0; i < listing->directory.count; ++i) {
-        const xui_directory_entry *entry = &listing->directory.entries[i];
-        lua_createtable(L, 0, 4);
-#ifdef _WIN32
-        listing->converted_name = xui_utf16_to_utf8_alloc(entry->name, wcslen(entry->name));
-        if (!listing->converted_name) return luaL_error(L, "Could not convert a directory entry to UTF-8");
-        lua_pushstring(L, listing->converted_name);
-        free(listing->converted_name);
-        listing->converted_name = NULL;
-#else
-        lua_pushstring(L, entry->name);
-#endif
-        lua_setfield(L, -2, "name");
-        lua_pushboolean(L, entry->directory);
-        lua_setfield(L, -2, "directory");
-        lua_pushboolean(L, entry->hidden);
-        lua_setfield(L, -2, "hidden");
-        lua_pushboolean(L, entry->link);
-        lua_setfield(L, -2, "link");
-        lua_rawseti(L, -2, (lua_Integer)i + 1);
-    }
-    return 1;
-}
-
-static int list_directory(lua_State *L)
-{
-    const char *path = c_string(L, 1);
-    lua_directory listing = {0};
-#ifdef _WIN32
-    wchar_t *wide = xui_utf8_to_utf16_alloc(path, strlen(path));
-    if (!wide) return fail(L, "Could not convert directory path to UTF-16");
-    const int error = xui_list_directory(wide, &listing.directory);
-    free(wide);
-#else
-    const int error = xui_list_directory(path, &listing.directory);
-#endif
-    if (error) return fail(L, lua_pushfstring(L, "Could not list directory (system error %d)", error));
-    if (listing.directory.count > INT_MAX) {
-        xui_free_directory(&listing.directory);
-        return fail(L, "Too many directory entries");
-    }
-    lua_pushcfunction(L, directory_rows);
-    lua_pushlightuserdata(L, &listing);
-    const int result = lua_pcall(L, 1, 1, 0);
-    free(listing.converted_name);
-    xui_free_directory(&listing.directory);
-    if (result == LUA_OK) return 1;
-    lua_pushnil(L);
-    lua_insert(L, -2);
-    return 2;
-}
-
 static int set_text(lua_State *L)
 {
     xui_window *window = get_window(L);
@@ -1873,7 +1812,7 @@ int luaopen_xui(lua_State *L)
         {"get_selection", widget_get_selection}, {"set_selection", widget_set_selection}, {NULL, NULL},
     };
     static const luaL_Reg module[] = {
-        {"open", open_window}, {"list_directory", list_directory},
+        {"open", open_window},
         {"json_encode", lua_json_encode}, {"json_decode", lua_json_decode}, {"json_array", lua_json_array},
         {"read_layout_file", lua_read_layout_file}, {"save_layout_file", lua_save_layout_file},
 #ifdef _WIN32

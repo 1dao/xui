@@ -5,6 +5,7 @@
 #include "json.h"
 #include "layout.h"
 #include "utils.h"
+#include "../examples/workspace_directory.h"
 
 #include <locale.h>
 #include <float.h>
@@ -1044,11 +1045,11 @@ static void test_directory_listing(void)
     const xui_path_char *source = "tests/ui_c_test.c";
     const xui_path_char *expected = "tests";
 #endif
-    xui_directory listing = {0};
-    CHECK(xui_list_directory(root, &listing) == 0);
+    workspace_directory listing = {0};
+    CHECK(workspace_list_directory(root, &listing) == 0);
     bool found_tests = false;
     for (size_t i = 0; i < listing.count; ++i) {
-        const xui_directory_entry *entry = &listing.entries[i];
+        const workspace_directory_entry *entry = &listing.entries[i];
         const xui_path_char *name = entry->name;
         CHECK(!(name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2]))));
 #ifdef _WIN32
@@ -1062,9 +1063,9 @@ static void test_directory_listing(void)
         }
     }
     CHECK(found_tests);
-    xui_free_directory(&listing);
+    workspace_free_directory(&listing);
     CHECK(!listing.count && !listing.entries);
-    CHECK(xui_list_directory(source, &listing) != 0);
+    CHECK(workspace_list_directory(source, &listing) != 0);
     CHECK(!listing.count && !listing.entries);
 }
 
@@ -1195,9 +1196,9 @@ static void test_atomic_write(void)
     CHECK(xui_write_file_atomic(path, NULL, 0));
     CHECK(xui_read_file(path, 0, &data, &size) == XUI_FILE_OK && !size && !data);
 
-    xui_directory listing = {0};
-    CHECK(xui_list_directory(directory, &listing) == 0 && listing.count == 2);
-    xui_free_directory(&listing);
+    workspace_directory listing = {0};
+    CHECK(workspace_list_directory(directory, &listing) == 0 && listing.count == 2);
+    workspace_free_directory(&listing);
 #ifdef _WIN32
     CHECK(DeleteFileW(path) && RemoveDirectoryW(blocked) && RemoveDirectoryW(directory));
 #else

@@ -548,26 +548,6 @@ a unique string ID within one conversion. An optional second argument
 `highlight_code(text, language)` can annotate fenced blocks with syntax
 spans for the caller to map to colors.
 
-### Directory tree rows in Lua
-
-`xui.list_directory(path)` lists one directory level and returns entries
-with `name`, `directory`, `hidden` and `link` fields. Windows paths and
-names use UTF-8. On POSIX, strings hold native path bytes. On error, the
-call returns nil and a message.
-
-The optional `xlua/xui_directory.lua` module sorts these entries with
-directories first and prepares tree data. Supply a parent path to add
-a `..` row. The fourth argument can convert file names to display text.
-The application decides where navigation is allowed and when to refresh.
-
-```lua
-local browser = require("xui_directory")
-local rows, paths, folders = browser.rows(path, assert(xui.list_directory(path)), parent)
-assert(tree:refresh_nodes(rows))
-assert(tree:set_folder_icons(folders))
--- Use paths[event.node_id].directory or .file when a row is selected.
-```
-
 ### Native popup menus
 
 A secondary click on the xui canvas queues

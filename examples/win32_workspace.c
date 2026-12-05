@@ -1,5 +1,6 @@
 #include "win32_workspace.h"
 #include "utils.h"
+#include "workspace_directory.h"
 #include "win32.h"
 
 #include <stdlib.h>
@@ -204,7 +205,7 @@ static void remember_expanded(xui_win32_workspace *workspace, const wchar_t *rel
 
 static int compare_entries(const void *a, const void *b)
 {
-    const xui_directory_entry *left = a, *right = b;
+    const workspace_directory_entry *left = a, *right = b;
     if (left->directory != right->directory) return left->directory ? -1 : 1;
     int order = CompareStringOrdinal(left->name, -1, right->name, -1, TRUE);
     if (order == CSTR_LESS_THAN) return -1;
@@ -213,7 +214,7 @@ static int compare_entries(const void *a, const void *b)
 }
 
 static bool add_entry(xui_win32_workspace *workspace, HTREEITEM parent, const wchar_t *relative,
-    const xui_directory_entry *entry)
+    const workspace_directory_entry *entry)
 {
     if (workspace->count == workspace->capacity) {
         if (workspace->capacity > SIZE_MAX / sizeof(*workspace->entries) / 2) return false;
@@ -249,8 +250,8 @@ static bool add_children(xui_win32_workspace *workspace, HTREEITEM parent, const
         workspace->allocation_failed = true;
         return false;
     }
-    xui_directory listing = {0};
-    int error = xui_list_directory(path, &listing);
+    workspace_directory listing = {0};
+    int error = workspace_list_directory(path, &listing);
     free(path);
     if (error) return false;
     if (listing.count > 1) qsort(listing.entries, listing.count, sizeof(*listing.entries), compare_entries);
@@ -259,7 +260,7 @@ static bool add_children(xui_win32_workspace *workspace, HTREEITEM parent, const
         workspace->allocation_failed = true;
         break;
     }
-    xui_free_directory(&listing);
+    workspace_free_directory(&listing);
     return true;
 }
 
