@@ -1328,6 +1328,21 @@ bool xui_win32_set_frame_colors(HWND window, const xui_color *caption, const xui
     return SUCCEEDED(caption_result) && SUCCEEDED(text_result) && SUCCEEDED(border_result);
 }
 
+static LRESULT CALLBACK form_preview_edit(HWND edit, UINT code, WPARAM wparam, LPARAM lparam,
+    UINT_PTR id, DWORD_PTR data)
+{
+    const xui_win32_form *form = (const xui_win32_form *)data;
+    if (code == WM_GETDLGCODE && lparam && ((const MSG *)lparam)->wParam == VK_RETURN)
+        return DefSubclassProc(edit, code, wparam, lparam) | DLGC_WANTMESSAGE;
+    if (code == WM_KEYDOWN && wparam == VK_RETURN) {
+        form->preview(form->context, GetParent(edit), false);
+        return 0;
+    }
+    if (code == WM_CHAR && wparam == L'\r') return 0;
+    if (code == WM_NCDESTROY) RemoveWindowSubclass(edit, form_preview_edit, id);
+    return DefSubclassProc(edit, code, wparam, lparam);
+}
+
 static INT_PTR form_initialize(HWND window, form_window *state)
 {
     const xui_win32_form *form = state->form;
@@ -1368,12 +1383,22 @@ static INT_PTR form_initialize(HWND window, form_window *state)
         if (!locked) read_only = false;
         const xui_win32_edit_spec spec = {field->label, value, NULL, WS_VISIBLE | field->style,
             100u + (UINT)i, locked ? 0u : 16384u, &style->edit_frame};
-        const RECT bounds = {MulDiv(136 + extra_width, dpi, 96), MulDiv(y, dpi, 96), MulDiv(484 + extra_width, dpi, 96),
+        const int edit_right = (field->swatch ? 382 : 484) + extra_width;
+        const RECT bounds = {MulDiv(136 + extra_width, dpi, 96), MulDiv(y, dpi, 96), MulDiv(edit_right, dpi, 96),
             MulDiv(y + field->height, dpi, 96)};
         field->control = xui_win32_edit_create(window, instance, bounds, &spec);
         free(multiline);
         if (!field->control) return form_fail(window);
         SendMessageW(field->control, WM_SETFONT, (WPARAM)font, FALSE);
+        if (form->preview && form->preview_on_enter && !locked && !(field->style & ES_MULTILINE) &&
+                !SetWindowSubclass(field->control, form_preview_edit, 0, (DWORD_PTR)form))
+            return form_fail(window);
+        if (field->swatch) {
+            field->swatch_control = form_add_control(window, instance, font, dpi, L"STATIC", L"", SS_OWNERDRAW,
+                0, edit_right + 10, y + 3, 92, field->height - 6);
+            if (!field->swatch_control) return form_fail(window);
+            SetWindowLongPtrW(field->swatch_control, GWLP_USERDATA, (LONG_PTR)field->swatch);
+        }
         y += field->height + 8;
     }
     const DWORD button = WS_TABSTOP | BS_OWNERDRAW;
@@ -1419,7 +1444,8 @@ static INT_PTR form_command(HWND window, const form_window *state, WPARAM wparam
 {
     if (!state->ready) return FALSE;
     const xui_win32_form *form = state->form;
-    if ((HIWORD(wparam) == EN_CHANGE || (HIWORD(wparam) == CBN_SELCHANGE && LOWORD(wparam) >= 100))
+    if (((HIWORD(wparam) == EN_CHANGE && !form->preview_on_enter) ||
+            (HIWORD(wparam) == CBN_SELCHANGE && LOWORD(wparam) >= 100))
         && form->preview) {
         form->preview(form->context, window, false);
         return TRUE;
@@ -1464,7 +1490,16 @@ static INT_PTR CALLBACK form_message(HWND window, UINT code, WPARAM wparam, LPAR
         SetTextColor(dc, xui_win32_color(state->style->text));
         return (INT_PTR)state->brush;
     }
-    if (code == WM_DRAWITEM) return form_paint_button(window, state->style, (const DRAWITEMSTRUCT *)lparam);
+    if (code == WM_DRAWITEM) {
+        const DRAWITEMSTRUCT *item = (const DRAWITEMSTRUCT *)lparam;
+        if (item->CtlType == ODT_STATIC) {
+            const xui_color *swatch = (const xui_color *)GetWindowLongPtrW(item->hwndItem, GWLP_USERDATA);
+            if (!swatch) return FALSE;
+            xui_win32_paint_rect(item->hDC, item->rcItem, *swatch, state->style->outline);
+            return TRUE;
+        }
+        return form_paint_button(window, state->style, item);
+    }
     if (code == WM_COMMAND) return form_command(window, state, wparam);
     return FALSE;
 }
@@ -1477,10 +1512,12 @@ INT_PTR xui_win32_form_show(HWND parent, const xui_win32_form *form, const xui_w
     for (size_t i = 0; i < form->field_count; ++i) {
         xui_win32_form_field *field = &form->fields[i];
         field->control = NULL;
+        field->swatch_control = NULL;
         field->result = NULL;
         if (!field->label || !*field->label || field->height <= 0 || field->height > SHRT_MAX - height - 8)
             valid = false;
         else height += field->height + 8;
+        if (field->swatch && (field->options || field->height <= 6)) valid = false;
         if (field->options) {
             if (!field->option_count || field->height <= 6) valid = false;
             for (size_t j = 0; j < field->option_count; ++j)
@@ -1508,6 +1545,7 @@ INT_PTR xui_win32_form_show(HWND parent, const xui_win32_form *form, const xui_w
     if (previous) SetThreadDpiAwarenessContext(previous);
     for (size_t i = 0; i < form->field_count; ++i) {
         form->fields[i].control = NULL;
+        form->fields[i].swatch_control = NULL;
         if (result != IDOK) {
             free(form->fields[i].result);
             form->fields[i].result = NULL;

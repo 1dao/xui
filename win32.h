@@ -218,6 +218,8 @@ typedef struct {
     wchar_t *result; /* Caller frees when set. */
     const xui_win32_form_option *options; /* When supplied, use a drop-down list. */
     size_t option_count;
+    const xui_color *swatch; /* Optional color drawn beside a text field. */
+    HWND swatch_control; /* Borrowed during callbacks, cleared on return. */
 } xui_win32_form_field;
 
 /* Read an editable field during a form callback. Free the returned value. */
@@ -235,6 +237,7 @@ typedef struct {
     xui_win32_form_preview_fn preview;
     void *context;
     bool show_cancel; /* Also show Cancel on forms with no editable fields. */
+    bool preview_on_enter; /* Preview single-line edits on Enter instead of on change. */
 } xui_win32_form;
 
 /* Fields and labels stay valid throughout the modal call. Result pointers are
