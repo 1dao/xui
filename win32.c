@@ -5,6 +5,7 @@
 
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <oleacc.h>
 #include <shobjidl.h>
 #include <windowsx.h>
 
@@ -478,6 +479,37 @@ static void paint_combo_field(HWND combo, HDC dc, const wchar_t *label, xui_win3
     xui_win32_paint_control_text(dc, combo, bounds, label ? label : L"", -1, text, DT_LEFT);
 }
 
+static void paint_combo_scrollbar(HWND list, HDC dc, UINT dpi, xui_win32_combo_style style)
+{
+    SCROLLBARINFO scrollbar = {.cbSize = sizeof(scrollbar)};
+    RECT window;
+    if (!GetScrollBarInfo(list, OBJID_VSCROLL, &scrollbar) ||
+        (scrollbar.rgstate[0] & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN)) ||
+        !GetWindowRect(list, &window)) return;
+
+    RECT track = scrollbar.rcScrollBar;
+    OffsetRect(&track, -window.left, -window.top);
+    if (IsRectEmpty(&track)) return;
+    // The system still handles all hit testing and scrolling for this strip.
+    xui_win32_paint_rect(dc, track, style.background, style.background);
+    const int center = (track.left + track.right) / 2;
+    const int half = smaller((track.right - track.left) / 2, larger(1, MulDiv(2, dpi, 96)));
+    const xui_color ink = style.disabled_text;
+    RECT thumb = {center - half, track.top + scrollbar.xyThumbTop, center + half + 1,
+        track.top + scrollbar.xyThumbBottom};
+    if (IntersectRect(&thumb, &thumb, &track)) {
+        const xui_color fill = (scrollbar.rgstate[3] & STATE_SYSTEM_PRESSED) ? style.text : ink;
+        xui_win32_paint_rounded_rect(dc, thumb, thumb.right - thumb.left, fill, fill);
+    }
+    const int button = scrollbar.dxyLineButton;
+    if (button > 2 * half && 2 * button < track.bottom - track.top) {
+        if (!(scrollbar.rgstate[1] & STATE_SYSTEM_UNAVAILABLE))
+            xui_win32_paint_chevron(dc, (POINT){center, track.top + button / 2}, half, true, ink);
+        if (!(scrollbar.rgstate[5] & STATE_SYSTEM_UNAVAILABLE))
+            xui_win32_paint_chevron(dc, (POINT){center, track.bottom - button / 2}, half, false, ink);
+    }
+}
+
 static LRESULT CALLBACK combo_list_proc(HWND list, UINT message, WPARAM wparam, LPARAM lparam,
                                          UINT_PTR id, DWORD_PTR context)
 {
@@ -504,8 +536,21 @@ static LRESULT CALLBACK combo_list_proc(HWND list, UINT message, WPARAM wparam, 
         if (position->flags & SWP_SHOWWINDOW) _xui_win32_round_popup(list, dpi, style.radius);
         else if (position->flags & SWP_HIDEWINDOW) SetWindowRgn(list, NULL, FALSE);
     }
-    _xui_win32_repaint_popup_outline(list, message, wparam, lparam, dpi,
-        (xui_win32_popup_style){style.radius, style.background, style.outline});
+    const xui_win32_popup_style frame = {style.radius, style.background, style.outline};
+    if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
+        paint_combo_scrollbar(list, (HDC)wparam, dpi, style);
+        paint_popup_outline(list, (HDC)wparam, dpi, frame);
+    } else if ((message == WM_PAINT || message == WM_NCPAINT || message == WM_VSCROLL ||
+        message == WM_MOUSEWHEEL || message == LB_SETTOPINDEX || message == WM_NCLBUTTONDOWN ||
+        message == WM_NCMOUSEMOVE || message == WM_NCMOUSELEAVE) &&
+        IsWindowVisible(list)) {
+        HDC dc = GetWindowDC(list);
+        if (dc) {
+            paint_combo_scrollbar(list, dc, dpi, style);
+            paint_popup_outline(list, dc, dpi, frame);
+            ReleaseDC(list, dc);
+        }
+    }
     return result;
 }
 
@@ -656,6 +701,18 @@ static void paint_popup_menu_item(const popup_menu *menu, const DRAWITEMSTRUCT *
     const xui_win32_popup_menu_style style = menu->style;
     const xui_color background = style.frame.background;
     xui_win32_paint_rect(draw->hDC, draw->rcItem, background, background);
+    if (!item->label) {
+        RECT line = draw->rcItem;
+        const int inset = MulDiv(9, menu->dpi, 96);
+        line.left += inset;
+        line.right -= inset;
+        line.top = (line.top + line.bottom) / 2;
+        line.bottom = line.top + larger(1, MulDiv(1, menu->dpi, 96));
+        xui_win32_paint_rect(draw->hDC, line, style.frame.outline, style.frame.outline);
+        if (previous) SelectObject(draw->hDC, previous);
+        if (saved) RestoreDC(draw->hDC, saved);
+        return;
+    }
     if (!item->disabled && (draw->itemState & (ODS_SELECTED | ODS_CHECKED))) {
         RECT highlight = draw->rcItem;
         InflateRect(&highlight, -MulDiv(4, menu->dpi, 96), -MulDiv(2, menu->dpi, 96));
@@ -684,6 +741,7 @@ static void paint_popup_menu_item(const popup_menu *menu, const DRAWITEMSTRUCT *
 
 static SIZE popup_item_size(HWND owner, const popup_menu *menu, const xui_win32_popup_menu_item *item)
 {
+    if (!item->label) return (SIZE){0, MulDiv(8, menu->dpi, 96)};
     SIZE text = {0};
     HDC dc = GetDC(owner);
     if (dc) {
@@ -755,18 +813,15 @@ bool _xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT
     info.hbrBack = background;
     if (!SetMenuInfo(handle, &info)) goto done;
     for (size_t i = 0; i < count; ++i) {
-        if (!items[i].label) {
-            if (!AppendMenuW(handle, MF_SEPARATOR, 0, NULL)) goto done;
-            continue;
-        }
-        if (!items[i].command) goto done;
+        const bool separator = items[i].label == NULL;
+        if (!separator && !items[i].command) goto done;
         MENUITEMINFOW entry = {0};
         entry.cbSize = sizeof(entry);
         entry.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING | MIIM_STATE;
-        entry.fType = MFT_OWNERDRAW;
-        entry.wID = items[i].command;
+        entry.fType = separator ? MFT_OWNERDRAW | MFT_SEPARATOR : MFT_OWNERDRAW;
+        entry.wID = separator ? 0 : items[i].command;
         entry.fState = items[i].checked ? MFS_CHECKED : MFS_UNCHECKED;
-        if (items[i].disabled) entry.fState |= MFS_DISABLED;
+        if (separator || items[i].disabled) entry.fState |= MFS_DISABLED;
         entry.dwItemData = (ULONG_PTR)&items[i];
         entry.dwTypeData = (wchar_t*)items[i].label;
         if (!InsertMenuItemW(handle, (UINT)i, TRUE, &entry)) goto done;
@@ -790,7 +845,7 @@ bool _xui_win32_popup_menu_show(HWND owner, HWND font_source, POINT anchor, UINT
         }
         int height = MulDiv(8, menu.dpi, 96);
         for (size_t i = 0; i < count; ++i)
-            height += items[i].label ? popup_item_size(owner, &menu, &items[i]).cy : MulDiv(8, menu.dpi, 96);
+            height += popup_item_size(owner, &menu, &items[i]).cy;
         if (height > client.bottom - anchor.y && height <= field_top->y - client.top) {
             anchor.y = field_top->y;
             flags |= TPM_BOTTOMALIGN;
