@@ -846,6 +846,7 @@ typedef struct {
     char *data;
     size_t len;
     size_t capacity;
+    bool pretty;
 } json_output;
 
 static bool json_output_append(json_output *out, const char *data, size_t len)
@@ -927,6 +928,16 @@ static bool json_write_number(json_output *out, const json_val *value)
                            (size_t)(text + len - suffix - decimal_len));
 }
 
+static bool json_write_indent(json_output *out, unsigned depth)
+{
+    if (!out->pretty) return true;
+    if (!json_output_append(out, "\n", 1)) return false;
+    for (unsigned i = 0; i < depth; ++i) {
+        if (!json_output_append(out, "  ", 2)) return false;
+    }
+    return true;
+}
+
 static bool json_write_value(json_output *out, const json_val *value, unsigned depth)
 {
     if (!value) return false;
@@ -943,9 +954,10 @@ static bool json_write_value(json_output *out, const json_val *value, unsigned d
                 !json_output_append(out, "[", 1)) return false;
             for (size_t i = 0; i < count; ++i) {
                 if ((i && !json_output_append(out, ",", 1)) ||
+                    !json_write_indent(out, depth + 1) ||
                     !json_write_value(out, &items[i], depth + 1)) return false;
             }
-            return json_output_append(out, "]", 1);
+            return (!count || json_write_indent(out, depth)) && json_output_append(out, "]", 1);
         }
         case JSON_OBJECT: {
             const json_member *members = value->as.object.members;
@@ -956,24 +968,36 @@ static bool json_write_value(json_output *out, const json_val *value, unsigned d
                 const json_val *key = members[i].key;
                 if (!key || key->type != JSON_STRING ||
                     (i && !json_output_append(out, ",", 1)) ||
+                    !json_write_indent(out, depth + 1) ||
                     !json_write_string(out, key) ||
-                    !json_output_append(out, ":", 1) ||
+                    !json_output_append(out, ": ", out->pretty ? 2 : 1) ||
                     !json_write_value(out, members[i].value, depth + 1)) return false;
             }
-            return json_output_append(out, "}", 1);
+            return (!count || json_write_indent(out, depth)) && json_output_append(out, "}", 1);
         }
         default: return false;
     }
 }
 
-char *json_write(const json_val *value, size_t *len)
+static char *json_write_output(const json_val *value, size_t *len, bool pretty)
 {
-    json_output out = {0};
+    json_output out = {.pretty = pretty};
     if (len) *len = 0;
-    if (!json_write_value(&out, value, 0) || !json_output_append(&out, "", 1)) {
+    if (!json_write_value(&out, value, 0) || !json_write_indent(&out, 0) ||
+        !json_output_append(&out, "", 1)) {
         free(out.data);
         return NULL;
     }
     if (len) *len = out.len - 1;
     return out.data;
+}
+
+char *json_write(const json_val *value, size_t *len)
+{
+    return json_write_output(value, len, false);
+}
+
+char *json_write_pretty(const json_val *value, size_t *len)
+{
+    return json_write_output(value, len, true);
 }

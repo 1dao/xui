@@ -695,6 +695,9 @@ static void test_json_write(void)
     text = json_write(&settings, NULL);
     CHECK(text && !strcmp(text, "{\"background\":\"#46A0FF\"}"));
     free(text);
+    text = json_write_pretty(&settings, &len);
+    CHECK(text && len == strlen(text) && !strcmp(text, "{\n  \"background\": \"#46A0FF\"\n}\n"));
+    free(text);
 
     char large[300];
     memset(large, 'x', sizeof(large));
@@ -734,6 +737,25 @@ static void test_layout_number_locale(void)
         free(text);
     }
     CHECK(setlocale(LC_NUMERIC, "C"));
+}
+
+static void test_layout_metadata(void)
+{
+    const char good[] = "{\"type\":\"panel\",\"id\":\"page\",\"metadata\":{\"codua_palettes\":{}}}";
+    const char *invalid[] = {
+        "{\"type\":\"panel\",\"id\":\"page\",\"metadata\":false}",
+        "{\"type\":\"panel\",\"id\":\"page\",\"metadata\":{},\"metadata\":{}}",
+        "{\"type\":\"panel\",\"id\":\"page\",\"children\":[{\"type\":\"panel\",\"id\":\"child\",\"metadata\":{}}]}",
+    };
+    xui_ui *ui = xui_create((xui_color){0});
+    CHECK(ui);
+    xui_layout *layout = xui_layout_load(ui, XUI_ROOT, good, sizeof(good) - 1, NULL);
+    CHECK(layout && xui_layout_find(layout, "page"));
+    xui_layout_free(layout);
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
+        CHECK(!xui_layout_load(ui, XUI_ROOT, invalid[i], strlen(invalid[i]), NULL));
+    }
+    xui_destroy(ui);
 }
 
 static void test_layout_events(void)
@@ -1260,6 +1282,7 @@ int main(void)
     test_scroll_panels();
     test_json_write();
     test_layout_number_locale();
+    test_layout_metadata();
     test_layout_events();
     test_bold_label();
     test_native_control_layout();

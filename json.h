@@ -95,6 +95,8 @@ json_doc *json_read(const char *dat, size_t len, json_read_err *err);
 /* Serialize a value to compact UTF-8 JSON. The caller frees the result with free().
  * len, if supplied, excludes the trailing NUL and is zero on failure. */
 char *json_write(const json_val *value, size_t *len);
+/* Like json_write(), with two-space indentation and a final newline. */
+char *json_write_pretty(const json_val *value, size_t *len);
 void json_doc_free(json_doc *doc);
 json_val *json_doc_get_root(json_doc *doc);
 

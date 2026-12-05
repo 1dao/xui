@@ -56,6 +56,8 @@ including rows without children. Pass an empty table to clear those icons.
   to 1 MiB, 4,096 widgets and 64 levels of widgets. IDs may use up to 128
   UTF-8 bytes. The optional library uses a small built-in JSON reader
   (`json.c`) instead of a vendored JSON library.
+- The root widget may include a `metadata` object. The host can use it
+  to store application settings alongside the layout.
 
 The Windows chat example loads `chat.layout.json` beside
 `xui_demo.exe`. Both build entry points copy it from

@@ -89,13 +89,20 @@ static bool read_color(json_val *value, xui_color *out)
     return true;
 }
 
-static bool collect_properties(json_val *node, json_val **values, xui_layout_error *error)
+static bool collect_properties(json_val *node, json_val **values, bool root, xui_layout_error *error)
 {
     if (!json_is_obj(node)) return fail(error, NULL, "expected a widget object");
     const char *id = string_value(json_obj_get(node, "id"));
     json_obj_iter iterator = json_obj_iter_with(node);
     json_val *key;
+    bool has_metadata = false;
     while ((key = json_obj_iter_next(&iterator))) {
+        if (root && json_equals_str(key, "metadata")) {
+            if (has_metadata || !json_is_obj(json_obj_iter_get_val(key)))
+                return fail(error, id, "expected a single root metadata object");
+            has_metadata = true;
+            continue;
+        }
         size_t index = 0;
         while (index < PROPERTY_COUNT && !json_equals_str(key, property_names[index])) ++index;
         if (index == PROPERTY_COUNT) return fail(error, id, "unknown widget property");
@@ -316,7 +323,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, js
         return fail(error, NULL, "layout exceeds widget count or nesting limit");
 
     json_val *values[PROPERTY_COUNT] = {0};
-    if (!collect_properties(node, values, error)) return false;
+    if (!collect_properties(node, values, depth == 0, error)) return false;
     const char *name = string_value(values[ID]);
     if (!name || !*name || strlen(name) > MAX_ID_BYTES)
         return fail(error, NULL, "widget id must have 1 to 128 UTF-8 bytes");
