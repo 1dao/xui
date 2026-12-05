@@ -87,7 +87,8 @@ typedef struct {
 } xui_text_geometry;
 
 typedef enum {
-    XUI_TEXT_PARAGRAPH, XUI_TEXT_HEADING, XUI_TEXT_LIST, XUI_TEXT_QUOTE, XUI_TEXT_RULE, XUI_TEXT_CODE
+    XUI_TEXT_PARAGRAPH, XUI_TEXT_HEADING, XUI_TEXT_LIST, XUI_TEXT_QUOTE, XUI_TEXT_RULE, XUI_TEXT_CODE,
+    XUI_TEXT_COPY_ACTION /* Empty-label tree row that activates through the select callback. */
 } xui_text_block_kind;
 
 /* Half-open UTF-8 byte range in the displayed text. */

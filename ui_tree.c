@@ -147,7 +147,8 @@ bool xui_tree_set_folder_icons(xui_ui *ui, xui_widget_id id, const char *const *
 
 static bool copy_text_style(xui_text_style *target, const xui_text_style *style, const char *label)
 {
-    if (style->kind < XUI_TEXT_PARAGRAPH || style->kind > XUI_TEXT_CODE || style->heading > 6 ||
+    if (style->kind < XUI_TEXT_PARAGRAPH || style->kind > XUI_TEXT_COPY_ACTION || style->heading > 6 ||
+        (style->kind == XUI_TEXT_COPY_ACTION && (*label || style->table_columns || style->image)) ||
         ((style->kind == XUI_TEXT_HEADING) != (style->heading != 0)) ||
         (style->bubble && style->kind != XUI_TEXT_PARAGRAPH)) return false;
     target->kind = style->kind;
@@ -772,6 +773,33 @@ static xui_rect tree_text_bounds(xui_rect bounds, const xui_tree_style *style, c
 
 typedef struct { const xui_renderer *renderer; xui_rect clip; xui_color color; } text_highlight;
 
+static xui_color text_selection_color(const xui_tree_style *style)
+{
+    const xui_color ink = style->text;
+    return 299 * ink.r + 587 * ink.g + 114 * ink.b < 128000
+        ? (xui_color){168, 208, 252, 255} : (xui_color){45, 85, 133, 255};
+}
+
+static xui_rect copy_button_bounds(xui_rect text)
+{
+    return (xui_rect){text.x, text.y, fminf(text.width, 28), text.height};
+}
+
+static void draw_copy_button(const xui_renderer *renderer, xui_rect bounds, xui_color ink,
+                             xui_color hover, bool hovered)
+{
+    if (bounds.width < 18) return;
+    if (hovered) _xui_fill_widget(renderer, bounds, 5, hover);
+    const float x = bounds.x + (bounds.width - 14) / 2;
+    const float y = bounds.y + (bounds.height - 14) / 2;
+    void *context = renderer->context;
+    renderer->fill_rectangle(context, (xui_rect){x + 4, y, 9, 1}, ink);
+    renderer->fill_rectangle(context, (xui_rect){x + 4, y, 1, 3}, ink);
+    renderer->fill_rectangle(context, (xui_rect){x + 12, y, 1, 11}, ink);
+    renderer->fill_rectangle(context, (xui_rect){x + 9, y + 10, 4, 1}, ink);
+    _xui_draw_focus(renderer, (xui_rect){x, y + 3, 10, 11}, ink);
+}
+
 static void highlight_text(void *context, xui_rect bounds)
 {
     const text_highlight *highlight = context;
@@ -798,7 +826,7 @@ static void draw_table_row(const widget *value, const xui_renderer *renderer, co
         if (start < offset + length && end > offset) {
             const size_t first = start > offset ? start - offset : 0;
             const size_t last = end - offset < length ? end - offset : length;
-            text_highlight highlight = {renderer, bounds, style->selected};
+            text_highlight highlight = {renderer, bounds, text_selection_color(style)};
             if (layout->styled.range) {
                 layout->styled.range(layout->geometry.context, label, style->text_size, bounds,
                     first, last, highlight_text, &highlight, &cell);
@@ -854,6 +882,12 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
         const size_t index = tree->visible[row];
         const tree_node *node = &tree->nodes[index];
         const bool bubble = is_bubble(value, node);
+        if (node->style.kind == XUI_TEXT_COPY_ACTION) {
+            const xui_rect text = tree_text_bounds(bounds, style, node, top, height, false);
+            draw_copy_button(renderer, copy_button_bounds(text), style->text, style->hover,
+                id == ui->hovered.widget && index == ui->hovered.node);
+            continue;
+        }
         const xui_rect row_bounds = rounded_rows
             ? (xui_rect){bounds.x, top + 1, bounds.width - XUI_SCROLLBAR_GUTTER, fmaxf(0, height - 2)}
             : (xui_rect){bounds.x, top, bounds.width - XUI_SCROLLBAR_GUTTER, height};
@@ -933,7 +967,7 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
             if (has_text && index >= selected_start.row && index <= selected_end.row) {
                 const size_t start = index == selected_start.row ? selected_start.offset : 0;
                 const size_t end = index == selected_end.row ? selected_end.offset : strlen(node->label);
-                text_highlight highlight = {renderer, text_bounds, style->selected};
+                text_highlight highlight = {renderer, text_bounds, text_selection_color(style)};
                 if (end > start) {
                     if (styled->range) {
                         styled->range(geometry->context, node->label, size, text_bounds, start, end,
@@ -995,6 +1029,17 @@ hit _xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
     if (row < tree->visible_count && position.x < right) {
         result.node = tree->visible[row];
         const tree_node *node = &tree->nodes[result.node];
+        if (node->style.kind == XUI_TEXT_COPY_ACTION) {
+            const float top = tree_row_top(tree, style->row_height, row);
+            const float height = tree_row_top(tree, style->row_height, row + 1) - top;
+            const xui_rect text = tree_text_bounds(bounds, style, node, bounds.y + top - scroll, height, false);
+            const xui_rect button = copy_button_bounds(text);
+            if (value->select && button.width >= 18 && position.x >= button.x &&
+                position.x < button.x + button.width && position.y >= button.y &&
+                position.y < button.y + button.height) result.text = false;
+            else result.node = NONE;
+            return result;
+        }
         if (node->style.image && value->select) {
             const float top = tree_row_top(tree, style->row_height, row);
             const float height = tree_row_top(tree, style->row_height, row + 1) - top;

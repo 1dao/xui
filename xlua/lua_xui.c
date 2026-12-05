@@ -507,7 +507,7 @@ static void read_rich_colors(lua_State *L, xui_text_style *style, int keep, int 
 static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Integer key, int arg,
     xui_window *window, int images, lua_Integer row_index)
 {
-    static const char *const kinds[] = {"paragraph", "heading", "list", "quote", "rule", "code", NULL};
+    static const char *const kinds[] = {"paragraph", "heading", "list", "quote", "rule", "code", "copy_action", NULL};
     *style = (xui_text_style){0};
     const int row = lua_gettop(L);
 #ifdef _WIN32

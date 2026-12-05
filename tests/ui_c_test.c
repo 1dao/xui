@@ -422,7 +422,7 @@ static void test_scrollbar(void)
 
 typedef struct {
     unsigned ranges;
-    bool focus_top, focus_corner, focus_interior;
+    bool focus_top, focus_corner, focus_interior, selection_fill;
 } text_probe;
 
 static bool hit_utf8(void *context, const char *text, float size, xui_rect bounds, xui_point point, size_t *offset)
@@ -459,8 +459,9 @@ static bool covers(xui_rect rect, float x, float y)
 
 static void selection_fill(void *context, xui_rect rect, xui_color color)
 {
-    if (color.r != 233 || color.g != 13 || color.b != 111) return;
     text_probe *probe = context;
+    if (color.r == 45 && color.g == 85 && color.b == 133) probe->selection_fill = true;
+    if (color.r != 233 || color.g != 13 || color.b != 111) return;
     probe->focus_top |= covers(rect, 25, 4.5f);
     probe->focus_corner |= covers(rect, 4.5f, 4.5f);
     probe->focus_interior |= covers(rect, 25, 20);
@@ -505,7 +506,7 @@ static void test_text_selection(void)
     CHECK(selection && strcmp(selection, expected) == 0);
     const xui_renderer renderer = {&probe, selection_clip, selection_fill, selection_text, NULL, NULL, NULL};
     xui_draw(ui, &renderer);
-    CHECK(probe.ranges == 3 && probe.focus_top && !probe.focus_corner && !probe.focus_interior);
+    CHECK(probe.ranges == 3 && probe.selection_fill && probe.focus_top && !probe.focus_corner && !probe.focus_interior);
 
     rows[2].label = "next update";
     CHECK(xui_set_tree_nodes(ui, tree, rows, 4, true));
@@ -517,6 +518,26 @@ static void test_text_selection(void)
     CHECK(strcmp(selection, expected) == 0);
     free(selection);
     CHECK(xui_tree_read_selection(ui, tree, &selection) && !selection);
+    xui_destroy(ui);
+}
+
+static void test_copy_action(void)
+{
+    xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
+    CHECK(ui);
+    xui_resize(ui, 180, 90);
+    const xui_tree_node rows[] = {{"answer", "Text", 0, false}, {"copy", "", 0, false}};
+    const xui_text_style styles[] = {{0}, {.kind = XUI_TEXT_COPY_ACTION}};
+    scroll_probe clicks = {0};
+    const xui_widget_id tree = xui_add_tree(ui, XUI_ROOT, (xui_rect){0, 0, 180, 90}, rows, 2,
+        select_scroll_row, &clicks, NULL);
+    text_probe probe = {0};
+    const xui_text_geometry geometry = {&probe, hit_utf8, range_utf8};
+    CHECK(tree != XUI_INVALID_WIDGET && xui_tree_set_text_geometry(ui, tree, &geometry));
+    CHECK(xui_set_tree_styled_nodes(ui, tree, rows, 2, styles, false, false));
+    CHECK(click_primary(ui, (xui_point){75, 40}) && clicks.selections == 0);
+    CHECK(click_primary(ui, (xui_point){35, 40}) && clicks.selections == 1 && clicks.id == 'c');
+    CHECK(click_primary(ui, (xui_point){35, 40}) && clicks.selections == 2);
     xui_destroy(ui);
 }
 
@@ -1141,6 +1162,7 @@ int main(void)
     test_splitter();
     test_scrollbar();
     test_text_selection();
+    test_copy_action();
     test_folder_row();
     test_resource_layout();
     test_flow_layout();
