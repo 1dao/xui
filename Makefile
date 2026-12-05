@@ -85,7 +85,7 @@ ifeq ($(OS),Windows_NT)
     WINDOW_SHARED := $(BIN_DIR)/xui_window$(SUFFIX).dll
     WINDOW_IMPORT := $(BIN_DIR)/libxui_window_import$(SUFFIX).a
     WINDOW_EXAMPLE := $(BIN_DIR)/xui_window_example$(SUFFIX).exe
-    WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_host_win32.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(WIN32_OBJECTS) $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o
+    WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_host_win32.o $(OBJ_DIR)/image_win32.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(WIN32_OBJECTS) $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o
     DLL_WIN32_RESOURCE := $(OBJ_DIR)/dll_manifest.o
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(WIN32_OBJECTS)
     OBJECTS += $(OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(DLL_WIN32_RESOURCE) $(EMBED_MARKDOWN)
@@ -203,6 +203,9 @@ $(EMBED_MARKDOWN): xlua/lua_xui_markdown.c Makefile | $(LUA_OBJ_DIR)
 $(OBJ_DIR)/xui_host_win32.o: xui_host_win32.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
+$(OBJ_DIR)/image_win32.o: image_win32.c Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
+
 $(OBJ_DIR)/lua_chat.o: examples/lua_chat.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
 
@@ -210,12 +213,12 @@ $(EMBED_LIB): $(OBJ_DIR)/lua_chat.o $(DEMO_WIN32_OBJECTS) $(CHAT_OBJECTS) $(WORK
 	$(call remove_files,$@)
 	$(AR) rcs $@ $(filter %.o,$^)
 
-WINDOW_LIBS := $(WINDOWS_LIBS) -lcomctl32 -ldwmapi -lole32 -luuid
+WINDOW_LIBS := $(WINDOWS_LIBS) -lcomctl32 -ldwmapi -lole32 -luuid -lwindowscodecs
 
 $(LUA_MODULE): $(LUA_OBJECTS) $(DLL_WIN32_RESOURCE) $(WINDOW_LIB) $(LUA_IMPORT_LIB)
 	$(if $(LUA_IMPORT_LIB),,$(error Set LUA_IMPORT_LIB to the import library for the selected Lua runtime))
 	$(call mkdir_if_needed,$(@D))
-	$(CC) $(LDFLAGS) -shared -static -o $@ $^ $(WINDOW_LIBS) -lwindowscodecs $(LDLIBS)
+	$(CC) $(LDFLAGS) -shared -static -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
 
 $(WINDOW_SHARED): xui_window.def $(DLL_WIN32_RESOURCE) $(WINDOW_LIB) Makefile
 	$(CC) $(LDFLAGS) -shared -static -o $@ $(filter-out Makefile,$^) -Wl,--exclude-all-symbols,--out-implib,$(WINDOW_IMPORT) $(WINDOW_LIBS) $(LDLIBS)
@@ -299,7 +302,7 @@ $(LUA_MODULE): $(LUA_OBJECTS) $(WINDOW_LIB) $(LUA_IMPORT_LIB)
 	$(CC) $(LDFLAGS) -bundle -undefined dynamic_lookup -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
 
 $(WINDOW_EXPORTS): xui_window.def | $(OBJ_DIR)
-	awk '/^ *xui_window_/ { print "_" $$1 }' $< > $@
+	awk '/^ *xui_window_/ && !/^ *xui_window_win32_/ { print "_" $$1 }' $< > $@
 
 $(WINDOW_SHARED): $(WINDOW_OBJECTS) $(WINDOW_EXPORTS) Makefile | $(BIN_DIR)
 	$(CC) $(LDFLAGS) -dynamiclib -Wl,-exported_symbols_list,$(WINDOW_EXPORTS) -o $@ $(WINDOW_OBJECTS) $(WINDOW_LIBS) $(LDLIBS)

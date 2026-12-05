@@ -231,6 +231,26 @@ The [Python ctypes example](tests/window_ctypes_test.py) shows the structure
 declarations and demonstrates layout loading, native edits, rich tree rows,
 and queued events. Run it on Windows with the path to either built DLL.
 
+#### Windows image APIs
+
+[`image_win32.h`](image_win32.h) exposes the image APIs used by both the
+shared window library and the Lua module.
+
+- `xui_win32_read_image_file()` reads PNG or JPEG bytes and reports the
+  MIME type. `xui_win32_decode_image()` produces premultiplied RGBA8
+  pixels; pass a maximum side for a scaled preview or zero for the
+  original size. Release outputs with the matching image free functions.
+- `xui_window_win32_create_texture()` uploads those pixels into the
+  window's renderer. The texture can be used with an image widget or a
+  rich tree row. Clear or replace all uses before releasing it with
+  `xui_d3d11_destroy_texture()`.
+- `xui_window_win32_enable_image_paste()` opts an attached editor into
+  image paste. Poll `xui_window_win32_take_image_paste()` on the window's
+  UI thread after stepping the event loop. Successful calls transfer an
+  owned PNG buffer to the caller.
+
+See the [Python ctypes image example](tests/window_image_ctypes_test.py).
+
 ## Using xui from Lua on Windows and macOS
 
 The Lua binding in `xlua/` links the same C window library.

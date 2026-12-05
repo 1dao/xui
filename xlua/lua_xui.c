@@ -21,12 +21,9 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
-#define COBJMACROS
 #include "d3d11_renderer.h"
+#include "image_win32.h"
 #include "win32.h"
-#include <commctrl.h>
-#include <wincodec.h>
-#include <wchar.h>
 #endif
 
 static const char window_type[] = "xui.window";
@@ -124,8 +121,6 @@ static int window_create_texture(lua_State *L)
 
 static int window_image_texture(lua_State *L)
 {
-    xui_window *window = get_window(L);
-    if (xui_window_closed(window)) return fail(L, "The xui window is closed");
     return _xui_lua_image_texture(L, 1, 2);
 }
 
@@ -133,7 +128,7 @@ static int window_enable_image_paste(lua_State *L)
 {
     xui_window *window = get_window(L);
     const xui_widget_id target = xui_window_find(window, c_string(L, 2));
-    if (!_xui_lua_enable_image_paste(window, target)) return fail(L, "Expected an attached Win32 edit control");
+    if (!xui_window_win32_enable_image_paste(window, target)) return fail(L, "Expected an attached Win32 edit control");
     lua_pushboolean(L, true);
     return 1;
 }
@@ -1763,6 +1758,7 @@ __declspec(dllexport)
 int luaopen_xui(lua_State *L)
 {
 #ifdef _WIN32
+    register_image_pixels(L);
     luaL_newmetatable(L, texture_type);
     lua_pushcfunction(L, destroy_texture);
     lua_setfield(L, -2, "__gc");

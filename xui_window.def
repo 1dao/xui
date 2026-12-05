@@ -66,3 +66,11 @@ EXPORTS
     xui_window_get_clipboard
     xui_window_set_clipboard
     xui_win32_enable_thread_message_pump
+    xui_win32_read_image_file
+    xui_win32_decode_image
+    xui_win32_free_image_data
+    xui_win32_free_image_pixels
+    xui_window_win32_create_texture
+    xui_d3d11_destroy_texture
+    xui_window_win32_enable_image_paste
+    xui_window_win32_take_image_paste
