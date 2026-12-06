@@ -49,6 +49,8 @@ static const float bubble_padding_x = 16.0f;
 static const float bubble_padding_y = 9.0f;
 static const float bubble_gap = 6.0f;
 
+static size_t visible_row(const tree_data *tree, size_t node);
+
 xui_tree_style xui_default_tree_style(void)
 {
     return (xui_tree_style){{26, 35, 49, 255}, {40, 54, 73, 255}, {43, 77, 120, 255},
@@ -152,6 +154,7 @@ static bool copy_text_style(xui_text_style *target, const xui_text_style *style,
         ((style->kind == XUI_TEXT_HEADING) != (style->heading != 0)) ||
         (style->bubble && style->kind != XUI_TEXT_PARAGRAPH)) return false;
     target->kind = style->kind;
+    target->action_group = style->action_group;
     target->heading = style->heading;
     target->bubble = style->bubble;
     target->foreground = style->foreground;
@@ -872,6 +875,10 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
     if (rounded_rows && !viewport_focus && focus_row == NONE && tree->visible_count) {
         focus_row = tree->selected != NONE ? tree->selected : tree->visible[0];
     }
+    const unsigned hovered_group = id == ui->hovered.widget ? ui->hovered.action_group : 0;
+    const size_t focused_row = tree->keyboard != NONE ? tree->keyboard : tree->selection.caret.row;
+    const unsigned focused_group = id == ui->focused && visible_row(tree, focused_row) != NONE
+        ? tree->nodes[focused_row].style.action_group : 0;
     text_mark selected_start, selected_end;
     const bool has_text = geometry->range && ordered_selection(tree, &selected_start, &selected_end);
 
@@ -884,6 +891,8 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
         const tree_node *node = &tree->nodes[index];
         const bool bubble = is_bubble(value, node);
         if (node->style.kind == XUI_TEXT_COPY_ACTION) {
+            const unsigned group = node->style.action_group;
+            if (group && group != hovered_group && group != focused_group) continue;
             const xui_rect text = tree_text_bounds(bounds, style, node, top, height, false);
             draw_copy_button(renderer, copy_button_bounds(text), style->text, style->hover,
                 id == ui->hovered.widget && index == ui->hovered.node);
@@ -1030,6 +1039,7 @@ hit _xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
     if (row < tree->visible_count && position.x < right) {
         result.node = tree->visible[row];
         const tree_node *node = &tree->nodes[result.node];
+        result.action_group = node->style.action_group;
         if (node->style.kind == XUI_TEXT_COPY_ACTION) {
             const float top = tree_row_top(tree, style->row_height, row);
             const float height = tree_row_top(tree, style->row_height, row + 1) - top;
@@ -1281,7 +1291,11 @@ unsigned _xui_tree_key(xui_ui *ui, xui_widget_id id, xui_key key, bool repeat)
     case XUI_KEY_SPACE:
         if (!repeat) {
             reveal_row(tree, row_height, row, bounds, clip);
-            select_row(value, index);
+            if (!has_row && node->style.kind == XUI_TEXT_COPY_ACTION && node->style.action_group) {
+                tree->keyboard = index;
+            } else {
+                select_row(value, index);
+            }
         }
         return XUI_INPUT_HANDLED | XUI_INPUT_REDRAW;
     case XUI_KEY_UP:

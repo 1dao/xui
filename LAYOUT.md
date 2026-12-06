@@ -485,10 +485,16 @@ scroll the tree or enqueue a `select` event.
 `tree:set_rich_nodes(nodes, scroll_mode)` draws wrapping, selectable text
 using the active platform renderer. Rows use the same `id` and `label`
 fields and can also set `kind` (`paragraph`, `heading`, `list`, `quote`,
-`rule`, or `code`), `heading` (1–6 for a heading), and code `language`.
+`rule`, `code`, or `copy_action`), `heading` (1–6 for a heading), and code `language`.
 A paragraph can set `bubble = true` for right alignment. `bold` accepts ordered
 `{start, end}` pairs using zero-based, half-open UTF-8 byte offsets in
 `label`. Pass parsed text and style data from Lua.
+
+Add an empty-label `copy_action` row to display a copy icon and emit a
+`select` event with that row's ID when activated. The caller supplies the
+copy behavior. To show the icon on hover or focus, give the action and its
+associated rows the same positive integer `action_group`. An omitted
+group or zero leaves the icon visible at rest.
 
 By default, `scroll_mode = 'follow'` follows new content when already
 at the bottom and preserves the viewport when scrolled up. Use

@@ -890,7 +890,8 @@ bool _xui_pointer_move(xui_ui *ui, xui_point position)
     const bool selected = _xui_drag_text(ui, position);
     const hit previous = ui->hovered;
     ui->hovered = hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
-    return scrolled || selected || !same_hit(previous, ui->hovered);
+    return scrolled || selected || !same_hit(previous, ui->hovered) ||
+        previous.action_group != ui->hovered.action_group;
 }
 
 static bool _xui_pointer_leave(xui_ui *ui)

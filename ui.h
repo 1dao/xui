@@ -109,6 +109,9 @@ typedef struct {
     xui_color table_border;
     xui_texture image; /* Borrowed for the lifetime of the installed rows. */
     xui_rect image_source;
+    /* A grouped action appears while any row with the same nonzero group is hovered or focused.
+       Group zero keeps action rows visible by default. Groups are local to a tree. */
+    unsigned action_group;
 } xui_text_style;
 
 typedef struct xui_text_color_span {

@@ -530,6 +530,11 @@ static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Int
     raw_field(L, row, "kind");
     style->kind = (xui_text_block_kind)luaL_checkoption(L, -1, "paragraph", kinds);
     lua_pop(L, 1);
+    raw_field(L, row, "action_group");
+    const lua_Integer action_group = luaL_optinteger(L, -1, 0);
+    luaL_argcheck(L, action_group >= 0 && (uint64_t)action_group <= UINT_MAX, arg, "invalid action group");
+    style->action_group = (unsigned)action_group;
+    lua_pop(L, 1);
     raw_field(L, row, "heading");
     const lua_Integer heading = luaL_optinteger(L, -1, style->kind == XUI_TEXT_HEADING ? 1 : 0);
     luaL_argcheck(L, heading >= 0 && heading <= 6, arg, "invalid heading level");

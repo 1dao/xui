@@ -532,6 +532,30 @@ static void test_text_selection(void)
     xui_destroy(ui);
 }
 
+static void copy_action_clip(void *context, xui_rect rect)
+{
+    (void)context;
+    (void)rect;
+}
+
+static void copy_action_fill(void *context, xui_rect rect, xui_color color)
+{
+    unsigned *icons = context;
+    if (rect.width == 9 && rect.height == 1 && color.r == 225)
+        *icons |= 1u << (unsigned)(rect.y / 24);
+}
+
+static void check_copy_icons(xui_ui *ui, unsigned expected)
+{
+    unsigned icons = 0;
+    const xui_renderer renderer = {
+        .context = &icons, .set_clip = copy_action_clip,
+        .fill_rectangle = copy_action_fill, .draw_text = selection_text,
+    };
+    xui_draw(ui, &renderer);
+    CHECK(icons == expected);
+}
+
 static void test_copy_action(void)
 {
     xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
@@ -546,9 +570,58 @@ static void test_copy_action(void)
     const xui_text_geometry geometry = {&probe, hit_utf8, range_utf8};
     CHECK(tree != XUI_INVALID_WIDGET && xui_tree_set_text_geometry(ui, tree, &geometry));
     CHECK(xui_set_tree_styled_nodes(ui, tree, rows, 2, styles, false, false));
+    check_copy_icons(ui, 1u << 1);
     CHECK(click_primary(ui, (xui_point){75, 40}) && clicks.selections == 0);
     CHECK(click_primary(ui, (xui_point){35, 40}) && clicks.selections == 1 && clicks.id == 'c');
     CHECK(click_primary(ui, (xui_point){35, 40}) && clicks.selections == 2);
+    xui_destroy(ui);
+}
+
+static void test_grouped_copy_actions(void)
+{
+    xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
+    CHECK(ui);
+    xui_resize(ui, 180, 144);
+    const xui_tree_node rows[] = {
+        {"a", "Text A", 0, false}, {"b", "Text B", 0, false},
+        {"copy-a", "", 0, false}, {"copy-b", "", 0, false}, {"other", "Unrelated", 0, false},
+    };
+    const xui_text_style styles[] = {
+        {.action_group = 1}, {.action_group = 2},
+        {.kind = XUI_TEXT_COPY_ACTION, .action_group = 1},
+        {.kind = XUI_TEXT_COPY_ACTION, .action_group = 2}, {0},
+    };
+    scroll_probe clicks = {0};
+    const xui_widget_id tree = xui_add_tree(ui, XUI_ROOT, (xui_rect){0, 0, 180, 144}, rows, 5,
+        select_scroll_row, &clicks, NULL);
+    text_probe probe = {0};
+    const xui_text_geometry geometry = {&probe, hit_utf8, range_utf8};
+    CHECK(tree != XUI_INVALID_WIDGET && xui_tree_set_text_geometry(ui, tree, &geometry));
+    CHECK(xui_set_tree_styled_nodes(ui, tree, rows, 5, styles, false, false));
+    check_copy_icons(ui, 0);
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_MOVE, (xui_point){35, 36}) & XUI_INPUT_REDRAW);
+    check_copy_icons(ui, 1u << 3);
+    CHECK(click_primary(ui, (xui_point){35, 12}) && clicks.selections == 0);
+    const xui_input_event leave = {.type = XUI_INPUT_POINTER_LEAVE};
+    CHECK(xui_dispatch_input(ui, &leave) & XUI_INPUT_REDRAW);
+    check_copy_icons(ui, 1u << 2);
+    CHECK(primary_pointer(ui, XUI_INPUT_POINTER_MOVE, (xui_point){75, 84}) & XUI_INPUT_REDRAW);
+    check_copy_icons(ui, (1u << 2) | (1u << 3));
+    CHECK(click_primary(ui, (xui_point){75, 84}) && clicks.selections == 0);
+    CHECK(click_primary(ui, (xui_point){35, 84}) && clicks.selections == 1);
+    const xui_input_event lost = {.type = XUI_INPUT_FOCUS_LOST};
+    xui_dispatch_input(ui, &lost);
+    check_copy_icons(ui, 0);
+
+    CHECK(xui_focus(ui, tree));
+    const xui_input_event end = {.type = XUI_INPUT_KEY_DOWN, .data.key = {.code = XUI_KEY_END}};
+    const xui_input_event up = {.type = XUI_INPUT_KEY_DOWN, .data.key = {.code = XUI_KEY_UP}};
+    const xui_input_event enter = {.type = XUI_INPUT_KEY_DOWN, .data.key = {.code = XUI_KEY_ENTER}};
+    CHECK(xui_dispatch_input(ui, &end) & XUI_INPUT_HANDLED);
+    check_copy_icons(ui, 0);
+    CHECK(xui_dispatch_input(ui, &up) & XUI_INPUT_HANDLED);
+    check_copy_icons(ui, 1u << 3);
+    CHECK((xui_dispatch_input(ui, &enter) & XUI_INPUT_HANDLED) && clicks.selections == 2);
     xui_destroy(ui);
 }
 
@@ -1277,6 +1350,7 @@ int main(void)
     test_scrollbar();
     test_text_selection();
     test_copy_action();
+    test_grouped_copy_actions();
     test_folder_row();
     test_resource_layout();
     test_flow_layout();

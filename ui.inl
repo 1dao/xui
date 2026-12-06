@@ -92,6 +92,7 @@ typedef struct {
     size_t node;
     bool disclosure, scrollbar, text;
     float viewport_height;
+    unsigned action_group;
 } hit;
 
 extern const hit _xui_no_hit;
