@@ -672,23 +672,20 @@ void _xui_window_host_remove_control(xui_window_host *host, xui_widget_id slot)
     [native removeFromSuperview];
 }
 
-static bool set_popup_items(XUIWindowHost *window, NSPopUpButton *popup, xui_widget_id slot,
-    const char *const *labels, size_t count, int selected)
+static NSArray<NSMenuItem *> *choice_items(XUIWindowHost *window, xui_widget_id slot,
+    const char *const *labels, size_t count)
 {
     NSMutableArray<NSMenuItem *> *items = [NSMutableArray arrayWithCapacity:count];
     for (size_t i = 0; i < count; ++i) {
         NSString *label = [NSString stringWithUTF8String:labels[i]];
-        if (!label) return false;
+        if (!label) return nil;
         NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:label action:@selector(menuChoiceChanged:) keyEquivalent:@""];
-        if (!item) return false;
+        if (!item) return nil;
         item.target = window;
         item.tag = (NSInteger)slot;
         [items addObject:item];
     }
-    [popup removeAllItems];
-    for (NSMenuItem *item in items) [popup.menu addItem:item];
-    [popup selectItem:selected ? [popup itemAtIndex:selected - 1] : nil];
-    return true;
+    return items;
 }
 
 bool _xui_window_host_attach_choice(xui_window_host *host, const xui_layout_control *control)
@@ -702,10 +699,9 @@ bool _xui_window_host_attach_choice(xui_window_host *host, const xui_layout_cont
             native = [NSButton checkboxWithTitle:caption target:window action:@selector(choiceChanged:)];
             if (@available(macOS 10.14, *)) native.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         } else {
-            NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-            if (!popup || !set_popup_items(window, popup, control->widget, control->items,
-                    control->item_count, control->value)) return false;
-            native = popup;
+            NSArray<NSMenuItem *> *items = choice_items(window, control->widget, control->items, control->item_count);
+            if (!items) return false;
+            native = xui_appkit_dropdown_create(items, control->value - 1);
         }
         if (!native) return false;
         native.tag = (NSInteger)control->widget;
@@ -729,8 +725,11 @@ bool _xui_window_host_set_select_items(xui_window_host *host, xui_widget_id slot
     @autoreleasepool {
         XUIWindowHost *window = native_window(host);
         NSView *native = [window.canvas viewWithTag:(NSInteger)slot];
-        return [native isKindOfClass:NSPopUpButton.class] &&
-            set_popup_items(window, (NSPopUpButton *)native, slot, items, count, selected);
+        if (![native isKindOfClass:NSPopUpButton.class]) return false;
+        NSArray<NSMenuItem *> *choices = choice_items(window, slot, items, count);
+        if (!choices) return false;
+        xui_appkit_dropdown_set_items((NSPopUpButton *)native, choices, selected - 1);
+        return true;
     }
 }
 
@@ -768,7 +767,7 @@ static NSView *form_control(const xui_form_field *field)
     NSString *value = optional_string(field->value ? field->value : "");
     if (!value) return nil;
     if (!field->option_count) return xui_appkit_form_field(value, nil, field->password);
-    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    NSMutableArray<NSMenuItem *> *items = [NSMutableArray arrayWithCapacity:field->option_count];
     NSInteger selected = 0;
     for (size_t i = 0; i < field->option_count; ++i) {
         NSString *label = optional_string(field->options[i].label);
@@ -777,11 +776,10 @@ static NSView *form_control(const xui_form_field *field)
         // A menu can contain two labels with the same text and different values.
         NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:label action:NULL keyEquivalent:@""];
         item.representedObject = itemValue;
-        [popup.menu addItem:item];
+        [items addObject:item];
         if ([value isEqualToString:itemValue]) selected = (NSInteger)i;
     }
-    [popup selectItemAtIndex:selected];
-    return popup;
+    return xui_appkit_dropdown_create(items, selected);
 }
 
 xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form *form,
@@ -823,7 +821,7 @@ xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form
             [controls addObject:control];
         }
         NSArray<NSString *> *buttons = alternate ? @[accept, cancel, alternate] : @[accept, cancel];
-        NSAlert *alert = _xui_appkit_create_form(title, nil, labels, controls, buttons);
+        NSAlert *alert = _xui_appkit_create_form(owner, title, nil, labels, controls, buttons);
         [owner makeKeyWindow];
         for (;;) {
             const NSModalResponse result = [alert runModal];

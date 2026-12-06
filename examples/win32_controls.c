@@ -85,9 +85,8 @@ static HWND create_control(HWND owner, HINSTANCE instance, codua_chat_control id
         styles |= BS_OWNERDRAW;
         break;
     case CODUA_CHOICES:
-        window_type = L"COMBOBOX";
-        styles |= CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
-        break;
+        return xui_win32_combo_create(owner, instance, (RECT){0}, 0, styles & WS_VISIBLE, true,
+            xui_win32_chat_model_style(colors));
     }
     wchar_t *label = wide_label(spec->label);
     if (!label) return NULL;
@@ -127,10 +126,6 @@ bool xui_win32_chat_controls_create(xui_win32_chat_controls *controls, HWND owne
         }
         if (i == CODUA_CLASSIC_CLOSE && !xui_win32_attach_close_button(control)) {
             control_error(error, "Could not configure the window close button");
-            return false;
-        }
-        if (spec->kind == CODUA_CHOICES && !xui_win32_attach_combo(control, xui_win32_chat_model_style(&controls->colors))) {
-            control_error(error, "Could not style the model selector");
             return false;
         }
         if ((spec->kind == CODUA_FIELD || spec->kind == CODUA_MULTILINE) &&
@@ -254,7 +249,7 @@ bool xui_win32_chat_controls_set_theme(xui_win32_chat_controls *controls, HWND o
     controls->theme = theme;
     controls->colors = colors;
     const HWND model = controls->items[CODUA_MODELS];
-    if (model && !xui_win32_attach_combo(model, xui_win32_chat_model_style(&colors))) {
+    if (model && !xui_win32_combo_set_style(model, xui_win32_chat_model_style(&colors))) {
         control_error(error, "Could not update the model selector style");
         return false;
     }

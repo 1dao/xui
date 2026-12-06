@@ -129,12 +129,12 @@ typedef struct {
     int radius; /* Logical pixels at 96 DPI. */
 } xui_win32_combo_style;
 
-/* Attach on the owning thread to a native combo box created with
- * CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS. Reattaching
- * updates the copied style. The combo box owns the attachment. */
-bool xui_win32_attach_combo(HWND combo, xui_win32_combo_style style);
-/* Forward the parent's WM_DRAWITEM. Returns false for unattached controls. */
-bool xui_win32_paint_combo_item(const DRAWITEMSTRUCT *item);
+/* Creates a themed drop-down list on the parent's thread and handles its drawing messages.
+ * Bounds are in parent client pixels and the height includes the open list.
+ * window_style accepts WS_VISIBLE and WS_VSCROLL. */
+HWND xui_win32_combo_create(HWND parent, HINSTANCE instance, RECT bounds, UINT id,
+    DWORD window_style, bool fit_to_parent, xui_win32_combo_style style);
+bool xui_win32_combo_set_style(HWND combo, xui_win32_combo_style style);
 
 typedef struct {
     UINT command;

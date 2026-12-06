@@ -1432,8 +1432,7 @@ static bool demo_window_message(void *context, UINT message, WPARAM wparam, LPAR
         }
     case WM_DRAWITEM: {
         const DRAWITEMSTRUCT *item = (const DRAWITEMSTRUCT *)lparam;
-        if (!xui_win32_paint_combo_item(item) &&
-            !(controls->field_brush && xui_win32_chat_controls_paint(controls, item))) break;
+        if (!controls->field_brush || !xui_win32_chat_controls_paint(controls, item)) break;
         *result = TRUE;
         return true;
     }

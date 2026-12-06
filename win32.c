@@ -447,6 +447,7 @@ typedef struct {
     RECT scrollbar_bounds, scrollbar_popup;
     int thumb_top, thumb_bottom;
     xui_win32_combo_style style;
+    bool fit_to_parent;
 } styled_combo;
 
 static bool combo_item_text(HWND combo, WPARAM index, wchar_t **out)
@@ -577,7 +578,7 @@ static LRESULT CALLBACK combo_list_proc(HWND list, UINT message, WPARAM wparam, 
         xui_win32_paint_rect((HDC)wparam, bounds, style.background, style.background);
         return 1;
     }
-    if (message == WM_WINDOWPOSCHANGING)
+    if (message == WM_WINDOWPOSCHANGING && state->fit_to_parent)
         _xui_win32_fit_dropdown(list, combo, GetParent(combo), (WINDOWPOS*)lparam);
     const LRESULT result = DefSubclassProc(list, message, wparam, lparam);
     DWORD_PTR current = 0;
@@ -639,34 +640,33 @@ static LRESULT CALLBACK combo_field_proc(HWND combo, UINT message, WPARAM wparam
     return result;
 }
 
-bool xui_win32_attach_combo(HWND combo, xui_win32_combo_style style)
+bool xui_win32_combo_set_style(HWND combo, xui_win32_combo_style style)
 {
     if (GetWindowThreadProcessId(combo, NULL) != GetCurrentThreadId() ||
         style.radius < 0 || style.radius > INT_MAX / 2) return false;
     DWORD_PTR context = 0;
-    if (GetWindowSubclass(combo, combo_field_proc, 0, &context)) {
-        styled_combo *state = (styled_combo *)context;
-        state->style = style;
-        SetRectEmpty(&state->scrollbar_bounds);
-        InvalidateRect(combo, NULL, FALSE);
-        const HWND list = state->list;
-        if (IsWindowVisible(list)) {
-            _xui_win32_round_popup(list, GetDpiForWindow(combo), style.radius);
-            RedrawWindow(list, NULL, NULL, RDW_INVALIDATE | RDW_FRAME);
-        }
-        return true;
+    if (!GetWindowSubclass(combo, combo_field_proc, 0, &context)) return false;
+    styled_combo *state = (styled_combo *)context;
+    state->style = style;
+    SetRectEmpty(&state->scrollbar_bounds);
+    InvalidateRect(combo, NULL, FALSE);
+    const HWND list = state->list;
+    if (IsWindowVisible(list)) {
+        _xui_win32_round_popup(list, GetDpiForWindow(combo), style.radius);
+        RedrawWindow(list, NULL, NULL, RDW_INVALIDATE | RDW_FRAME);
     }
+    return true;
+}
 
-    const LONG_PTR flags = GetWindowLongPtrW(combo, GWL_STYLE);
-    const DWORD required = CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
-    if ((flags & (required | CBS_OWNERDRAWVARIABLE)) != required) return false;
+static bool attach_combo(HWND combo, xui_win32_combo_style style, bool fit_to_parent)
+{
     COMBOBOXINFO info = {0};
     info.cbSize = sizeof(info);
     if (!GetComboBoxInfo(combo, &info) || !info.hwndList) return false;
     styled_combo *state = malloc(sizeof(*state));
     if (!state) return false;
-    *state = (styled_combo){.combo = combo, .list = info.hwndList, .style = style};
-    context = (DWORD_PTR)state;
+    *state = (styled_combo){.combo = combo, .list = info.hwndList, .style = style, .fit_to_parent = fit_to_parent};
+    const DWORD_PTR context = (DWORD_PTR)state;
     if (!SetWindowSubclass(combo, combo_field_proc, 0, context)) {
         free(state);
         return false;
@@ -680,7 +680,7 @@ bool xui_win32_attach_combo(HWND combo, xui_win32_combo_style style)
     return true;
 }
 
-bool xui_win32_paint_combo_item(const DRAWITEMSTRUCT *item)
+static bool paint_combo_item(const DRAWITEMSTRUCT *item)
 {
     DWORD_PTR context = 0;
     if (!item || item->CtlType != ODT_COMBOBOX || !item->hDC ||
@@ -713,6 +713,33 @@ bool xui_win32_paint_combo_item(const DRAWITEMSTRUCT *item)
     if (saved) RestoreDC(item->hDC, saved);
     free(label);
     return true;
+}
+
+static LRESULT CALLBACK combo_parent_proc(HWND parent, UINT message, WPARAM wparam, LPARAM lparam,
+    UINT_PTR id, DWORD_PTR context)
+{
+    (void)context;
+    if (message == WM_DRAWITEM && paint_combo_item((const DRAWITEMSTRUCT *)lparam)) return TRUE;
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(parent, combo_parent_proc, id);
+    return DefSubclassProc(parent, message, wparam, lparam);
+}
+
+HWND xui_win32_combo_create(HWND parent, HINSTANCE instance, RECT bounds, UINT id,
+    DWORD window_style, bool fit_to_parent, xui_win32_combo_style style)
+{
+    if (GetWindowThreadProcessId(parent, NULL) != GetCurrentThreadId() ||
+        style.radius < 0 || style.radius > INT_MAX / 2) return NULL;
+    const DWORD flags = WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
+    const HWND combo = CreateWindowExW(0, L"COMBOBOX", L"", flags | (window_style & WS_VSCROLL),
+        bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
+        parent, (HMENU)(UINT_PTR)id, instance, NULL);
+    if (!combo) return NULL;
+    if (!attach_combo(combo, style, fit_to_parent) || !SetWindowSubclass(parent, combo_parent_proc, 0, 0)) {
+        DestroyWindow(combo);
+        return NULL;
+    }
+    if (window_style & WS_VISIBLE) ShowWindow(combo, SW_SHOWNA);
+    return combo;
 }
 
 typedef struct {
@@ -1400,11 +1427,19 @@ static int form_label_width(HWND window, const xui_win32_form *form, HFONT font,
 }
 
 static HWND form_add_dropdown(HWND window, HINSTANCE instance, HFONT font, UINT dpi,
-    const xui_win32_form_field *field, int id, int x, int y)
+    const xui_win32_form_field *field, const xui_win32_form_style *style, int id, int x, int y)
 {
-    HWND combo = form_add_control(window, instance, font, dpi, L"COMBOBOX", L"",
-        WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_HASSTRINGS, id, x, y, 348, field->height * 6);
+    const xui_win32_combo_style combo_style = {
+        .background = style->edit_frame.fill, .disabled_background = style->background,
+        .outline = style->outline, .text = style->text, .disabled_text = style->outline,
+        .selection = style->button_pressed, .focus = style->focus, .radius = 7,
+    };
+    const int left = MulDiv(x, dpi, 96), top = MulDiv(y, dpi, 96);
+    const RECT bounds = {left, top, left + MulDiv(348, dpi, 96), top + MulDiv(field->height * 6, dpi, 96)};
+    // Let the native popup extend past the dialog when the field is near its edge.
+    const HWND combo = xui_win32_combo_create(window, instance, bounds, id, WS_VISIBLE | WS_VSCROLL, false, combo_style);
     if (!combo) return NULL;
+    SendMessageW(combo, WM_SETFONT, (WPARAM)font, FALSE);
     LRESULT selected = 0;
     for (size_t i = 0; i < field->option_count; ++i) {
         const xui_win32_form_option *option = &field->options[i];
@@ -1412,7 +1447,10 @@ static HWND form_add_dropdown(HWND window, HINSTANCE instance, HFONT font, UINT 
         if (index < 0) return NULL;
         if (field->value && wcscmp(field->value, option->value) == 0) selected = index;
     }
-    SendMessageW(combo, CB_SETITEMHEIGHT, (WPARAM)-1, MulDiv(field->height - 6, dpi, 96));
+    const int height = MulDiv(field->height - 6, dpi, 96);
+    const LRESULT row_height = SendMessageW(combo, CB_GETITEMHEIGHT, 0, 0);
+    SendMessageW(combo, CB_SETITEMHEIGHT, 0, height > row_height ? height : row_height);
+    SendMessageW(combo, CB_SETITEMHEIGHT, (WPARAM)-1, height);
     SendMessageW(combo, CB_SETCURSEL, selected, 0);
     return combo;
 }
@@ -1474,7 +1512,7 @@ static INT_PTR form_initialize(HWND window, form_window *state)
                 SS_CENTERIMAGE | SS_NOPREFIX, 0, 14, y, label_width, 27))
             return form_fail(window);
         if (field->options) {
-            field->control = form_add_dropdown(window, instance, label_font, dpi, field, 100 + (int)i,
+            field->control = form_add_dropdown(window, instance, label_font, dpi, field, style, 100 + (int)i,
                 136 + extra_width, y);
             if (!field->control) return form_fail(window);
             read_only = false;

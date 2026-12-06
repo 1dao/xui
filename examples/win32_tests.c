@@ -166,16 +166,10 @@ static xui_win32_form settings_dialog(const wchar_t *title, xui_win32_form_field
     return (xui_win32_form){.title = title, .fields = fields, .field_count = count, .accept = L"保存", .cancel = L"取消"};
 }
 
-static HWND test_combo(HWND window)
-{
-    return CreateWindowExW(0, L"COMBOBOX", NULL, WS_CHILD | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS,
-        10, 10, 120, 100, window, NULL, GetModuleHandleW(NULL), NULL);
-}
-
 static bool paint_combo(DRAWITEMSTRUCT *row, HWND combo)
 {
     row->hwndItem = combo;
-    return xui_win32_paint_combo_item(row);
+    return SendMessageW(GetParent(combo), WM_DRAWITEM, row->CtlID, (LPARAM)row) == TRUE;
 }
 
 typedef struct {
@@ -306,6 +300,32 @@ static bool verify_swap_target_retry(test_run *tests);
 static bool draw_frame(test_run *tests, bool present);
 static test_pixels capture(test_run *tests);
 
+static bool verify_form_dropdown_colors(HWND dialog, HWND combo)
+{
+    RECT bounds;
+    test_surface surface = {0};
+    if (!GetClientRect(combo, &bounds) || !open_surface(&surface, dialog, bounds.right, bounds.bottom))
+        return false;
+
+    const xui_win32_form_style style = xui_win32_settings_form_style(codua_chat_colors(CODUA_THEME_DARK));
+    SendMessageW(combo, WM_PRINTCLIENT, (WPARAM)surface.dc, PRF_CLIENT);
+    const int x = bounds.right / 2, y = bounds.bottom / 2;
+    const bool field_themed = GetPixel(surface.dc, x, y) == xui_win32_color(style.edit_frame.fill);
+
+    SendMessageW(combo, CB_SHOWDROPDOWN, TRUE, 0);
+    const bool opened = SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) != 0;
+    DRAWITEMSTRUCT row = {.CtlType = ODT_COMBOBOX, .CtlID = 102, .itemID = 1, .itemAction = ODA_DRAWENTIRE,
+        .hwndItem = combo, .hDC = surface.dc, .rcItem = bounds};
+    SendMessageW(dialog, WM_DRAWITEM, row.CtlID, (LPARAM)&row);
+    const bool row_themed = GetPixel(surface.dc, x, y) == xui_win32_color(style.edit_frame.fill);
+    row.itemState = ODS_SELECTED;
+    SendMessageW(dialog, WM_DRAWITEM, row.CtlID, (LPARAM)&row);
+    const bool selection_themed = GetPixel(surface.dc, x, y) == xui_win32_color(style.button_pressed);
+    SendMessageW(combo, CB_SHOWDROPDOWN, FALSE, 0);
+    close_surface(&surface);
+    return field_themed && opened && row_themed && selection_themed;
+}
+
 static void CALLBACK answer_native_form(HWND owner, UINT message, UINT_PTR id, DWORD time)
 {
     (void)message;
@@ -321,6 +341,7 @@ static void CALLBACK answer_native_form(HWND owner, UINT message, UINT_PTR id, D
     const bool valid = edit && (GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD) &&
         wcscmp(value, L"第一行\r\n第二行") == 0 && SetWindowTextW(edit, L"更新") &&
         combo && SendMessageW(combo, CB_GETCURSEL, 0, 0) == 1 &&
+        verify_form_dropdown_colors(dialog, combo) &&
         SendMessageW(combo, CB_SETCURSEL, 0, 0) == 0;
     SendMessageW(dialog, WM_COMMAND, valid ? IDOK : IDCANCEL, 0);
 }
@@ -478,7 +499,13 @@ static bool verify_native_combos(test_run *tests)
     xui_win32_demo_state *demo = tests->state;
     bool ok = false;
     test_surface surface = {0};
-    HWND first = test_combo(demo->host.window), second = test_combo(demo->host.window);
+    xui_win32_combo_style light = xui_win32_chat_model_style(codua_chat_colors(CODUA_THEME_LIGHT));
+    const xui_win32_combo_style dark = xui_win32_chat_model_style(codua_chat_colors(CODUA_THEME_DARK));
+    const HWND parent = demo->host.window;
+    const HINSTANCE instance = GetModuleHandleW(NULL);
+    const RECT bounds = {10, 10, 130, 110};
+    HWND first = xui_win32_combo_create(parent, instance, bounds, 0, 0, true, light);
+    const HWND second = xui_win32_combo_create(parent, instance, bounds, 0, 0, true, dark);
     if (!record_check(tests, first && second, "Could not create combo boxes for the test")) goto done;
     if (!record_check(tests, open_surface(&surface, demo->host.window, 80, 30),
             "Could not create a combo box drawing surface")) goto done;
@@ -490,16 +517,12 @@ static bool verify_native_combos(test_run *tests)
     row.hDC = dc;
     row.rcItem = (RECT){0, 0, 80, 30};
 
-    xui_win32_combo_style light = xui_win32_chat_model_style(codua_chat_colors(CODUA_THEME_LIGHT));
-    const xui_win32_combo_style dark = xui_win32_chat_model_style(codua_chat_colors(CODUA_THEME_DARK));
-    if (!record_check(tests, xui_win32_attach_combo(first, light) && !paint_combo(&row, second) &&
-        xui_win32_attach_combo(second, dark), "Only attached combo boxes should use the shared painter")) goto done;
     if (!record_check(tests, paint_combo(&row, first) && GetPixel(dc, 40, 15) == xui_win32_color(light.selection) &&
         paint_combo(&row, second) && GetPixel(dc, 40, 15) == xui_win32_color(dark.selection), "Combo boxes must own independent styles")) goto done;
     light.selection = (xui_color){10, 120, 30, 255};
     light.radius = 0;
-    if (!record_check(tests, xui_win32_attach_combo(first, light) && paint_combo(&row, first) && GetPixel(dc, 40, 15) == xui_win32_color(light.selection),
-        "Reattaching a combo box must update its style")) goto done;
+    if (!record_check(tests, xui_win32_combo_set_style(first, light) && paint_combo(&row, first) &&
+        GetPixel(dc, 40, 15) == xui_win32_color(light.selection), "Updating a combo box must redraw it with its new style")) goto done;
     DestroyWindow(first);
     first = NULL;
     if (!record_check(tests, paint_combo(&row, second) && GetPixel(dc, 40, 15) == xui_win32_color(dark.selection),
@@ -522,7 +545,7 @@ static bool verify_native_form(test_run *tests)
         {.label = L"协议", .value = L"openai", .height = 27, .options = protocols, .option_count = COUNT(protocols)},
     };
     const xui_win32_form form = settings_dialog(L"xui form self-test", fields, COUNT(fields));
-    const xui_win32_form_style style = xui_win32_settings_form_style(codua_chat_colors(CODUA_THEME_LIGHT));
+    const xui_win32_form_style style = xui_win32_settings_form_style(codua_chat_colors(CODUA_THEME_DARK));
     const UINT_PTR timer = 19;
     VERIFY(SetTimer(demo->host.window, timer, USER_TIMER_MINIMUM, answer_native_form) != 0, "Could not time the native form test");
     const INT_PTR result = xui_win32_form_show(demo->host.window, &form, &style);
@@ -533,7 +556,7 @@ static bool verify_native_form(test_run *tests)
     VERIFY(result == IDOK && fields[0].result && wcscmp(fields[0].result, L"更新") == 0 &&
         !fields[1].result && fields[2].result && !*fields[2].result &&
         !fields[0].control && !fields[1].control && !fields[2].control,
-        "A native form must return editable text and dropdown values and release its control handles");
+        "A native form must theme its dropdown, return edited values and release its control handles");
     return true;
 }
 

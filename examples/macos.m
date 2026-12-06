@@ -442,13 +442,14 @@ static bool history_matches(void *context, const char *label)
 {
     if (fields.count < 2 || fields.count % 2) return;
     NSMutableArray *keys = [NSMutableArray array];
-    [_models removeAllItems];
+    NSMutableArray<NSMenuItem *> *items = [NSMutableArray array];
     for (NSUInteger i = 2; i < fields.count; i += 2) {
         [keys addObject:fields[i + 1]];
-        [_models.menu addItem:[[NSMenuItem alloc] initWithTitle:fields[i] action:NULL keyEquivalent:@""]];
+        [items addObject:[[NSMenuItem alloc] initWithTitle:fields[i] action:NULL keyEquivalent:@""]];
     }
     _modelKeys = [keys copy];
-    if (keys.count) [_models selectItemAtIndex:MIN((NSInteger)keys.count - 1, MAX(0, fields[1].integerValue - 1))];
+    const NSInteger selected = keys.count ? MIN((NSInteger)keys.count - 1, MAX(0, fields[1].integerValue - 1)) : -1;
+    xui_appkit_dropdown_set_items(_models, items, selected);
     [self syncControls];
 }
 
@@ -476,11 +477,12 @@ static bool history_matches(void *context, const char *label)
     NSTextField *name = xui_appkit_form_field(data[1], @"在下拉列表中显示的名称", NO);
     NSTextField *url = xui_appkit_form_field(data[2], @"https://服务地址", NO);
     NSTextField *model = xui_appkit_form_field(data[3], @"模型 ID", NO);
-    NSPopUpButton *format = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     NSArray *formats = @[@"", @"anthropic", @"openai", @"responses"];
-    [format addItemsWithTitles:@[@"自动识别", @"Anthropic Messages", @"OpenAI Chat Completions", @"OpenAI Responses"]];
+    NSMutableArray<NSMenuItem *> *items = [NSMutableArray array];
+    for (NSString *title in @[@"自动识别", @"Anthropic Messages", @"OpenAI Chat Completions", @"OpenAI Responses"])
+        [items addObject:[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""]];
     NSUInteger formatIndex = [formats indexOfObject:data[4]];
-    [format selectItemAtIndex:formatIndex == NSNotFound ? 0 : (NSInteger)formatIndex];
+    NSPopUpButton *format = xui_appkit_dropdown_create(items, formatIndex == NSNotFound ? 0 : (NSInteger)formatIndex);
     NSTextField *token = xui_appkit_form_field(@"", [data[10] isEqualToString:@"1"] ? @"已设置，留空保留" : @"输入服务提供方的 API Key", YES);
     NSTextField *proxy = xui_appkit_form_field(@"", data[9].length ? @"已设置，留空保留" : @"可选，留空使用默认配置", NO);
     NSMutableArray *buttons = [NSMutableArray arrayWithArray:@[@"保存", @"取消"]];
@@ -1334,13 +1336,13 @@ static codua_chat_palette themePalette(codua_chat_theme theme, NSArray<NSNumber 
     _editorScroll.drawsBackground = NO;
     [_canvas addSubview:_editorScroll];
 
-    _models = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    NSMutableArray<NSMenuItem *> *modelItems = [NSMutableArray array];
     for (size_t i = 0; i < codua_chat_history_profile_count(_history); ++i) {
         NSString *title = [NSString stringWithUTF8String:codua_chat_history_profile(_history, i)];
         // addItemWithTitle: drops duplicate names, but the protocol uses positional IDs.
-        [_models.menu addItem:[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""]];
+        [modelItems addObject:[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""]];
     }
-    if (_models.numberOfItems) [_models selectItemAtIndex:0];
+    _models = xui_appkit_dropdown_create(modelItems, 0);
     [_canvas addSubview:_models];
 
     _search = [[NSSearchField alloc] initWithFrame:NSZeroRect];

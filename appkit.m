@@ -282,7 +282,21 @@ NSTextField *xui_appkit_form_field(NSString *value, NSString *placeholder, BOOL 
     return field;
 }
 
-NSAlert *_xui_appkit_create_form(NSString *title, NSString *detail, NSArray<NSString *> *labels,
+void xui_appkit_dropdown_set_items(NSPopUpButton *popup, NSArray<NSMenuItem *> *items, NSInteger selected)
+{
+    [popup removeAllItems];
+    for (NSMenuItem *item in items) [popup.menu addItem:item];
+    [popup selectItem:selected >= 0 && (NSUInteger)selected < items.count ? items[(NSUInteger)selected] : nil];
+}
+
+NSPopUpButton *xui_appkit_dropdown_create(NSArray<NSMenuItem *> *items, NSInteger selected)
+{
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    xui_appkit_dropdown_set_items(popup, items, selected);
+    return popup;
+}
+
+NSAlert *_xui_appkit_create_form(NSWindow *owner, NSString *title, NSString *detail, NSArray<NSString *> *labels,
     NSArray<NSView *> *controls, NSArray<NSString *> *buttons)
 {
     if (labels.count != controls.count) return nil;
@@ -290,6 +304,7 @@ NSAlert *_xui_appkit_create_form(NSString *title, NSString *detail, NSArray<NSSt
     alert.messageText = title;
     if (detail.length) alert.informativeText = detail;
     for (NSString *button in buttons) [alert addButtonWithTitle:button];
+    if (owner) alert.window.appearance = owner.effectiveAppearance;
     if (controls.count) {
         NSMutableArray *rows = [NSMutableArray arrayWithCapacity:controls.count];
         for (NSUInteger i = 0; i < controls.count; ++i) {
@@ -311,7 +326,7 @@ NSAlert *_xui_appkit_create_form(NSString *title, NSString *detail, NSArray<NSSt
 NSModalResponse xui_appkit_run_form(NSString *title, NSString *detail, NSArray<NSString *> *labels,
     NSArray<NSView *> *controls, NSArray<NSString *> *buttons)
 {
-    NSAlert *alert = _xui_appkit_create_form(title, detail, labels, controls, buttons);
+    NSAlert *alert = _xui_appkit_create_form(NSApp.keyWindow, title, detail, labels, controls, buttons);
     return alert ? [alert runModal] : NSModalResponseAbort;
 }
 

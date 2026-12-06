@@ -443,9 +443,6 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         xui_get_visible_bounds(window->ui, window->title_bar.drag, &drag);
         return xui_win32_frame_hit_test(hwnd, lparam, 6, drag, NULL, 0);
     }
-    case WM_DRAWITEM:
-        if (xui_win32_paint_combo_item((const DRAWITEMSTRUCT *)lparam)) return TRUE;
-        break;
     case WM_CONTEXTMENU: {
         if ((HWND)wparam != hwnd || lparam == -1) break;
         POINT point = {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
@@ -744,17 +741,11 @@ bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, c
     DWORD style = mode == XUI_EDIT_SINGLE_LINE ? ES_AUTOHSCROLL : ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN;
     if (mode != XUI_EDIT_SINGLE_LINE && scrollbar == XUI_EDIT_SCROLLBAR_DEFAULT) style |= WS_VSCROLL;
     if (mode == XUI_EDIT_READ_ONLY) style |= ES_READONLY;
-    HWND edit;
-    if (placeholder) {
-        wchar_t name[32];
-        swprintf(name, sizeof(name) / sizeof(*name), L"%zu", slot);
-        const xui_win32_edit_spec spec = {.name = name, .text = wide, .style = style, .id = (UINT)slot,
-            .placeholder = mode == XUI_EDIT_SINGLE_LINE ? placeholder : NULL};
-        edit = xui_win32_edit_create(window->hwnd, window->instance, (RECT){0}, &spec);
-    } else {
-        edit = CreateWindowExW(0, L"EDIT", wide, WS_CHILD | WS_TABSTOP | style,
-            0, 0, 0, 0, window->hwnd, (HMENU)(INT_PTR)slot, window->instance, NULL);
-    }
+    wchar_t name[32];
+    swprintf(name, sizeof(name) / sizeof(*name), L"%zu", slot);
+    const xui_win32_edit_spec spec = {.name = name, .text = wide, .style = style, .id = (UINT)slot,
+        .placeholder = mode == XUI_EDIT_SINGLE_LINE ? placeholder : NULL};
+    const HWND edit = xui_win32_edit_create(window->hwnd, window->instance, (RECT){0}, &spec);
     free(wide);
     window_edit *state = edit ? calloc(1, sizeof(*state)) : NULL;
     if (!state || !SetWindowSubclass(edit, edit_proc, 0, (DWORD_PTR)state)) {
@@ -936,24 +927,17 @@ void _xui_window_host_update_theme(xui_window_host *window)
 {
     const xui_win32_combo_style style = combo_style(window);
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
-    for (HWND control = GetWindow(window->hwnd, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT)) {
-        COMBOBOXINFO info = {.cbSize = sizeof(info)};
-        if (GetComboBoxInfo(control, &info)) xui_win32_attach_combo(control, style);
-    }
+    for (HWND control = GetWindow(window->hwnd, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT))
+        xui_win32_combo_set_style(control, style);
     leave_dpi_context(previous);
 }
 
 static HWND create_select(xui_window_host *window, xui_widget_id slot, const char *const *items,
     size_t count, int selected)
 {
-    const DWORD style = WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL;
-    HWND native = CreateWindowExW(0, L"COMBOBOX", L"", style,
-        0, 0, 1, 200, window->hwnd, (HMENU)(INT_PTR)slot, window->instance, NULL);
+    const HWND native = xui_win32_combo_create(window->hwnd, window->instance, (RECT){0, 0, 1, 200},
+        (UINT)slot, WS_VSCROLL, true, combo_style(window));
     if (!native) return NULL;
-    if (!xui_win32_attach_combo(native, combo_style(window))) {
-        DestroyWindow(native);
-        return NULL;
-    }
     for (size_t i = 0; i < count; ++i) {
         wchar_t *wide = xui_utf8_to_utf16_alloc(items[i], strlen(items[i]));
         const bool added = wide && SendMessageW(native, CB_ADDSTRING, 0, (LPARAM)wide) >= 0;

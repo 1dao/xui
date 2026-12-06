@@ -47,12 +47,14 @@ void xui_appkit_sync_slot(NSView *control, const xui_ui *ui, xui_widget_id slot)
 
 /* Call on the main thread. A secure field uses NSSecureTextField. */
 NSTextField *xui_appkit_form_field(NSString *value, NSString *placeholder, BOOL secure);
+NSPopUpButton *xui_appkit_dropdown_create(NSArray<NSMenuItem *> *items, NSInteger selected);
+void xui_appkit_dropdown_set_items(NSPopUpButton *popup, NSArray<NSMenuItem *> *items, NSInteger selected);
 
 /* Each native control needs a corresponding label. The caller supplies
  * localized button titles and reads the controls after the modal returns. */
 NSModalResponse xui_appkit_run_form(NSString *title, NSString *detail, NSArray<NSString *> *labels,
     NSArray<NSView *> *controls, NSArray<NSString *> *buttons);
-NSAlert *_xui_appkit_create_form(NSString *title, NSString *detail, NSArray<NSString *> *labels,
+NSAlert *_xui_appkit_create_form(NSWindow *owner, NSString *title, NSString *detail, NSArray<NSString *> *labels,
     NSArray<NSView *> *controls, NSArray<NSString *> *buttons);
 
 /* Call on the main thread. Title and initial directory are optional.
