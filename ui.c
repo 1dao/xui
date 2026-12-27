@@ -545,6 +545,16 @@ xui_color _xui_control_outline(const xui_theme *theme)
     return theme->control.outline.a ? theme->control.outline : theme->tree.indicator;
 }
 
+/* A transparent tree shows the canvas beneath it. Native RGB controls need
+ * the actual surface color instead of the transparent color's RGB bytes. */
+xui_color _xui_native_background(const xui_ui *ui, xui_color override)
+{
+    if (override.a) return override;
+    if (ui->theme.tree.background.a) return ui->theme.tree.background;
+    const xui_color root = ui->widgets[XUI_ROOT].color;
+    return root.a ? root : xui_default_tree_style().background;
+}
+
 xui_ui *xui_create(xui_color background)
 {
     xui_ui *ui = calloc(1, sizeof(*ui));

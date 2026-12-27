@@ -72,12 +72,30 @@ static bool check_file_drop(xui_window *window, xui_widget_id edit, xui_widget_i
 }
 #endif
 
+#ifdef _WIN32
+static COLORREF combo_background(HWND combo, HDC screen)
+{
+    RECT rect;
+    if (!GetClientRect(combo, &rect)) return CLR_INVALID;
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP bitmap = CreateCompatibleBitmap(screen, rect.right, rect.bottom);
+    HGDIOBJ old = SelectObject(dc, bitmap);
+    SendMessageW(combo, WM_PRINTCLIENT, (WPARAM)dc, PRF_CLIENT);
+    COLORREF color = GetPixel(dc, rect.right / 2, rect.bottom / 2);
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    return color;
+}
+#endif
+
 static bool check_controls(xui_window *window)
 {
     const char json[] =
         "{\"type\":\"panel\",\"id\":\"box\",\"width\":300,\"height\":200,\"color\":\"#fafafa\",\"children\":["
         "{\"type\":\"checkbox\",\"id\":\"check\",\"size\":12,\"width\":90,\"height\":24},"
         "{\"type\":\"edit\",\"id\":\"field\",\"top\":25,\"width\":160,\"height\":25},"
+        "{\"type\":\"select\",\"id\":\"combo\",\"top\":110,\"width\":160,\"height\":28,\"items\":[\"x\"]},"
         "{\"type\":\"tree\",\"id\":\"rows\",\"top\":60,\"width\":180,\"height\":40,"
         "\"row_height\":20,\"size\":12,\"overflow\":\"ellipsis\"},"
         "{\"type\":\"button\",\"id\":\"more\",\"width\":20,\"height\":16}]}";
@@ -125,6 +143,17 @@ static bool check_controls(xui_window *window)
     bool ok = GetBkColor(dc) == RGB(250,250,250) && GetTextColor(dc) == RGB(20,21,22);
     SendMessageW(hwnd, WM_CTLCOLOREDIT, (WPARAM)dc, (LPARAM)field);
     ok = ok && GetBkColor(dc) == RGB(233,230,225);
+    HWND combo = xui_window_native_control(window, xui_window_find(window, "combo"));
+    ok = ok && combo_background(combo, dc) == RGB(233,230,225);
+    const xui_color clear = {0}, paper = {236,241,248,255};
+    theme.tree.background = clear;
+    ok = ok && xui_window_set_theme(window, &theme) && xui_window_set_color(window, XUI_ROOT, paper);
+    SendMessageW(hwnd, WM_CTLCOLOREDIT, (WPARAM)dc, (LPARAM)field);
+    ok = ok && GetBkColor(dc) == RGB(236,241,248) && combo_background(combo, dc) == RGB(236,241,248);
+    ok = ok && xui_window_set_popup_colors(window, theme.tree.text, paper) &&
+        combo_background(combo, dc) == RGB(20,21,22) &&
+        xui_window_set_popup_colors(window, clear, clear) && combo_background(combo, dc) == RGB(236,241,248);
+    theme.tree.background = paper;
     ok = ok && xui_window_set_edit_colors(window, edit, theme.tree.text, theme.tree.background) &&
         xui_window_set_checkbox_colors(window, check, theme.tree.text, theme.tree.background) &&
         xui_window_set_theme(window, NULL);

@@ -70,7 +70,10 @@ too small. `xui_window_tree_node_bounds` returns clipped window coordinates.
 Pass `XUI_INVALID_WIDGET` as the tree to detach.
 
 Win32 menus and selects derive background and foreground from the tree
-theme. Override them with `xui_window_set_popup_colors`. Native edit and
+theme. Override them with `xui_window_set_popup_colors`. When the tree
+background is transparent, native menus, selects and edits inherit the
+window root background, then the default tree background if both are
+transparent. Explicit nontransparent colors take precedence. Native edit and
 checkbox overrides survive theme changes. Win32 checkboxes use the nearest
 opaque panel background by default. The native window and control handles
 are borrowed and must be reacquired after replacing a control.

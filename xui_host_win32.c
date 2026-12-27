@@ -577,7 +577,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     case WM_CTLCOLORSTATIC: {
         const HDC dc = (HDC)wparam;
         const window_edit *state = edit_state((HWND)lparam);
-        xui_color fill = window->ui->theme.tree.background, ink = window->ui->theme.tree.text;
+        xui_color fill = _xui_native_background(window->ui, (xui_color){0}), ink = window->ui->theme.tree.text;
         xui_widget_id slot = (xui_widget_id)GetDlgCtrlID((HWND)lparam);
         if (!state && slot < window->ui->count) {
             const widget *item = &window->ui->widgets[slot];
@@ -874,7 +874,7 @@ bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, c
     state->window = window;
     state->mode = mode;
     const xui_tree_style tree = window->ui->theme.tree;
-    const xui_color background = tree.background;
+    const xui_color background = _xui_native_background(window->ui, (xui_color){0});
     state->background = xui_win32_color(background);
     state->text = xui_win32_color(tree.text);
     state->placeholder = placeholder;
@@ -902,6 +902,7 @@ bool _xui_window_host_set_edit_colors(xui_window_host *window, xui_widget_id slo
     window->ui->widgets[slot].native_background = background;
     window->ui->widgets[slot].native_text = text;
     const xui_tree_style tree = window->ui->theme.tree;
+    background = _xui_native_background(window->ui, background);
     state->background = xui_win32_color(background);
     state->text = xui_win32_color(text);
     xui_win32_edit_scrollbar_set_colors(state->scrollbar, (xui_win32_scrollbar_colors){background, tree.indicator, tree.hover});
@@ -1036,7 +1037,7 @@ static xui_win32_combo_style combo_style(const xui_window_host *window)
 {
     const xui_theme theme = xui_get_theme(window->ui);
     const widget *root = &window->ui->widgets[XUI_ROOT];
-    const xui_color background = root->native_background.a ? root->native_background : theme.tree.background;
+    const xui_color background = _xui_native_background(window->ui, root->native_background);
     const xui_color text = root->native_text.a ? root->native_text : theme.tree.text;
     const xui_color outline = _xui_control_outline(&theme);
     return (xui_win32_combo_style){background, background, outline, text,
@@ -1053,7 +1054,7 @@ void _xui_window_host_update_theme(xui_window_host *window)
         xui_widget_id id = (xui_widget_id)GetDlgCtrlID(control);
         if (edit && id < window->ui->count) {
             const widget *item = &window->ui->widgets[id];
-            xui_color fill = item->native_background.a ? item->native_background : tree.background;
+            xui_color fill = _xui_native_background(window->ui, item->native_background);
             edit->background = xui_win32_color(fill);
             edit->text = xui_win32_color(item->native_text.a ? item->native_text : tree.text);
             xui_win32_edit_scrollbar_set_colors(edit->scrollbar, (xui_win32_scrollbar_colors){fill, tree.indicator, tree.hover});
@@ -1402,12 +1403,9 @@ xui_window_result _xui_window_host_popup_menu(xui_window_host *window, xui_point
         if (i == count) {
             const UINT placement = alignment == XUI_POPUP_ALIGN_RIGHT ? TPM_RIGHTALIGN : TPM_LEFTALIGN;
             const xui_theme theme = xui_get_theme(window->ui);
-            const xui_color bg = window->ui->widgets[XUI_ROOT].native_background;
-            const xui_color fg = window->ui->widgets[XUI_ROOT].native_text;
-            const xui_color fill = bg.a ? bg : theme.tree.background;
-            const xui_color ink = fg.a ? fg : theme.tree.text;
-            const xui_win32_popup_menu_style style = {{7, fill, _xui_control_outline(&theme)},
-                theme.tree.selected, theme.tree.hover, ink};
+            const xui_win32_combo_style colors = combo_style(window);
+            const xui_win32_popup_menu_style style = {{7, colors.background, colors.outline},
+                theme.tree.selected, theme.tree.hover, colors.text};
             UINT command;
             if (_xui_win32_popup_menu_show(window->hwnd, window->hwnd, anchor, TPM_RIGHTBUTTON | placement,
                     widget ? &field_top : NULL, native, count, style, &command)) {

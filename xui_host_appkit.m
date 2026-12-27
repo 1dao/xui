@@ -620,7 +620,7 @@ static bool apply_edit_colors(xui_window_host *host, xui_widget_id slot, xui_col
 
 bool _xui_window_host_set_edit_colors(xui_window_host *host, xui_widget_id slot, xui_color background, xui_color text)
 {
-    if (!apply_edit_colors(host, slot, background, text)) return false;
+    if (!apply_edit_colors(host, slot, _xui_native_background(native_window(host).canvas.ui, background), text)) return false;
     widget *item = &native_window(host).canvas.ui->widgets[slot];
     item->native_background = background;
     item->native_text = text;
@@ -640,7 +640,7 @@ void _xui_window_host_update_theme(xui_window_host *host)
         if ([view isKindOfClass:NSButton.class] && ![view isKindOfClass:NSPopUpButton.class]) {
             apply_checkbox_colors(host, slot, bg, ink);
         } else if ([view isKindOfClass:NSTextField.class] || [view isKindOfClass:XUIWindowTextArea.class]) {
-            apply_edit_colors(host, slot, bg.a ? bg : ui->theme.tree.background, ink);
+            apply_edit_colors(host, slot, _xui_native_background(ui, bg), ink);
         }
     }
 }
