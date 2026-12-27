@@ -606,6 +606,25 @@ static void check_copy_icons(xui_ui *ui, unsigned expected)
     CHECK(icons == expected);
 }
 
+static void test_text_disclosure(void)
+{
+    xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
+    CHECK(ui);
+    xui_resize(ui, 180, 90);
+    const xui_tree_node rows[] = {{"a", "Title", 0, true}, {"b", "Body", 1, false}};
+    const xui_widget_id tree = xui_add_tree(ui, XUI_ROOT, (xui_rect){0, 0, 180, 32}, rows, 2, NULL, NULL, NULL);
+    text_probe probe = {0};
+    const xui_text_geometry geometry = {&probe, hit_utf8, range_utf8};
+    CHECK(tree != XUI_INVALID_WIDGET && xui_tree_set_text_geometry(ui, tree, &geometry));
+    float position, limit;
+    CHECK(xui_tree_get_scroll(ui, tree, &position, &limit) && limit > 0);
+    CHECK(click_primary(ui, (xui_point){12, 12}));
+    CHECK(xui_tree_get_scroll(ui, tree, &position, &limit) && limit == 0);
+    CHECK(click_primary(ui, (xui_point){12, 12}));
+    CHECK(xui_tree_get_scroll(ui, tree, &position, &limit) && limit > 0);
+    xui_destroy(ui);
+}
+
 static void test_copy_action(void)
 {
     xui_ui *ui = xui_create((xui_color){0, 0, 0, 255});
@@ -1400,6 +1419,7 @@ int main(void)
     test_splitter();
     test_scrollbar();
     test_text_selection();
+    test_text_disclosure();
     test_copy_action();
     test_grouped_copy_actions();
     test_folder_row();

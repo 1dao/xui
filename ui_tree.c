@@ -1278,6 +1278,7 @@ hit _xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
         result.disclosure = result.node + 1 < node->subtree_end &&
             (value->show_folders || (position.x >= left && position.x < left + disclosure_width &&
                 left + disclosure_width <= right));
+        if (result.disclosure) result.text = false;
     }
     return result;
 }
