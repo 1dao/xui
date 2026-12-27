@@ -89,6 +89,18 @@ typedef enum {
 /* Use the calling UI thread for the entire lifetime (the process main thread
  * on AppKit). step(0) never waits for new messages. Error buffers are optional. */
 xui_window *xui_window_open(int width, int height, const char *title);
+/* Borrowed HWND / NSWindow and HWND / NSView. Canvas-only widgets return NULL. */
+void *xui_window_native_handle(const xui_window *window);
+void *xui_window_native_control(const xui_window *window, xui_widget_id id);
+/* Logical client sizes. Zero in either maximum dimension means unlimited. */
+bool xui_window_set_size_limits(xui_window *window, int min_w, int min_h, int max_w, int max_h);
+/* Borrowed HICON on Win32, NSImage on AppKit. */
+bool xui_window_set_icon(xui_window *window, void *icon);
+/* Native controls accept a UTF-8 family. Canvas widgets use the renderer's family. */
+bool xui_window_set_font(xui_window *window, xui_widget_id id, const char *family, float size);
+bool xui_window_set_checkbox_colors(xui_window *window, xui_widget_id id, xui_color background, xui_color text);
+/* Win32 menus and selects. Zero alpha inherits the corresponding tree theme color. */
+bool xui_window_set_popup_colors(xui_window *window, xui_color background, xui_color text);
 void xui_window_destroy(xui_window *window);
 bool xui_window_closed(const xui_window *window);
 bool xui_window_step(xui_window *window, int wait_ms, char *error, size_t capacity);
@@ -144,6 +156,15 @@ int xui_window_select_count(xui_window *window, xui_widget_id id);
 bool xui_window_set_items(xui_window *window, xui_widget_id id, const char *const *items, size_t count, int selected);
 
 bool xui_window_set_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count, bool refresh);
+/* Plain UTF-8 rows in a tree. A zero limit keeps all rows. Inputs are copied. */
+bool xui_window_set_lines(xui_window *window, xui_widget_id id, const char *const *lines, size_t count,
+    xui_window_scroll_mode mode);
+bool xui_window_append_lines(xui_window *window, xui_widget_id id, const char *const *lines, size_t count,
+    size_t limit, xui_window_scroll_mode mode);
+bool xui_window_tree_node_bounds(const xui_window *window, xui_widget_id tree, const char *node, xui_rect *bounds);
+bool xui_window_attach_tree_action(xui_window *window, xui_widget_id tree, xui_widget_id button, float right);
+bool xui_window_attach_node_action(xui_window *window, xui_widget_id tree, const char *node,
+    xui_widget_id button, float right, bool hover_only);
 bool xui_window_set_tree_folder_icons(xui_window *window, xui_widget_id id, const char *const *ids, size_t count);
 bool xui_window_set_rich_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count,
     const xui_text_style *styles, xui_window_scroll_mode mode);

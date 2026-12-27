@@ -1,5 +1,12 @@
 EXPORTS
     xui_window_open
+    xui_window_native_handle
+    xui_window_native_control
+    xui_window_set_size_limits
+    xui_window_set_icon
+    xui_window_set_font
+    xui_window_set_checkbox_colors
+    xui_window_set_popup_colors
     xui_window_destroy
     xui_window_closed
     xui_window_step
@@ -40,6 +47,11 @@ EXPORTS
     xui_window_select_count
     xui_window_set_items
     xui_window_set_nodes
+    xui_window_set_lines
+    xui_window_append_lines
+    xui_window_tree_node_bounds
+    xui_window_attach_tree_action
+    xui_window_attach_node_action
     xui_window_set_tree_folder_icons
     xui_window_set_rich_nodes
     xui_window_get_scroll

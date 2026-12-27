@@ -54,6 +54,14 @@ typedef struct {
     float corner_radius;
     float frame_width;
     xui_color frame_color;
+    xui_color native_background, native_text;
+    float font_size;
+    float row_height;
+    bool ellipsis;
+    xui_widget_id action_tree;
+    char *action_node;
+    bool action_hover;
+    float action_inset;
     xui_text_alignment text_alignment;
     xui_widget_id parent, first_child, last_child, next, previous;
     xui_widget_id paint_focus_target;
@@ -130,6 +138,11 @@ xui_rect _xui_vertical_scrollbar_thumb(xui_rect gutter, float content, float vie
 /* Tree widget lifecycle, drawing and input */
 
 bool _xui_valid_tree_style(xui_tree_style style);
+void _xui_update_tree_style(xui_ui *ui, widget *item);
+bool _xui_tree_lines(xui_ui *ui, xui_widget_id id, const char *const *lines, size_t count,
+                     bool append, size_t limit, bool end, bool preserve);
+bool _xui_tree_action_bounds(const xui_ui *ui, const widget *button, xui_rect *bounds);
+bool _xui_tree_action_target(const xui_ui *ui, const widget *button, const char **node, const char **label);
 void _xui_release_tree(tree_data *tree);
 void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer, xui_rect bounds, xui_rect clip);
 hit _xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,

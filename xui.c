@@ -196,7 +196,14 @@ static void queue_event(xui_window *window, xui_window_event_kind kind, const xu
 
 static void enqueue_event(void *context, const xui_layout_event *data)
 {
-    queue_event(context, XUI_WINDOW_WIDGET, data, (xui_rect){0});
+    xui_window *window = context;
+    xui_layout_event event = *data;
+    if (event.type == XUI_ACTION_CLICK && event.widget < window->ui->count) {
+        const widget *button = &window->ui->widgets[event.widget];
+        if (button->action_tree && !_xui_tree_action_target(window->ui, button, &event.node_id, &event.node_label))
+            return;
+    }
+    queue_event(window, XUI_WINDOW_WIDGET, &event, (xui_rect){0});
 }
 
 static bool update_file_drag(void *context, xui_point point, bool active)
@@ -388,6 +395,11 @@ bool xui_window_load_layout(xui_window *window, const char *json, size_t length,
             ? xui_window_attach_edit_with_options(window, control->widget, control->text, control->mode,
                 &control->edit_options)
             : _xui_window_host_attach_choice(window->host, control);
+        if (ready && control->font_size && !xui_window_set_font(window, control->widget, control->font_family, control->font_size)) {
+            _xui_window_host_remove_control(window->host, control->widget);
+            snprintf(detail, sizeof(detail), "Could not set font for '%.128s'", control->id);
+            goto rollback;
+        }
         if (!ready) {
             snprintf(detail, sizeof(detail), "Could not attach native control '%.128s'", control->id);
             goto rollback;
@@ -408,6 +420,7 @@ bool xui_window_load_layout(xui_window *window, const char *json, size_t length,
     }
 #endif
     window->setting_control = false;
+    _xui_window_host_update_theme(window->host);
     _xui_window_host_sync_controls(window->host);
     _xui_window_host_redraw(window->host);
     return true;
@@ -527,9 +540,7 @@ bool xui_window_set_layout_insets(xui_window *window, xui_widget_id id, xui_inse
 bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color)
 {
     if (xui_window_closed(window) || !xui_set_color(window->ui, id, color)) return false;
-#ifdef _WIN32
-    if (id == XUI_ROOT) _xui_window_host_update_theme(window->host);
-#endif
+    if (window->ui->widgets[id].kind == PANEL) _xui_window_host_update_theme(window->host);
     return redraw(window, true);
 }
 
@@ -688,6 +699,61 @@ xui_layout_control_type xui_window_control_type(const xui_window *window, xui_wi
     return control ? control->type : XUI_LAYOUT_CONTROL_NONE;
 }
 
+void *xui_window_native_handle(const xui_window *window)
+{
+    return xui_window_closed(window) ? NULL : _xui_host_native(window->host, XUI_ROOT);
+}
+
+void *xui_window_native_control(const xui_window *window, xui_widget_id id)
+{
+    return xui_window_closed(window) || !id || id >= window->ui->count ? NULL : _xui_host_native(window->host, id);
+}
+
+bool xui_window_set_size_limits(xui_window *window, int w, int h, int mw, int mh)
+{
+    return !xui_window_closed(window) && w >= 0 && h >= 0 && mw >= 0 && mh >= 0 &&
+        (!mw || mw >= w) && (!mh || mh >= h) && w <= 16384 && h <= 16384 && mw <= 16384 && mh <= 16384 &&
+        _xui_host_limits(window->host, w, h, mw, mh);
+}
+
+bool xui_window_set_icon(xui_window *window, void *icon)
+{
+    return !xui_window_closed(window) && icon && _xui_host_icon(window->host, icon);
+}
+
+bool xui_window_set_font(xui_window *window, xui_widget_id id, const char *family, float size)
+{
+    if (xui_window_closed(window) || id >= window->ui->count || !_xui_valid_font_size(size)) return false;
+    if (xui_window_native_control(window, id)) return _xui_host_font(window->host, id, family, size);
+    if (family && *family) return false;
+    widget *item = &window->ui->widgets[id];
+    if (item->kind == LABEL) item->text_size = size;
+    else if (item->kind == BUTTON || item->tree) item->font_size = size;
+    else return false;
+    if (item->tree) _xui_update_tree_style(window->ui, item);
+    return redraw(window, true);
+}
+
+bool xui_window_set_checkbox_colors(xui_window *window, xui_widget_id id, xui_color background, xui_color text)
+{
+    return !xui_window_closed(window) && xui_window_control_type(window, id) == XUI_LAYOUT_CONTROL_CHECKBOX &&
+        _xui_host_checkbox_colors(window->host, id, background, text);
+}
+
+bool xui_window_set_popup_colors(xui_window *window, xui_color background, xui_color text)
+{
+#ifdef _WIN32
+    if (xui_window_closed(window)) return false;
+    window->ui->widgets[XUI_ROOT].native_background = background;
+    window->ui->widgets[XUI_ROOT].native_text = text;
+    _xui_window_host_update_theme(window->host);
+    return true;
+#else
+    (void)window; (void)background; (void)text;
+    return false;
+#endif
+}
+
 bool xui_window_get_value(xui_window *window, xui_widget_id id, int *value)
 {
     const xui_layout_control *control = find_control(window, id);
@@ -759,6 +825,44 @@ bool xui_window_set_tree_folder_icons(xui_window *window, xui_widget_id id, cons
     return !xui_window_closed(window) && redraw(window, xui_tree_set_folder_icons(window->ui, id, ids, count));
 }
 
+bool xui_window_tree_node_bounds(const xui_window *window, xui_widget_id tree, const char *node, xui_rect *bounds)
+{
+    return !xui_window_closed(window) && xui_tree_node_bounds(window->ui, tree, node, bounds);
+}
+
+bool xui_window_attach_tree_action(xui_window *window, xui_widget_id tree, xui_widget_id button, float right)
+{
+    return !xui_window_closed(window) && redraw(window, xui_attach_tree_action(window->ui, tree, button, right));
+}
+
+bool xui_window_attach_node_action(xui_window *window, xui_widget_id tree, const char *node,
+    xui_widget_id button, float right, bool hover_only)
+{
+    return !xui_window_closed(window) &&
+        redraw(window, xui_attach_node_action(window->ui, tree, node, button, right, hover_only));
+}
+
+static bool update_lines(xui_window *window, xui_widget_id id, const char *const *lines, size_t count,
+    bool append, size_t limit, xui_window_scroll_mode mode)
+{
+    if (xui_window_closed(window) || mode < XUI_WINDOW_SCROLL_TOP || mode > XUI_WINDOW_SCROLL_FOLLOW) return false;
+    bool end = mode == XUI_WINDOW_SCROLL_END || (mode == XUI_WINDOW_SCROLL_FOLLOW && xui_tree_at_end(window->ui, id));
+    return redraw(window, _xui_tree_lines(window->ui, id, lines, count, append, limit, end,
+        !end && mode != XUI_WINDOW_SCROLL_TOP));
+}
+
+bool xui_window_set_lines(xui_window *window, xui_widget_id id, const char *const *lines, size_t count,
+    xui_window_scroll_mode mode)
+{
+    return update_lines(window, id, lines, count, false, 0, mode);
+}
+
+bool xui_window_append_lines(xui_window *window, xui_widget_id id, const char *const *lines, size_t count,
+    size_t limit, xui_window_scroll_mode mode)
+{
+    return update_lines(window, id, lines, count, true, limit, mode);
+}
+
 bool xui_window_set_rich_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count,
     const xui_text_style *styles, xui_window_scroll_mode mode)
 {
@@ -822,9 +926,7 @@ bool xui_window_get_theme(const xui_window *window, xui_theme *theme)
 bool xui_window_set_theme(xui_window *window, const xui_theme *theme)
 {
     if (xui_window_closed(window) || !xui_set_theme(window->ui, theme)) return false;
-#ifdef _WIN32
     _xui_window_host_update_theme(window->host);
-#endif
     return redraw(window, true);
 }
 
@@ -887,6 +989,7 @@ bool xui_window_apply_layout_styles(xui_window *window, const xui_layout_style *
             if (style->has_radius) value->corner_radius = style->radius;
         }
     }
+    _xui_window_host_update_theme(window->host);
     return redraw(window, true);
 }
 

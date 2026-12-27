@@ -72,6 +72,72 @@ static bool check_file_drop(xui_window *window, xui_widget_id edit, xui_widget_i
 }
 #endif
 
+static bool check_controls(xui_window *window)
+{
+    const char json[] =
+        "{\"type\":\"panel\",\"id\":\"box\",\"width\":300,\"height\":200,\"color\":\"#fafafa\",\"children\":["
+        "{\"type\":\"checkbox\",\"id\":\"check\",\"size\":12,\"width\":90,\"height\":24},"
+        "{\"type\":\"edit\",\"id\":\"field\",\"top\":25,\"width\":160,\"height\":25},"
+        "{\"type\":\"tree\",\"id\":\"rows\",\"top\":60,\"width\":180,\"height\":40,"
+        "\"row_height\":20,\"size\":12,\"overflow\":\"ellipsis\"},"
+        "{\"type\":\"button\",\"id\":\"more\",\"width\":20,\"height\":16}]}";
+    char error[192];
+    if (!xui_window_load_layout(window, json, sizeof(json)-1, error, sizeof(error))) return false;
+    const xui_widget_id check = xui_window_find(window, "check"), edit = xui_window_find(window, "field");
+    const xui_widget_id rows = xui_window_find(window, "rows"), more = xui_window_find(window, "more");
+    const char *lines[] = {"one", "two", "three", "four", "five"};
+    const char *node, *label;
+    const char *invalid[] = {"bad\nline"};
+    xui_rect rect;
+    float position, limit;
+    if (!xui_window_native_handle(window) || !xui_window_native_control(window, check) ||
+        xui_window_native_control(window, rows) || xui_window_set_size_limits(window, 200, 100, 10, 0) ||
+        !xui_window_set_size_limits(window, 120, 90, 0, 0) || !xui_window_set_font(window, edit, NULL, 13) ||
+        !xui_window_attach_tree_action(window, rows, more, 2) || xui_window_bounds(window, more, &rect) ||
+        !xui_window_set_lines(window, rows, lines, 3, XUI_WINDOW_SCROLL_END) ||
+        xui_window_append_lines(window, rows, invalid, 1, 2, XUI_WINDOW_SCROLL_END) ||
+        !xui_window_get_scroll(window, rows, &position, &limit) || position != 20 || limit != 20 ||
+        !xui_window_set_tree_selection(window, rows, "2") || !xui_window_bounds(window, more, &rect) ||
+        rect.y != 82 || !xui_window_set_scroll(window, rows, 0) || xui_window_bounds(window, more, &rect) ||
+        !xui_window_append_lines(window, rows, lines+3, 1, 4, XUI_WINDOW_SCROLL_FOLLOW) ||
+        !xui_window_get_scroll(window, rows, &position, &limit) || position != 0 || limit != 40 ||
+        !xui_window_set_scroll(window, rows, limit) ||
+        !xui_window_append_lines(window, rows, lines+4, 1, 4, XUI_WINDOW_SCROLL_FOLLOW) ||
+        !xui_window_get_scroll(window, rows, &position, &limit) || position != 40 ||
+        !xui_window_tree_node_bounds(window, rows, "3", &rect) || rect.y != 80 ||
+        !xui_window_set_tree_selection(window, rows, "0") ||
+        !xui_window_get_tree_selection(window, rows, &node, &label) || !label || strcmp(label, "two") ||
+        !xui_window_append_lines(window, rows, lines, 5, 2, XUI_WINDOW_SCROLL_PRESERVE) ||
+        !xui_window_set_tree_selection(window, rows, "0") ||
+        !xui_window_get_tree_selection(window, rows, &node, &label) || !label || strcmp(label, "four")) return false;
+#ifdef _WIN32
+    HWND hwnd = xui_window_native_handle(window);
+    HWND field = xui_window_native_control(window, edit), box = xui_window_native_control(window, check);
+    HFONT font = (HFONT)SendMessageW(field, WM_GETFONT, 0, 0);
+    xui_theme theme;
+    if (!font || !xui_window_get_theme(window, &theme)) return false;
+    theme.tree.background = (xui_color){233, 230, 225, 255};
+    theme.tree.text = (xui_color){20, 21, 22, 255};
+    if (!xui_window_set_theme(window, &theme) || !xui_window_set_visible(window, more, true) ||
+        (HFONT)SendMessageW(field, WM_GETFONT, 0, 0) != font) return false;
+    HDC dc = GetDC(hwnd);
+    SendMessageW(hwnd, WM_CTLCOLORSTATIC, (WPARAM)dc, (LPARAM)box);
+    bool ok = GetBkColor(dc) == RGB(250,250,250) && GetTextColor(dc) == RGB(20,21,22);
+    SendMessageW(hwnd, WM_CTLCOLOREDIT, (WPARAM)dc, (LPARAM)field);
+    ok = ok && GetBkColor(dc) == RGB(233,230,225);
+    ok = ok && xui_window_set_edit_colors(window, edit, theme.tree.text, theme.tree.background) &&
+        xui_window_set_checkbox_colors(window, check, theme.tree.text, theme.tree.background) &&
+        xui_window_set_theme(window, NULL);
+    SendMessageW(hwnd, WM_CTLCOLOREDIT, (WPARAM)dc, (LPARAM)field);
+    ok = ok && GetBkColor(dc) == RGB(20,21,22);
+    SendMessageW(hwnd, WM_CTLCOLORSTATIC, (WPARAM)dc, (LPARAM)box);
+    ok = ok && GetBkColor(dc) == RGB(20,21,22);
+    ReleaseDC(hwnd, dc);
+    if (!ok) return false;
+#endif
+    return xui_window_step(window, 0, error, sizeof(error));
+}
+
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
@@ -105,7 +171,8 @@ int main(int argc, char **argv)
     const xui_widget_id content = xui_window_find(window, "content");
     const xui_window_splitter split = {XUI_SPLIT_X, 8, 95, 220};
     const char *items[] = {"Personal", "Work"};
-    if (!xui_window_attach_splitter(window, divider, sidebar, content, &split, 130) ||
+    if ((self_test && !xui_window_set_font(window, choice, NULL, 12)) ||
+        !xui_window_attach_splitter(window, divider, sidebar, content, &split, 130) ||
         !xui_window_set_items(window, choice, items, 2, 1) ||
         !xui_window_set_shortcut(window, XUI_KEY_ENTER, xui_window_primary_modifier(), "apply", edit) ||
         !xui_window_focus(window, edit)) goto done;
@@ -132,6 +199,9 @@ int main(int argc, char **argv)
 #ifdef _WIN32
         if (!check_file_drop(window, edit, content)) goto done;
 #endif
+        xui_window_destroy(window);
+        window = xui_window_open(360, 240, "xui control tests");
+        if (!window || !check_controls(window)) goto done;
         puts("PASS standalone xui C window");
     } else {
         while (!xui_window_closed(window)) {

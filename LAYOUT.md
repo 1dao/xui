@@ -28,8 +28,9 @@ Read a UTF-8 JSON file in the application and pass its bytes to
   to zero. Insets and dimensions are nonnegative.
 - `panel` accepts `children`, `color` and `radius`. `label` accepts
   `text`, `size`, `align` (`leading` or `center`), `color` and boolean `bold`.
-  `button` accepts `text` and `radius`. `tree` accepts `folders` and
-  `radius`. In a selectable-text tree, the radius also applies to the
+  `button` accepts `text`, `size` and `radius`. `tree` accepts `folders`,
+  `size`, `row_height`, background `color`, `overflow` and `radius`.
+  In a selectable-text tree, the radius also applies to the
   viewport focus outline. A `slot` reserves a rectangle for a control supplied by the
   host, such as a Win32 edit field. Fill in tree rows and `image` textures
   through the C API.
@@ -39,6 +40,40 @@ Read a UTF-8 JSON file in the application and pass its bytes to
 - An `edit` can set a single-line `placeholder` for editable modes and
   `scrollbar` to `"default"`, `"auto"` or `"hidden"`. The latter two apply
   to multiline and read-only edits.
+- Native `edit`, `checkbox` and `select` widgets accept logical font `size`
+  and an optional UTF-8 `font` name. Use `xui_window_set_font` for runtime
+  changes. Canvas labels, buttons and trees support size with a NULL family.
+  Win32 recreates native fonts when the window changes DPI.
+
+### Single-line lists and tree actions
+
+```json
+{"type":"tree","id":"events","left":0,"top":0,"right":0,"bottom":0,
+ "size":12,"row_height":21,"overflow":"ellipsis","color":"#FFFFFF"}
+```
+
+Use `xui_window_set_lines` to replace plain rows or `xui_window_append_lines`
+to append a batch to an empty tree or a previous line list. Pass one UTF-8
+string per row without CR/LF. A nonzero limit drops the oldest rows.
+Line IDs are decimal positions starting at zero. Ellipsis affects drawing
+only, so selection callbacks receive the complete label. Rich text retains
+its wrapping rules. `XUI_WINDOW_SCROLL_FOLLOW` follows only when already at
+the end. Use `XUI_WINDOW_SCROLL_END` to resume and
+`XUI_WINDOW_SCROLL_PRESERVE` to keep the viewport while reading.
+
+Declare an ordinary button after a sibling tree. Attach it to the selection
+with `xui_window_attach_tree_action`, or to a named node with
+`xui_window_attach_node_action`. Set different right insets for multiple
+buttons. Their click events carry the row's `node_id` and `node_label`.
+The button uses its layout dimensions and hides when the visible row is
+too small. `xui_window_tree_node_bounds` returns clipped window coordinates.
+Pass `XUI_INVALID_WIDGET` as the tree to detach.
+
+Win32 menus and selects derive background and foreground from the tree
+theme. Override them with `xui_window_set_popup_colors`. Native edit and
+checkbox overrides survive theme changes. Win32 checkboxes use the nearest
+opaque panel background by default. The native window and control handles
+are borrowed and must be reacquired after replacing a control.
 
 `tree:set_folder_icons({"id"})` shows the folder glyph on the listed rows,
 including rows without children. Pass an empty table to clear those icons.

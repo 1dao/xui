@@ -43,6 +43,7 @@ struct xui_window_host {
     HRESULT render_status;
     HFONT edit_font;
     UINT edit_font_dpi;
+    RECT limits;
     xui_window_control_event control_event;
     xui_window_shortcut_event shortcut_event;
     xui_window_layout_update layout_update;
@@ -309,9 +310,99 @@ static unsigned dispatch_input(void *context, const xui_input_event *event)
     return flags;
 }
 
+void *_xui_host_native(xui_window_host *host, xui_widget_id id)
+{
+    return id == XUI_ROOT ? host->hwnd : GetDlgItem(host->hwnd, (int)id);
+}
+
+bool _xui_host_limits(xui_window_host *host, int w, int h, int mw, int mh)
+{
+    host->limits = (RECT){w, h, mw, mh};
+    return true;
+}
+
+bool _xui_host_icon(xui_window_host *host, void *icon)
+{
+    SendMessageW(host->hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
+    SendMessageW(host->hwnd, WM_SETICON, ICON_SMALL, (LPARAM)icon);
+    return true;
+}
+
+typedef struct {
+    wchar_t family[LF_FACESIZE];
+    float size;
+    HFONT handle;
+    UINT dpi;
+} control_font;
+
+static LRESULT CALLBACK font_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data)
+{
+    if (msg != WM_NCDESTROY) return DefSubclassProc(hwnd, msg, wp, lp);
+    control_font *font = (control_font *)data;
+    RemoveWindowSubclass(hwnd, font_proc, id);
+    LRESULT result = DefSubclassProc(hwnd, msg, wp, lp);
+    DeleteObject(font->handle);
+    free(font);
+    return result;
+}
+
+static bool apply_font(HWND hwnd, control_font *font, UINT dpi)
+{
+    if (!dpi || font->size > 4096) return false;
+    if (font->dpi != dpi) {
+        HFONT handle = CreateFontW(-(int)fmaxf(1, roundf(font->size * dpi / 96)), 0, 0, 0, FW_NORMAL,
+            FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, DEFAULT_PITCH, font->family);
+        if (!handle) return false;
+        HFONT old = font->handle;
+        font->handle = handle;
+        font->dpi = dpi;
+        SendMessageW(hwnd, WM_SETFONT, (WPARAM)handle, TRUE);
+        if (old) DeleteObject(old);
+    }
+    return true;
+}
+
+static bool install_font(HWND hwnd, control_font next)
+{
+    next.handle = NULL;
+    next.dpi = 0;
+    DWORD_PTR data = 0;
+    GetWindowSubclass(hwnd, font_proc, 0, &data);
+    control_font *font = data ? (control_font *)data : calloc(1, sizeof(*font));
+    if (!font) return false;
+    if (!SetWindowSubclass(hwnd, font_proc, 0, (DWORD_PTR)font) ||
+        !apply_font(hwnd, &next, GetDpiForWindow(hwnd))) {
+        if (!data) { RemoveWindowSubclass(hwnd, font_proc, 0); free(font); }
+        return false;
+    }
+    if (font->handle) DeleteObject(font->handle);
+    *font = next;
+    return true;
+}
+
+bool _xui_host_font(xui_window_host *host, xui_widget_id id, const char *family, float size)
+{
+    HWND hwnd = GetDlgItem(host->hwnd, (int)id);
+    control_font next = {.size = size};
+    return hwnd && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, family && *family ? family : "Segoe UI",
+        -1, next.family, LF_FACESIZE) && install_font(hwnd, next);
+}
+
+bool _xui_host_checkbox_colors(xui_window_host *host, xui_widget_id id, xui_color background, xui_color text)
+{
+    widget *item = &host->ui->widgets[id];
+    item->native_background = background;
+    item->native_text = text;
+    HWND hwnd = GetDlgItem(host->hwnd, (int)id);
+    if (hwnd) InvalidateRect(hwnd, NULL, TRUE);
+    return hwnd != NULL;
+}
+
 static bool sync_control(xui_window_host *window, HWND control, UINT dpi)
 {
-    if (window->edit_font && (HFONT)SendMessageW(control, WM_GETFONT, 0, 0) != window->edit_font)
+    DWORD_PTR data = 0;
+    if (GetWindowSubclass(control, font_proc, 0, &data)) apply_font(control, (control_font *)data, dpi);
+    else if (window->edit_font && (HFONT)SendMessageW(control, WM_GETFONT, 0, 0) != window->edit_font)
         SendMessageW(control, WM_SETFONT, (WPARAM)window->edit_font, TRUE);
     const window_edit *edit = edit_state(control);
     if (edit) {
@@ -414,6 +505,20 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     if (xui_win32_input_message(window->input, hwnd, message, wparam, lparam, false,
         dispatch_input, window, &result)) return result;
     switch (message) {
+    case WM_GETMINMAXINFO: {
+        const RECT limits = window->limits;
+        MINMAXINFO *info = (MINMAXINFO *)lparam;
+        UINT dpi = GetDpiForWindow(hwnd);
+        RECT frame = {0};
+        AdjustWindowRectExForDpi(&frame, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), FALSE,
+            (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE), dpi);
+        int dx = frame.right - frame.left, dy = frame.bottom - frame.top;
+        if (limits.left) info->ptMinTrackSize.x = dx + MulDiv(limits.left, dpi, 96);
+        if (limits.top) info->ptMinTrackSize.y = dy + MulDiv(limits.top, dpi, 96);
+        if (limits.right) info->ptMaxTrackSize.x = dx + MulDiv(limits.right, dpi, 96);
+        if (limits.bottom) info->ptMaxTrackSize.y = dy + MulDiv(limits.bottom, dpi, 96);
+        return 0;
+    }
     case WM_DROPFILES: {
         const HDROP files = (HDROP)wparam;
         POINT client;
@@ -472,8 +577,19 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     case WM_CTLCOLORSTATIC: {
         const HDC dc = (HDC)wparam;
         const window_edit *state = edit_state((HWND)lparam);
-        const COLORREF background = state ? state->background : RGB(26, 36, 50);
-        SetTextColor(dc, state ? state->text : xui_win32_color(xui_default_tree_style().text));
+        xui_color fill = window->ui->theme.tree.background, ink = window->ui->theme.tree.text;
+        xui_widget_id slot = (xui_widget_id)GetDlgCtrlID((HWND)lparam);
+        if (!state && slot < window->ui->count) {
+            const widget *item = &window->ui->widgets[slot];
+            if (item->native_text.a) ink = item->native_text;
+            if (item->native_background.a) fill = item->native_background;
+            else for (xui_widget_id parent = item->parent; parent != NONE; parent = window->ui->widgets[parent].parent) {
+                xui_color color = window->ui->widgets[parent].color;
+                if (color.a == 255) { fill = color; break; }
+            }
+        }
+        const COLORREF background = state ? state->background : xui_win32_color(fill);
+        SetTextColor(dc, state ? state->text : xui_win32_color(ink));
         SetBkColor(dc, background);
         SetDCBrushColor(dc, background);
         return (LRESULT)GetStockObject(DC_BRUSH);
@@ -757,8 +873,8 @@ bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, c
     }
     state->window = window;
     state->mode = mode;
-    const xui_color background = {26, 36, 50, 255};
-    const xui_tree_style tree = xui_default_tree_style();
+    const xui_tree_style tree = window->ui->theme.tree;
+    const xui_color background = tree.background;
     state->background = xui_win32_color(background);
     state->text = xui_win32_color(tree.text);
     state->placeholder = placeholder;
@@ -783,9 +899,11 @@ bool _xui_window_host_set_edit_colors(xui_window_host *window, xui_widget_id slo
     const HWND edit = GetDlgItem(window->hwnd, (int)slot);
     window_edit *state = edit_state(edit);
     if (!state) return false;
+    window->ui->widgets[slot].native_background = background;
+    window->ui->widgets[slot].native_text = text;
+    const xui_tree_style tree = window->ui->theme.tree;
     state->background = xui_win32_color(background);
     state->text = xui_win32_color(text);
-    const xui_tree_style tree = xui_default_tree_style();
     xui_win32_edit_scrollbar_set_colors(state->scrollbar, (xui_win32_scrollbar_colors){background, tree.indicator, tree.hover});
     InvalidateRect(edit, NULL, TRUE);
     return true;
@@ -917,9 +1035,11 @@ static bool set_select_index(HWND native, int value)
 static xui_win32_combo_style combo_style(const xui_window_host *window)
 {
     const xui_theme theme = xui_get_theme(window->ui);
-    const xui_color background = window->ui->widgets[XUI_ROOT].color;
+    const widget *root = &window->ui->widgets[XUI_ROOT];
+    const xui_color background = root->native_background.a ? root->native_background : theme.tree.background;
+    const xui_color text = root->native_text.a ? root->native_text : theme.tree.text;
     const xui_color outline = _xui_control_outline(&theme);
-    return (xui_win32_combo_style){background, background, outline, theme.tree.text,
+    return (xui_win32_combo_style){background, background, outline, text,
         theme.tree.indicator, theme.tree.selected, outline, 7};
 }
 
@@ -927,8 +1047,19 @@ void _xui_window_host_update_theme(xui_window_host *window)
 {
     const xui_win32_combo_style style = combo_style(window);
     const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
-    for (HWND control = GetWindow(window->hwnd, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT))
-        xui_win32_combo_set_style(control, style);
+    const xui_tree_style tree = window->ui->theme.tree;
+    for (HWND control = GetWindow(window->hwnd, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT)) {
+        window_edit *edit = edit_state(control);
+        xui_widget_id id = (xui_widget_id)GetDlgCtrlID(control);
+        if (edit && id < window->ui->count) {
+            const widget *item = &window->ui->widgets[id];
+            xui_color fill = item->native_background.a ? item->native_background : tree.background;
+            edit->background = xui_win32_color(fill);
+            edit->text = xui_win32_color(item->native_text.a ? item->native_text : tree.text);
+            xui_win32_edit_scrollbar_set_colors(edit->scrollbar, (xui_win32_scrollbar_colors){fill, tree.indicator, tree.hover});
+        } else xui_win32_combo_set_style(control, style);
+        InvalidateRect(control, NULL, TRUE);
+    }
     leave_dpi_context(previous);
 }
 
@@ -1016,7 +1147,9 @@ bool _xui_window_host_set_select_items(xui_window_host *window, xui_widget_id sl
     bool updated = false;
     if (native) {
         SetWindowLongPtrW(native, GWLP_ID, (LONG_PTR)slot);
+        DWORD_PTR data = 0;
         updated = (xui_widget_id)GetDlgCtrlID(native) == slot &&
+            (!GetWindowSubclass(old, font_proc, 0, &data) || install_font(native, *(control_font *)data)) &&
             SetWindowPos(native, old, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) &&
             sync_control(window, native, GetDpiForWindow(window->hwnd));
         if (updated) {
@@ -1269,8 +1402,12 @@ xui_window_result _xui_window_host_popup_menu(xui_window_host *window, xui_point
         if (i == count) {
             const UINT placement = alignment == XUI_POPUP_ALIGN_RIGHT ? TPM_RIGHTALIGN : TPM_LEFTALIGN;
             const xui_theme theme = xui_get_theme(window->ui);
-            const xui_win32_popup_menu_style style = {{7, window->ui->widgets[XUI_ROOT].color, _xui_control_outline(&theme)},
-                theme.tree.selected, theme.tree.hover, theme.tree.text};
+            const xui_color bg = window->ui->widgets[XUI_ROOT].native_background;
+            const xui_color fg = window->ui->widgets[XUI_ROOT].native_text;
+            const xui_color fill = bg.a ? bg : theme.tree.background;
+            const xui_color ink = fg.a ? fg : theme.tree.text;
+            const xui_win32_popup_menu_style style = {{7, fill, _xui_control_outline(&theme)},
+                theme.tree.selected, theme.tree.hover, ink};
             UINT command;
             if (_xui_win32_popup_menu_show(window->hwnd, window->hwnd, anchor, TPM_RIGHTBUTTON | placement,
                     widget ? &field_top : NULL, native, count, style, &command)) {

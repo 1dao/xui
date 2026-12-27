@@ -32,6 +32,8 @@ typedef struct {
     size_t item_count;
     int value; /* Checkbox 0/1, select one-based or 0 for no selection. */
     xui_edit_options edit_options;
+    const char *font_family;
+    float font_size;
 } xui_layout_control;
 typedef struct {
     const char *id, *first, *second;

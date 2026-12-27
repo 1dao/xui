@@ -305,6 +305,56 @@ static bool click_primary(xui_ui *ui, xui_point position)
            (primary_pointer(ui, XUI_INPUT_POINTER_UP, position) & XUI_INPUT_HANDLED);
 }
 
+static bool measure_line(void *context, const char *text, float size, xui_point *extent)
+{
+    (void)context;
+    *extent = (xui_point){(float)strlen(text) * 4, size};
+    return true;
+}
+
+static void check_line(void *context, xui_rect bounds, const char *text, float size,
+                       xui_color color, xui_text_alignment alignment)
+{
+    (void)bounds; (void)color;
+    if (alignment != XUI_TEXT_LEADING) return;
+    CHECK(size == 12 && strstr(text, "...") && (strlen(text) - 3) % 3 == 0);
+    ++((fixture *)context)->tree_rows;
+}
+
+static void test_row_actions(void)
+{
+    const char json[] = "{\"type\":\"tree\",\"id\":\"log\",\"width\":120,\"height\":40,"
+        "\"size\":12,\"row_height\":20,\"overflow\":\"ellipsis\"}";
+    fixture test = {.ui = xui_create((xui_color){0})};
+    xui_resize(test.ui, 150, 90);
+    xui_layout *layout = xui_layout_load(test.ui, XUI_ROOT, json, sizeof(json)-1, NULL);
+    CHECK(layout);
+    test.tree = xui_layout_find(layout, "log");
+    const char *label = "日志测试日志测试日志测试日志测试";
+    const xui_tree_node nodes[] = {{"a",label,0,false},{"b",label,0,false},{"c",label,0,false}};
+    CHECK(xui_set_tree_nodes(test.ui, test.tree, nodes, 3, false));
+    xui_widget_id button = xui_add_button(test.ui, XUI_ROOT, (xui_rect){0,0,16,16}, "x", click, &test, NULL);
+    CHECK(xui_attach_node_action(test.ui, test.tree, "b", button, 3, true));
+    xui_rect bounds;
+    CHECK(!xui_get_visible_bounds(test.ui, button, &bounds));
+    primary_pointer(test.ui, XUI_INPUT_POINTER_MOVE, (xui_point){35,25});
+    CHECK(xui_get_visible_bounds(test.ui, button, &bounds) && bounds.y == 22);
+    CHECK(click_primary(test.ui, (xui_point){bounds.x+5, bounds.y+5}) && test.clicks == 1);
+    CHECK(xui_attach_node_action(test.ui, test.tree, "b", button, 3, false));
+    CHECK(xui_tree_set_scroll(test.ui, test.tree, 20));
+    CHECK(xui_get_visible_bounds(test.ui, button, &bounds) && bounds.y == 2);
+    CHECK(!xui_tree_node_bounds(test.ui, test.tree, "a", &bounds));
+    xui_renderer renderer = {.context=&test, .set_clip=set_clip, .fill_rectangle=fill,
+        .draw_text=check_line, .measure_text=measure_line};
+    xui_draw(test.ui, &renderer);
+    CHECK(test.tree_rows == 2);
+    const char *key, *full;
+    CHECK(xui_tree_set_selection(test.ui, test.tree, "b") &&
+        xui_tree_get_selection(test.ui, test.tree, &key, &full) && !strcmp(full, label));
+    xui_layout_free(layout);
+    xui_destroy(test.ui);
+}
+
 static void test_pointer_capture(void)
 {
     fixture first = {.ui = xui_create((xui_color){0, 0, 0, 255})};
@@ -1346,6 +1396,7 @@ int main(void)
     test_button_shortcut();
     test_input();
     test_pointer_capture();
+    test_row_actions();
     test_splitter();
     test_scrollbar();
     test_text_selection();

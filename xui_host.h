@@ -4,6 +4,11 @@
 #include "xui.h"
 
 typedef struct xui_window_host xui_window_host;
+void *_xui_host_native(xui_window_host *host, xui_widget_id id);
+bool _xui_host_limits(xui_window_host *host, int min_w, int min_h, int max_w, int max_h);
+bool _xui_host_icon(xui_window_host *host, void *icon);
+bool _xui_host_font(xui_window_host *host, xui_widget_id id, const char *family, float size);
+bool _xui_host_checkbox_colors(xui_window_host *host, xui_widget_id id, xui_color background, xui_color text);
 typedef void (*xui_window_control_event)(void *context, xui_widget_id slot, bool submit);
 typedef bool (*xui_window_shortcut_event)(void *context, const xui_input_event *key, xui_widget_id edit);
 typedef void (*xui_window_layout_update)(void *context);
@@ -24,12 +29,12 @@ bool _xui_window_host_step(xui_window_host *host, int wait_ms, char *error, size
 void _xui_window_host_redraw(xui_window_host *host);
 xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form *form,
     const xui_form_style *style, char *error, size_t capacity);
+void _xui_window_host_update_theme(xui_window_host *host);
 #ifdef _WIN32
 #include <windows.h>
 HWND _xui_window_host_win32_edit(xui_window_host *host, xui_widget_id slot);
 xui_texture _xui_window_host_win32_create_texture(xui_window_host *host, const void *rgba, size_t length,
     uint32_t width, uint32_t height, uint32_t pitch);
-void _xui_window_host_update_theme(xui_window_host *host);
 bool _xui_window_host_set_title_bar(xui_window_host *host, const xui_window_title_bar *title_bar);
 bool _xui_window_host_set_frame_colors(xui_window_host *host, const xui_color *caption,
     const xui_color *text, const xui_color *border);

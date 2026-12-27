@@ -224,6 +224,13 @@ bool xui_set_enabled(xui_ui *ui, xui_widget_id id, bool enabled);
 bool xui_is_enabled(const xui_ui *ui, xui_widget_id id);
 /* Returns the unclipped rectangle in logical window coordinates, even when hidden. */
 bool xui_get_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *bounds);
+/* Window coordinates, excluding the scrollbar. NULL node queries the selection. */
+bool xui_tree_node_bounds(const xui_ui *ui, xui_widget_id tree, const char *node, xui_rect *bounds);
+/* Anchor a later sibling button to the selected row. Pass XUI_INVALID_WIDGET to detach. */
+bool xui_attach_tree_action(xui_ui *ui, xui_widget_id tree, xui_widget_id button, float right);
+/* Bind to a stable node ID, optionally visible only on row hover or button focus. */
+bool xui_attach_node_action(xui_ui *ui, xui_widget_id tree, const char *node, xui_widget_id button,
+                            float right, bool hover_only);
 /* Returns the visible, clipped rectangle in logical window coordinates. */
 bool xui_get_visible_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *bounds);
 bool xui_set_button_callback(xui_ui *ui, xui_widget_id id, xui_click_fn click, void *context);

@@ -13,14 +13,14 @@ enum property {
     TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
     COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, MODE, CHECKED, ITEMS,
     SELECTED, BOLD, VISIBLE, PLACEHOLDER, SCROLLBAR, SPLITTER, TITLE_BAR, THEME,
-    FLOW, PADDING, GAP, GROW, SCROLL, PROPERTY_COUNT
+    FLOW, PADDING, GAP, GROW, SCROLL, FONT_FAMILY, ROW_HEIGHT, TEXT_OVERFLOW, PROPERTY_COUNT
 };
 
 static const char *const property_names[] = {
     "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
     "color", "radius", "align", "folders", "children", "on_click", "on_select",
     "mode", "checked", "items", "selected", "bold", "visible", "placeholder", "scrollbar",
-    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow", "scroll"
+    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow", "scroll", "font", "row_height", "overflow"
 };
 
 typedef struct {
@@ -347,8 +347,10 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, js
         return fail(error, name, "scroll must be vertical on a panel");
 
     if ((values[CHILDREN] && (!panel || !json_is_arr(values[CHILDREN]))) ||
-        (values[TEXT] && !label && !button && !edit && !checkbox) || (values[SIZE] && !label) ||
-        (values[COLOR] && !panel && !label) || (values[ALIGN] && !label) ||
+        (values[TEXT] && !label && !button && !edit && !checkbox) ||
+        (values[SIZE] && !label && !button && !tree && !edit && !checkbox && !select) ||
+        (values[FONT_FAMILY] && ((!edit && !checkbox && !select) || !string_value(values[FONT_FAMILY]))) ||
+        (values[COLOR] && !panel && !label && !tree) || (values[ALIGN] && !label) ||
         (values[BOLD] && (!label || !json_is_bool(values[BOLD]))) ||
         (values[RADIUS] && !panel && !button && !tree) ||
         (values[FOLDERS] && (!tree || !json_is_bool(values[FOLDERS]))) ||
@@ -393,6 +395,18 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, js
     if (widget == XUI_INVALID_WIDGET || !remember_widget(layout, name, widget, slot || edit))
         return fail(error, name, "could not create widget");
     xui_layout_control *control = &layout->entries[layout->count - 1].control;
+    if (values[SIZE] && !_xui_valid_font_size(size)) return fail(error, name, "invalid font size");
+    if (values[SIZE] && (tree || button)) ui->widgets[widget].font_size = size;
+    if (values[ROW_HEIGHT] && (!tree || !read_number(values[ROW_HEIGHT], &ui->widgets[widget].row_height) ||
+        ui->widgets[widget].row_height < 1)) return fail(error, name, "invalid tree row height");
+    if (values[TEXT_OVERFLOW]) {
+        if (!tree || !json_equals_str(values[TEXT_OVERFLOW], "ellipsis")) return fail(error, name, "invalid tree overflow");
+        ui->widgets[widget].ellipsis = true;
+    }
+    if (tree) {
+        if (values[COLOR]) ui->widgets[widget].color = color;
+        _xui_update_tree_style(ui, &ui->widgets[widget]);
+    }
     layout->entries[layout->count - 1].theme = theme;
     if (values[SPLITTER] &&
         !read_splitter(&layout->entries[layout->count - 1].splitter, name, widget, values[SPLITTER], error))
@@ -402,6 +416,8 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, js
         *control = (xui_layout_control){
             .type = edit ? XUI_LAYOUT_CONTROL_EDIT : checkbox ? XUI_LAYOUT_CONTROL_CHECKBOX : XUI_LAYOUT_CONTROL_SELECT,
             .widget = widget, .id = name, .text = content,
+            .font_family = values[FONT_FAMILY] ? string_value(values[FONT_FAMILY]) : NULL,
+            .font_size = values[SIZE] ? size : values[FONT_FAMILY] ? 14 : 0,
         };
         if (!read_control(control, values, error)) return false;
     }

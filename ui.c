@@ -359,7 +359,9 @@ bool _xui_widget_rect(const xui_ui *ui, xui_widget_id id, xui_rect *bounds, xui_
         if (!_xui_widget_rect(ui, value->parent, bounds, clip)) return false;
         const widget *parent = &ui->widgets[value->parent];
         *clip = child_clip(parent, *bounds, *clip);
-        *bounds = translate(value->bounds, child_origin(parent, *bounds));
+        if (value->action_tree) {
+            if (!_xui_tree_action_bounds(ui, value, bounds)) return false;
+        } else *bounds = translate(value->bounds, child_origin(parent, *bounds));
         *clip = _xui_intersect(*bounds, *clip);
     }
     return clip->width > 0 && clip->height > 0;
@@ -368,6 +370,7 @@ bool _xui_widget_rect(const xui_ui *ui, xui_widget_id id, xui_rect *bounds, xui_
 bool xui_get_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *bounds)
 {
     if (!ui || id >= ui->count || !bounds) return false;
+    if (ui->widgets[id].action_tree) return _xui_tree_action_bounds(ui, &ui->widgets[id], bounds);
     *bounds = ui->widgets[id].bounds;
     for (id = ui->widgets[id].parent; id != NONE; id = ui->widgets[id].parent) {
         const widget *parent = &ui->widgets[id];
@@ -562,6 +565,8 @@ bool xui_set_theme(xui_ui *ui, const xui_theme *theme)
     const xui_theme resolved = theme ? *theme : _xui_default_theme();
     if (!_xui_valid_font_size(resolved.button.text_size) || !_xui_valid_tree_style(resolved.tree)) return false;
     ui->theme = resolved;
+    for (size_t i = 0; i < ui->count; ++i)
+        if (ui->widgets[i].tree) _xui_update_tree_style(ui, &ui->widgets[i]);
     ui->hovered = ui->pressed = _xui_no_hit;
     return true;
 }
@@ -576,6 +581,7 @@ void xui_destroy(xui_ui *ui)
     if (!ui) return;
     for (size_t index = 0; index < ui->count; ++index) {
         free(ui->widgets[index].text);
+        free(ui->widgets[index].action_node);
         free(ui->widgets[index].layout_event);
         _xui_release_tree(ui->widgets[index].tree);
     }
@@ -597,6 +603,7 @@ void _xui_rollback_widgets(xui_ui *ui, size_t checkpoint)
         if (value->previous == NONE) parent->first_child = NONE;
         else ui->widgets[value->previous].next = NONE;
         free(value->text);
+        free(value->action_node);
         free(value->layout_event);
         _xui_release_tree(value->tree);
     }
@@ -735,7 +742,7 @@ static void draw_button(const xui_ui *ui, xui_widget_id id, const widget *value,
     _xui_fill_widget(renderer, bounds, value->corner_radius, fill);
     if (id == ui->focused)
         _xui_draw_rounded_focus(renderer, bounds, value->corner_radius, _xui_control_outline(&ui->theme));
-    renderer->draw_text(context, bounds, value->text, style->text_size, text, XUI_TEXT_CENTER);
+    renderer->draw_text(context, bounds, value->text, value->font_size ? value->font_size : style->text_size, text, XUI_TEXT_CENTER);
 }
 
 static void activate_button(const widget *value)
@@ -787,7 +794,8 @@ static void draw_widget(const xui_ui *ui, xui_widget_id id, const xui_renderer *
 {
     const widget *value = &ui->widgets[id];
     if (value->hidden) return;
-    const xui_rect bounds = translate(value->bounds, parent);
+    xui_rect bounds = translate(value->bounds, parent);
+    if (value->action_tree && !_xui_tree_action_bounds(ui, value, &bounds)) return;
     const xui_rect clip = _xui_intersect(bounds, parent_clip);
     if (!(clip.width > 0 && clip.height > 0)) return;
 
@@ -841,7 +849,8 @@ static hit hit_test(const xui_ui *ui, xui_widget_id id, xui_point position, xui_
 {
     const widget *value = &ui->widgets[id];
     if (value->hidden || value->disabled) return _xui_no_hit;
-    const xui_rect bounds = translate(value->bounds, parent);
+    xui_rect bounds = translate(value->bounds, parent);
+    if (value->action_tree && !_xui_tree_action_bounds(ui, value, &bounds)) return _xui_no_hit;
     const xui_rect clip = _xui_intersect(bounds, parent_clip);
     if (!(position.x >= clip.x && position.x < clip.x + clip.width &&
           position.y >= clip.y && position.y < clip.y + clip.height)) return _xui_no_hit;
@@ -961,6 +970,13 @@ static bool _xui_pointer_up(xui_ui *ui, xui_point position)
 static bool _xui_pointer_scroll(xui_ui *ui, hit target, float rows)
 {
     if (!isfinite(rows) || rows == 0 || target.widget == NONE) return false;
+    xui_widget_id tree = ui->widgets[target.widget].action_tree;
+    if (tree) {
+        xui_rect bounds, clip;
+        if (!_xui_widget_rect(ui, tree, &bounds, &clip)) return false;
+        target.widget = tree;
+        target.viewport_height = clip.y + clip.height - bounds.y;
+    }
     if (_xui_tree_scroll(ui, target, rows)) return true;
     for (xui_widget_id id = target.widget; id != NONE; id = ui->widgets[id].parent) {
         widget *value = &ui->widgets[id];

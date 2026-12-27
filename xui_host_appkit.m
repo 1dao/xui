@@ -1,5 +1,7 @@
 #import "appkit.h"
+#import <QuartzCore/QuartzCore.h>
 #include "xui_host.h"
+#include "ui.inl"
 #include "utils.h"
 
 #include <stdio.h>
@@ -238,6 +240,61 @@
 static XUIWindowHost *native_window(const xui_window_host *host)
 {
     return (__bridge XUIWindowHost *)host;
+}
+
+void *_xui_host_native(xui_window_host *host, xui_widget_id id)
+{
+    XUIWindowHost *window = native_window(host);
+    if (id == XUI_ROOT) return (__bridge void *)window.window;
+    return (__bridge void *)[window.canvas viewWithTag:(NSInteger)id];
+}
+
+bool _xui_host_limits(xui_window_host *host, int w, int h, int mw, int mh)
+{
+    NSWindow *window = native_window(host).window;
+    window.contentMaxSize = NSMakeSize(mw ? mw : CGFLOAT_MAX, mh ? mh : CGFLOAT_MAX);
+    window.contentMinSize = NSMakeSize(w, h);
+    return true;
+}
+
+bool _xui_host_icon(xui_window_host *host, void *icon)
+{
+    NSButton *button = [native_window(host).window standardWindowButton:NSWindowDocumentIconButton];
+    button.image = (__bridge NSImage *)icon;
+    return button != nil;
+}
+
+bool _xui_host_font(xui_window_host *host, xui_widget_id id, const char *family, float size)
+{
+    NSView *view = [native_window(host).canvas viewWithTag:(NSInteger)id];
+    NSFont *font = family && *family ? [NSFont fontWithName:[NSString stringWithUTF8String:family] size:size]
+                                     : [NSFont systemFontOfSize:size];
+    if (!font) return false;
+    if ([view isKindOfClass:XUIWindowTextArea.class]) view = ((NSScrollView *)view).documentView;
+    if ([view isKindOfClass:NSTextView.class]) ((NSTextView *)view).font = font;
+    else if ([view isKindOfClass:NSControl.class]) ((NSControl *)view).font = font;
+    else return false;
+    return true;
+}
+
+static bool apply_checkbox_colors(xui_window_host *host, xui_widget_id id, xui_color bg, xui_color text)
+{
+    NSButton *button = (NSButton *)[native_window(host).canvas viewWithTag:(NSInteger)id];
+    if (![button isKindOfClass:NSButton.class]) return false;
+    button.wantsLayer = YES;
+    button.layer.backgroundColor = [NSColor colorWithSRGBRed:bg.r/255.0 green:bg.g/255.0 blue:bg.b/255.0 alpha:bg.a/255.0].CGColor;
+    NSColor *ink = text.a ? [NSColor colorWithSRGBRed:text.r/255.0 green:text.g/255.0 blue:text.b/255.0 alpha:text.a/255.0] : NSColor.labelColor;
+    button.attributedTitle = [[NSAttributedString alloc] initWithString:button.title
+        attributes:@{NSForegroundColorAttributeName:ink, NSFontAttributeName:button.font ?: [NSFont systemFontOfSize:0]}];
+    return true;
+}
+
+bool _xui_host_checkbox_colors(xui_window_host *host, xui_widget_id id, xui_color bg, xui_color text)
+{
+    widget *item = &native_window(host).canvas.ui->widgets[id];
+    item->native_background = bg;
+    item->native_text = text;
+    return apply_checkbox_colors(host, id, bg, text);
 }
 
 bool _xui_window_host_set_file_drop(xui_window_host *host, xui_window_file_drag drag, xui_window_file_drop drop)
@@ -536,7 +593,7 @@ bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, con
     }
 }
 
-bool _xui_window_host_set_edit_colors(xui_window_host *host, xui_widget_id slot, xui_color background, xui_color text)
+static bool apply_edit_colors(xui_window_host *host, xui_widget_id slot, xui_color background, xui_color text)
 {
     @autoreleasepool {
         NSView *control = [native_window(host).canvas viewWithTag:(NSInteger)slot];
@@ -558,6 +615,33 @@ bool _xui_window_host_set_edit_colors(xui_window_host *host, xui_widget_id slot,
             return false;
         }
         return true;
+    }
+}
+
+bool _xui_window_host_set_edit_colors(xui_window_host *host, xui_widget_id slot, xui_color background, xui_color text)
+{
+    if (!apply_edit_colors(host, slot, background, text)) return false;
+    widget *item = &native_window(host).canvas.ui->widgets[slot];
+    item->native_background = background;
+    item->native_text = text;
+    return true;
+}
+
+void _xui_window_host_update_theme(xui_window_host *host)
+{
+    XUIWindowCanvas *canvas = native_window(host).canvas;
+    xui_ui *ui = canvas.ui;
+    for (NSView *view in canvas.subviews) {
+        xui_widget_id slot = (xui_widget_id)view.tag;
+        if (slot >= ui->count) continue;
+        const widget *item = &ui->widgets[slot];
+        xui_color bg = item->native_background, ink = item->native_text;
+        if (!ink.a) ink = ui->theme.tree.text;
+        if ([view isKindOfClass:NSButton.class] && ![view isKindOfClass:NSPopUpButton.class]) {
+            apply_checkbox_colors(host, slot, bg, ink);
+        } else if ([view isKindOfClass:NSTextField.class] || [view isKindOfClass:XUIWindowTextArea.class]) {
+            apply_edit_colors(host, slot, bg.a ? bg : ui->theme.tree.background, ink);
+        }
     }
 }
 
@@ -697,7 +781,6 @@ bool _xui_window_host_attach_choice(xui_window_host *host, const xui_layout_cont
             NSString *caption = [NSString stringWithUTF8String:control->text];
             if (!caption) return false;
             native = [NSButton checkboxWithTitle:caption target:window action:@selector(choiceChanged:)];
-            if (@available(macOS 10.14, *)) native.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         } else {
             NSArray<NSMenuItem *> *items = choice_items(window, control->widget, control->items, control->item_count);
             if (!items) return false;

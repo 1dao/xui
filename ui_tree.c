@@ -22,7 +22,7 @@ struct tree_data {
     tree_node *nodes;
     tree_node **by_id;
     size_t *visible;
-    size_t count, visible_count, selected, keyboard, references;
+    size_t count, visible_count, selected, keyboard, references, line_capacity;
     float scroll;
     float layout_width, row_height, text_size, indent;
     bool layout_ready;
@@ -65,7 +65,15 @@ bool _xui_valid_tree_style(xui_tree_style style)
 
 static const xui_tree_style *tree_style(const xui_ui *ui, const widget *value)
 {
-    return value->use_theme ? &ui->theme.tree : &value->tree_style;
+    return value->use_theme && !value->font_size && !value->row_height ?
+        &ui->theme.tree : &value->tree_style;
+}
+
+void _xui_update_tree_style(xui_ui *ui, widget *item)
+{
+    if (item->use_theme) item->tree_style = ui->theme.tree;
+    if (item->font_size) item->tree_style.text_size = item->font_size;
+    if (item->row_height) item->tree_style.row_height = item->row_height;
 }
 
 void _xui_release_tree(tree_data *tree)
@@ -125,6 +133,16 @@ static int compare_nodes(const void *left, const void *right)
 static const tree_node *find_node(const tree_data *tree, const char *id)
 {
     if (!tree->count || !id) return NULL;
+    if (tree->line_capacity) {
+        if (!*id || (*id == '0' && id[1])) return NULL;
+        size_t index = 0;
+        for (; *id; ++id) {
+            if (*id < '0' || *id > '9') return NULL;
+            index = index * 10 + (size_t)(*id - '0');
+            if (index >= tree->count) return NULL;
+        }
+        return &tree->nodes[index];
+    }
     size_t low = 0, high = tree->count;
     while (low < high) {
         const size_t middle = low + (high - low) / 2;
@@ -425,6 +443,86 @@ bool xui_refresh_tree_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *n
                             const char *selection)
 {
     return refresh_tree_nodes(ui, id, nodes, count, NULL, selection);
+}
+
+/* Flat line IDs describe positions. Keep IDs and row geometry when the oldest labels roll off. */
+static bool append_rows(tree_data *tree, const char *const *lines, size_t count, size_t drop)
+{
+    const size_t kept = tree->count - drop, total = kept + count;
+    if (total > SIZE_MAX / sizeof(tree_node)) return false;
+    if (total > tree->line_capacity) {
+        size_t capacity = total > SIZE_MAX / sizeof(tree_node) / 2 ? total : total * 2;
+        tree_node *nodes = calloc(capacity, sizeof(*nodes));
+        size_t *visible = calloc(capacity, sizeof(*visible));
+        if (!nodes || !visible) { free(nodes); free(visible); return false; }
+        if (tree->count) memcpy(nodes, tree->nodes, tree->count * sizeof(*nodes));
+        for (size_t i = 0; i < capacity; ++i) visible[i] = i;
+        free(tree->nodes);
+        free(tree->visible);
+        tree->nodes = nodes;
+        tree->visible = visible;
+        tree->line_capacity = capacity;
+    }
+    char **added = count ? calloc(count, sizeof(*added)) : NULL;
+    if (count && !added) return false;
+    for (size_t i = 0; i < count; ++i) {
+        if (!lines[i] || strpbrk(lines[i], "\r\n") || !(added[i] = xui_copy_string(lines[i]))) goto fail;
+    }
+    for (size_t i = tree->count; i < total; ++i) {
+        char key[3 * sizeof(size_t) + 1];
+        snprintf(key, sizeof(key), "%zu", i);
+        tree->nodes[i] = (tree_node){.id = xui_copy_string(key), .subtree_end = i + 1};
+        if (!tree->nodes[i].id) {
+            for (size_t j = tree->count; j < i; ++j) free(tree->nodes[j].id);
+            goto fail;
+        }
+    }
+    for (size_t i = 0; i < drop; ++i) free(tree->nodes[i].label);
+    if (drop) for (size_t i = 0; i < kept; ++i) tree->nodes[i].label = tree->nodes[i + drop].label;
+    for (size_t i = total; i < tree->count; ++i) free(tree->nodes[i].id);
+    for (size_t i = 0; i < count; ++i) tree->nodes[kept + i].label = added[i];
+    tree->count = tree->visible_count = total;
+    if (tree->selected != NONE) tree->selected = tree->selected < drop ? NONE : tree->selected - drop;
+    if (tree->keyboard != NONE) tree->keyboard = tree->keyboard < drop ? NONE : tree->keyboard - drop;
+    free(added);
+    return true;
+fail:
+    for (size_t i = 0; i < count; ++i) free(added[i]);
+    free(added);
+    return false;
+}
+
+bool _xui_tree_lines(xui_ui *ui, xui_widget_id id, const char *const *lines, size_t count,
+                     bool append, size_t limit, bool end, bool preserve)
+{
+    if (id >= ui->count || !ui->widgets[id].tree || (count && !lines)) return false;
+    widget *item = &ui->widgets[id];
+    tree_data *old = item->tree;
+    size_t before = append ? old->count : 0;
+    if (count > SIZE_MAX - before) return false;
+    size_t total = before + count;
+    size_t drop = limit && total > limit ? total - limit : 0;
+    if (before && !old->line_capacity) return false;
+    if (drop > before) { lines += drop - before; count -= drop - before; drop = before; }
+    float position = 0, maximum;
+    if (preserve && !xui_tree_get_scroll(ui, id, &position, &maximum)) position = old->scroll;
+    if (append && old->references == 1) {
+        if (!append_rows(old, lines, count, drop)) return false;
+        if (ui->hovered.widget == id) ui->hovered = _xui_no_hit;
+        if (ui->pressed.widget == id && !ui->pressed.scrollbar) ui->pressed = _xui_no_hit;
+    } else {
+        tree_data *replacement = create_tree(NULL, 0, NULL);
+        if (!replacement) return false;
+        for (size_t i = drop; i < before; ++i) {
+            const char *line = old->nodes[i].label;
+            if (!append_rows(replacement, &line, 1, 0)) { _xui_release_tree(replacement); return false; }
+        }
+        if (!append_rows(replacement, lines, count, 0)) { _xui_release_tree(replacement); return false; }
+        replace_tree(ui, id, replacement);
+    }
+    xui_tree_set_text_layout(ui, id, NULL);
+    item->tree->scroll = preserve ? fmaxf(0, position - drop * tree_style(ui, item)->row_height) : end ? FLT_MAX : 0;
+    return true;
 }
 
 bool xui_tree_get_selection(const xui_ui *ui, xui_widget_id id, const char **node_id, const char **label)
@@ -734,6 +832,87 @@ bool xui_tree_get_scroll(const xui_ui *ui, xui_widget_id id, float *position, fl
     return true;
 }
 
+bool xui_tree_node_bounds(const xui_ui *ui, xui_widget_id id, const char *node, xui_rect *out)
+{
+    if (!out || !ui || id >= ui->count || !ui->widgets[id].tree) return false;
+    const widget *item = &ui->widgets[id];
+    const tree_data *tree = item->tree;
+    const tree_node *match = node ? find_node(tree, node) : NULL;
+    if (node && !match) return false;
+    const size_t index = match ? (size_t)(match - tree->nodes) : tree->selected;
+    if (index == NONE) return false;
+    const size_t row = visible_row(tree, index);
+    xui_rect bounds, clip;
+    float scroll, limit;
+    if (row == NONE || !_xui_widget_rect(ui, id, &bounds, &clip) ||
+        !xui_tree_get_scroll(ui, id, &scroll, &limit)) return false;
+    const float h = tree_style(ui, item)->row_height;
+    const float y = tree_row_top(tree, h, row);
+    xui_rect rect = {bounds.x, bounds.y + y - scroll, bounds.width - XUI_SCROLLBAR_GUTTER,
+                     tree_row_top(tree, h, row + 1) - y};
+    *out = _xui_intersect(rect, clip);
+    return out->width > 0 && out->height > 0;
+}
+
+bool xui_attach_tree_action(xui_ui *ui, xui_widget_id id, xui_widget_id button, float right)
+{
+    return xui_attach_node_action(ui, id, NULL, button, right, false);
+}
+
+bool xui_attach_node_action(xui_ui *ui, xui_widget_id id, const char *node, xui_widget_id button,
+                            float right, bool hover_only)
+{
+    if (!ui || button >= ui->count || ui->widgets[button].kind != BUTTON || !isfinite(right) || right < 0)
+        return false;
+    widget *item = &ui->widgets[button];
+    if (id != NONE && (id >= button || !ui->widgets[id].tree || ui->widgets[id].parent != item->parent))
+        return false;
+    char *copy = id != NONE && node ? xui_copy_string(node) : NULL;
+    if (id != NONE && node && !copy) return false;
+    free(item->action_node);
+    item->action_node = copy;
+    item->action_hover = hover_only;
+    item->action_tree = id == NONE ? 0 : id;
+    item->action_inset = right;
+    return true;
+}
+
+bool _xui_tree_action_target(const xui_ui *ui, const widget *button, const char **node, const char **label)
+{
+    const tree_data *tree = ui->widgets[button->action_tree].tree;
+    const tree_node *match = button->action_node ? find_node(tree, button->action_node) :
+        tree->selected == NONE ? NULL : &tree->nodes[tree->selected];
+    if (!match) return false;
+    *node = match->id;
+    *label = match->label;
+    return true;
+}
+
+bool _xui_tree_action_bounds(const xui_ui *ui, const widget *button, xui_rect *bounds)
+{
+    xui_rect row;
+    if (button->action_hover && ui->focused != (size_t)(button - ui->widgets)) {
+        const char *node, *label;
+        if (!_xui_tree_action_target(ui, button, &node, &label)) return false;
+        if (ui->hovered.widget == button->action_tree) {
+            const tree_data *tree = ui->widgets[button->action_tree].tree;
+            if (ui->hovered.node >= tree->count || tree->nodes[ui->hovered.node].id != node) return false;
+        } else {
+            if (ui->hovered.widget == NONE) return false;
+            const widget *other = &ui->widgets[ui->hovered.widget];
+            const char *target;
+            if (other->action_tree != button->action_tree ||
+                !_xui_tree_action_target(ui, other, &target, &label) || target != node) return false;
+        }
+    }
+    if (!xui_tree_node_bounds(ui, button->action_tree, button->action_node, &row) ||
+        row.height < button->bounds.height || row.width < button->bounds.width + button->action_inset) return false;
+    *bounds = button->bounds;
+    bounds->x = row.x + row.width - bounds->width - button->action_inset;
+    bounds->y = row.y + (row.height - bounds->height) / 2;
+    return true;
+}
+
 bool xui_tree_set_scroll(xui_ui *ui, xui_widget_id id, float position)
 {
     float current, limit;
@@ -855,6 +1034,36 @@ static void draw_table_row(const widget *value, const xui_renderer *renderer, co
     renderer->fill_rectangle(context, (xui_rect){row.x, row.y + row.height - 0.5f, row.width, 1}, border);
 }
 
+/* Only visible single-line rows are measured. The source label stays intact. */
+static void draw_line(const xui_renderer *renderer, xui_rect bounds, const char *text, float size, xui_color ink)
+{
+    void *context = renderer->context;
+    xui_point extent;
+    if (!renderer->measure_text || !renderer->measure_text(context, text, size, &extent) || extent.x <= bounds.width) {
+        renderer->draw_text(context, bounds, text, size, ink, XUI_TEXT_LEADING);
+        return;
+    }
+    size_t low = 0, high = strlen(text);
+    if (high > SIZE_MAX - 4) return;
+    char *shortened = malloc(high + 4);
+    if (!shortened) return;
+    while (low < high) {
+        size_t mid = low + (high - low + 1) / 2;
+        while (mid < high && ((unsigned char)text[mid] & 0xc0) == 0x80) ++mid;
+        memcpy(shortened, text, mid);
+        memcpy(shortened + mid, "...", 4);
+        if (renderer->measure_text(context, shortened, size, &extent) && extent.x <= bounds.width) low = mid;
+        else {
+            high = mid - 1;
+            while (high > low && ((unsigned char)text[high] & 0xc0) == 0x80) --high;
+        }
+    }
+    memcpy(shortened, text, low);
+    memcpy(shortened + low, "...", 4);
+    renderer->draw_text(context, bounds, shortened, size, ink, XUI_TEXT_LEADING);
+    free(shortened);
+}
+
 void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *renderer,
                       xui_rect bounds, xui_rect clip)
 {
@@ -863,7 +1072,7 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
     const tree_data *tree = value->tree;
     const xui_text_geometry *geometry = &value->text_layout.geometry;
     void *context = renderer->context;
-    renderer->fill_rectangle(context, bounds, style->background);
+    renderer->fill_rectangle(context, bounds, value->color.a ? value->color : style->background);
     const scroll_metrics metrics = tree_scroll_metrics(value, style, bounds, clip);
     const float origin_y = bounds.y - metrics.scroll;
     const float right = bounds.x + bounds.width - XUI_SCROLLBAR_GUTTER;
@@ -916,6 +1125,10 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
         xui_rect text_bounds = tree_text_bounds(bounds, style, node, top, height, bubble);
         const float disclosure_x = text_bounds.x - disclosure_width;
         const bool branch = index + 1 < node->subtree_end;
+        if (value->ellipsis && !branch && !node->depth && !node->folder && !value->text_layout.height) {
+            text_bounds.x -= disclosure_width;
+            text_bounds.width += disclosure_width;
+        }
         const float middle = top + style->row_height * 0.5f;
         if ((node->folder || (branch && value->show_folders)) && text_bounds.x <= right)
             xui_paint_folder_icon(renderer, disclosure_x + 1, middle - XUI_FOLDER_ICON_HEIGHT * 0.5f);
@@ -997,7 +1210,8 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
             } else if (value->text_layout.draw) {
                 value->text_layout.draw(geometry->context, node->label, size, text_bounds, text);
             } else {
-                renderer->draw_text(context, text_bounds, node->label, size, text, XUI_TEXT_LEADING);
+                if (value->ellipsis) draw_line(renderer, text_bounds, node->label, size, text);
+                else renderer->draw_text(context, text_bounds, node->label, size, text, XUI_TEXT_LEADING);
             }
         }
         if (id == ui->focused && index == focus_row) {
