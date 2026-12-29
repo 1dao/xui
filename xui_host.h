@@ -30,9 +30,6 @@ void _xui_window_host_redraw(xui_window_host *host);
 xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form *form,
     const xui_form_style *style, char *error, size_t capacity);
 bool _xui_window_host_set_title_bar(xui_window_host *host, const xui_window_title_bar *title_bar);
-#ifdef __APPLE__
-xui_texture _xui_appkit_create_texture(xui_window *, const void *, size_t, uint32_t, uint32_t, size_t);
-#endif
 void _xui_window_host_update_theme(xui_window_host *host);
 #ifdef _WIN32
 #include <windows.h>
@@ -45,6 +42,7 @@ bool _xui_window_host_set_frame_colors(xui_window_host *host, const xui_color *c
 xui_text_layout _xui_window_host_text_layout(xui_window_host *host);
 void _xui_window_host_sync_controls(xui_window_host *host);
 void _xui_window_host_remove_control(xui_window_host *host, xui_widget_id slot);
+bool _xui_window_host_edit_borderless(xui_window_host *host, xui_widget_id slot, bool borderless);
 bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, const char *text,
     xui_edit_mode mode, const xui_edit_options *options);
 bool _xui_window_host_set_edit_colors(xui_window_host *host, xui_widget_id slot, xui_color background, xui_color text);

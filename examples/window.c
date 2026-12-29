@@ -1,4 +1,5 @@
 #include "xui.h"
+#include "image.h"
 #ifdef _WIN32
 #include "win32.h"
 #include <shlobj.h>
@@ -94,7 +95,7 @@ static bool check_controls(xui_window *window)
     const char json[] =
         "{\"type\":\"panel\",\"id\":\"box\",\"width\":300,\"height\":200,\"color\":\"#fafafa\",\"children\":["
         "{\"type\":\"checkbox\",\"id\":\"check\",\"size\":12,\"width\":90,\"height\":24},"
-        "{\"type\":\"edit\",\"id\":\"field\",\"top\":25,\"width\":160,\"height\":25},"
+        "{\"type\":\"edit\",\"id\":\"field\",\"borderless\":true,\"top\":25,\"width\":160,\"height\":25},"
         "{\"type\":\"select\",\"id\":\"combo\",\"top\":110,\"width\":160,\"height\":28,\"items\":[\"x\"]},"
         "{\"type\":\"tree\",\"id\":\"rows\",\"top\":60,\"width\":180,\"height\":40,"
         "\"row_height\":20,\"size\":12,\"overflow\":\"ellipsis\"},"
@@ -102,6 +103,13 @@ static bool check_controls(xui_window *window)
     char error[192];
     if (!xui_window_load_layout(window, json, sizeof(json)-1, error, sizeof(error))) return false;
     const xui_widget_id check = xui_window_find(window, "check"), edit = xui_window_find(window, "field");
+    const unsigned char rgba[] = {255, 0, 0, 255};
+    xui_texture texture = xui_window_create_texture(window, rgba, sizeof(rgba), 1, 1, 4);
+    if (!texture) return false;
+    xui_window_destroy_texture(texture);
+    if (!xui_window_set_edit_borderless(window, edit, false) ||
+        !xui_window_set_edit_borderless(window, edit, true) ||
+        xui_window_set_edit_borderless(window, check, true)) return false;
     const xui_widget_id rows = xui_window_find(window, "rows"), more = xui_window_find(window, "more");
     const char *lines[] = {"one", "two", "three", "four", "five"};
     const char *node, *label;

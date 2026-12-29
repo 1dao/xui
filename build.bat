@@ -126,7 +126,7 @@ copy /Y "examples\chat.layout.json" "bin\chat.layout.json" >nul || goto failed
 echo [INFO] Output: %CD%\bin\xui_demo%SUFFIX%.exe
 if "%RUN_TEST%"=="1" (
     cl %COMMON% %FLAGS% /c examples\window.c /Fo"%OBJDIR%\window_example.obj" || goto failed
-    link /nologo /INCREMENTAL:NO /OUT:"bin\xui_window_example%SUFFIX%.exe" "%OBJDIR%\window_example.obj" "bin\xui_window%SUFFIX%.lib" %WIN32_LIBS% || goto failed
+    link /nologo /INCREMENTAL:NO /OUT:"bin\xui_window_example%SUFFIX%.exe" "%OBJDIR%\window_example.obj" "bin\xui_window%SUFFIX%.lib" %WIN32_LIBS% windowscodecs.lib || goto failed
     "bin\xui_window_example%SUFFIX%.exe" --self-test || goto failed
     cl /nologo /std:c11 /utf-8 /W3 /I. %FLAGS% /c tests\ui_c_test.c /Fo"%OBJDIR%\ui_c_test.obj" || goto failed
     link /nologo /INCREMENTAL:NO /OUT:"%OBJDIR%\xui_c_test.exe" "%OBJDIR%\ui_c_test.obj" "%OBJDIR%\workspace_directory.obj" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed

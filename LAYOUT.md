@@ -38,7 +38,10 @@ Read a UTF-8 JSON file in the application and pass its bytes to
   transparent. Buttons and trees use the UI theme.
 - A widget can set `"visible": false` to start hidden with its anchors intact.
 - An `edit` can set a single-line `placeholder` for editable modes and
-  `scrollbar` to `"default"`, `"auto"` or `"hidden"`. The latter two apply
+  `borderless` to `true` when the parent draws the edit frame. This suppresses
+  the AppKit border and focus ring. Win32 edits are already borderless.
+  The same option is available in Lua and C (`xui_edit_options.borderless`).
+  Set `scrollbar` to `"default"`, `"auto"` or `"hidden"`. The latter two apply
   to multiline and read-only edits.
 - Native `edit`, `checkbox` and `select` widgets accept logical font `size`
   and an optional UTF-8 `font` name. Use `xui_window_set_font` for runtime
@@ -221,7 +224,7 @@ divider panel, `"splitter": {"axis":"x","first":"sidebar","second":"content",
 panels. The axis can be `"x"` or `"y"`. Optional `first_min` and `second_min`
 are the pane minimum sizes on that axis.
 
-On Win32, a panel can declare
+On Windows and macOS, a panel can declare
 `"window_title_bar": {"drag":"drag","minimize":"min","maximize":"max","close":"close"}`.
 The IDs refer to a drag panel and three buttons reserved for window commands.
 Other platforms keep their native title bar. The lower-level widget loader
@@ -269,23 +272,29 @@ The [Python ctypes example](tests/window_ctypes_test.py) shows the structure
 declarations and demonstrates layout loading, native edits, rich tree rows,
 and queued events. Run it on Windows with the path to either built DLL.
 
-#### Windows image APIs
+#### Windows and macOS image APIs
 
-[`image_win32.h`](image_win32.h) exposes the image APIs used by both the
+[`image.h`](image.h) exposes the image APIs used by both the
 shared window library and the Lua module.
 
-- `xui_win32_read_image_file()` reads PNG or JPEG bytes and reports the
-  MIME type. `xui_win32_decode_image()` produces premultiplied RGBA8
+- `xui_window_read_image_file()` reads PNG or JPEG bytes and reports the
+  MIME type. `xui_window_decode_image()` produces premultiplied RGBA8
   pixels; pass a maximum side for a scaled preview or zero for the
   original size. Release outputs with the matching image free functions.
-- `xui_window_win32_create_texture()` uploads those pixels into the
+- `xui_window_create_texture()` uploads those pixels into the
   window's renderer. The texture can be used with an image widget or a
   rich tree row. Clear or replace all uses before releasing it with
-  `xui_d3d11_destroy_texture()`.
-- `xui_window_win32_enable_image_paste()` opts an attached editor into
-  image paste. Poll `xui_window_win32_take_image_paste()` on the window's
+  `xui_window_destroy_texture()`.
+- `xui_window_enable_image_paste()` opts an attached editor into
+  image paste. Poll `xui_window_take_image_paste()` on the window's
   UI thread after stepping the event loop. Successful calls transfer an
   owned PNG buffer to the caller.
+
+Use `xui_window_enable_image_paste_with_capacity(window, target, capacity)`
+for a queue of 1–64 images (default 4). Enable it on a multiline editor.
+Re-enabling keeps the current queue and capacity. Static builds need
+`windowscodecs.lib` on Windows or `-framework ImageIO` on macOS.
+Existing Windows names in `image_win32.h` remain available.
 
 See the [Python ctypes image example](tests/window_image_ctypes_test.py).
 
@@ -375,7 +384,7 @@ Omitted fields restore the corresponding system colors, and
 `window:set_frame_colors(nil)` restores all three. Alpha is ignored. If the
 platform cannot apply frame colors, the method returns nil and an error string.
 
-On Win32, call `window:set_title_bar{drag = "title_drag", minimize = "minimize",
+On Windows and macOS, call `window:set_title_bar{drag = "title_drag", minimize = "minimize",
 maximize = "maximize", close = "close"}` after loading a layout to draw a
 single title bar in the client area. The drag ID names an empty panel and the
 other IDs name distinct buttons without `on_click` bindings. xui wires the
@@ -686,7 +695,7 @@ would overflow below the window, it opens above the widget. The operating
 system may further adjust placement near screen edges.
 A missing, hidden, or fully clipped anchor returns nil and an error.
 
-On Win32, `select` controls and popup menus use the window background and
+On Windows and macOS, `select` controls and popup menus use the window background and
 tree theme colors for their rows and selection. A select opens above its
 field when there is less usable room below and the list would overflow.
 
@@ -735,19 +744,19 @@ assert(xui.save_layout_file('example.layout.json', layout))
   the supplied document. Track any window changes you want to persist and
   put them in that document before saving.
 
-## Windows Lua images and forms
+## Windows and macOS Lua images and forms
 
 Load these APIs with `require('xui')`. Use the same window for a texture and the
 widget or rich text row that displays it.
 
 - `window:create_texture(pixels, width, height [, pitch])` uploads premultiplied
   RGBA8. The pitch defaults to `width * 4` and the string includes all scanlines.
-- `window:image_texture(bytes)` decodes an image through Windows Imaging
-  Component and returns the texture, width and height. Images are scaled to at
-  most 1024 pixels on their longest side.
-- `xui.read_image_file(path)` returns the bytes and MIME type for PNG and JPEG
-  files within the module's 20 MiB input limit.
-- `window:enable_image_paste(edit_id)` enables image paste on an attached edit.
+- `window:image_texture(bytes [, max_side])` returns a texture, width and height.
+  The longest side defaults to 1024 pixels. Pass zero to keep the original size.
+- `xui.read_image_file(path [, max_bytes])` returns the bytes and MIME type for PNG and JPEG
+  files. The optional byte limit may lower the 20 MiB ceiling.
+- `window:enable_image_paste(edit_id [, capacity])` enables image paste on an attached
+  multiline edit. Capacity defaults to 4 and accepts 1–64.
   Call `window:take_image_paste(edit_id)` after `step()` to consume queued PNG
   bytes. An empty queue returns no values and a failed image read returns
   `nil, error`. Ordinary text paste uses the edit control's normal behavior.

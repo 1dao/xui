@@ -1,6 +1,7 @@
 #import "appkit.h"
 #import <QuartzCore/QuartzCore.h>
 #include "xui_host.h"
+#include "image.h"
 #include "ui.inl"
 #include "utils.h"
 
@@ -286,8 +287,10 @@ bool _xui_window_host_set_title_bar(xui_window_host *host, const xui_window_titl
     return true;
 }
 
-xui_texture _xui_appkit_create_texture(xui_window *window, const void *pixels, size_t length,
-    uint32_t width, uint32_t height, size_t pitch)
+void xui_window_destroy_texture(xui_texture texture) { xui_metal_destroy_texture(texture); }
+
+xui_texture xui_window_create_texture(xui_window *window, const void *pixels, size_t length,
+    uint32_t width, uint32_t height, uint32_t pitch)
 {
     NSWindow *native = (__bridge NSWindow *)xui_window_native_handle(window);
     XUIWindowHost *host = (XUIWindowHost *)native.delegate;
@@ -596,6 +599,27 @@ void _xui_window_host_remove_splitter(xui_window_host *host, xui_widget_id divid
     _xui_window_host_remove_control(host, divider);
 }
 
+static bool edit_borderless(NSView *control, bool borderless)
+{
+    NSFocusRingType ring = borderless ? NSFocusRingTypeNone : NSFocusRingTypeDefault;
+    if ([control isKindOfClass:XUIWindowTextArea.class]) {
+        NSScrollView *scroll = (NSScrollView *)control;
+        scroll.borderType = borderless ? NSNoBorder : NSBezelBorder;
+        scroll.documentView.focusRingType = ring;
+    } else if ([control isKindOfClass:NSTextField.class]) {
+        NSTextField *field = (NSTextField *)control;
+        field.bezeled = !borderless;
+        if (borderless) field.bordered = NO;
+    } else return false;
+    control.focusRingType = ring;
+    return true;
+}
+
+bool _xui_window_host_edit_borderless(xui_window_host *host, xui_widget_id slot, bool borderless)
+{
+    return edit_borderless([native_window(host).canvas viewWithTag:(NSInteger)slot], borderless);
+}
+
 bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, const char *text, xui_edit_mode mode,
     const xui_edit_options *options)
 {
@@ -644,6 +668,7 @@ bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, con
             scroll.documentView = edit;
             control = scroll;
         }
+        if (options && options->borderless) edit_borderless(control, true);
         [window.canvas addSubview:control];
         [window syncControls];
         return true;
@@ -926,19 +951,101 @@ static NSView *form_control(const xui_form_field *field)
     return xui_appkit_dropdown_create(items, selected);
 }
 
+static NSString *form_callback(const xui_form *form, NSArray<NSView *> *controls, xui_form_submit_fn callback)
+{
+    if (!callback) return nil;
+    const char *values[XUI_FORM_MAX_FIELDS];
+    __attribute__((objc_precise_lifetime)) NSMutableArray<NSString *> *strings =
+        [NSMutableArray arrayWithCapacity:form->field_count];
+    for (size_t i = 0; i < form->field_count; ++i) {
+        NSString *value = form->fields[i].option_count
+            ? ((NSPopUpButton *)controls[i]).selectedItem.representedObject
+            : ((NSTextField *)controls[i]).stringValue;
+        values[i] = value.UTF8String;
+        if (!values[i]) return @"Could not read form fields";
+        [strings addObject:value];
+    }
+    const char *message = callback(form->context, values, form->field_count);
+    return message ? (optional_string(message) ?: @"Could not submit form") : nil;
+}
+
+@interface XUIFormPreview : NSObject <NSTextFieldDelegate>
+@property(nonatomic) const xui_form *form;
+@property(nonatomic, copy) NSArray<NSView *> *controls;
+@property(nonatomic, weak) NSAlert *alert;
+@end
+
+@implementation XUIFormPreview
+- (void)preview:(id)sender
+{
+    (void)sender;
+    // Keep validation feedback inline while typing, without closing the form.
+    self.alert.informativeText = form_callback(_form, _controls, _form->preview) ?: @"";
+}
+
+- (void)controlTextDidChange:(NSNotification *)notification
+{
+    [self preview:notification.object];
+}
+@end
+
+@interface XUIFormColorField : NSStackView <NSTextFieldDelegate>
+@property(nonatomic, strong) NSTextField *text;
+@property(nonatomic, strong) NSColorWell *well;
+@property(nonatomic, weak) XUIFormPreview *preview;
+@end
+
+@implementation XUIFormColorField
+- (void)updateSwatch
+{
+    const char *text = self.text.stringValue.UTF8String;
+    size_t length = text ? strlen(text) : 0;
+    uint32_t rgba;
+    if ((length == 7 || length == 9) && *text == '#' && xui_parse_hex(text + 1, length - 1, &rgba)) {
+        if (length == 7) rgba = (rgba << 8) | 255;
+        self.well.color = [NSColor colorWithSRGBRed:(rgba >> 24) / 255.0 green:((rgba >> 16) & 255) / 255.0
+            blue:((rgba >> 8) & 255) / 255.0 alpha:(rgba & 255) / 255.0];
+    }
+}
+
+- (void)controlTextDidChange:(NSNotification *)notification
+{
+    (void)notification;
+    [self updateSwatch];
+    [self.preview preview:self];
+}
+
+- (void)colorChanged:(NSColorWell *)sender
+{
+    NSColor *c = [sender.color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (!c) return;
+    NSString *rgb = [NSString stringWithFormat:@"#%02lX%02lX%02lX", lround(c.redComponent*255),
+        lround(c.greenComponent*255), lround(c.blueComponent*255)];
+    self.text.stringValue = self.text.stringValue.length == 9 ?
+        [rgb stringByAppendingFormat:@"%02lX", lround(c.alphaComponent*255)] : rgb;
+    [self.preview preview:self];
+}
+@end
+
+static XUIFormColorField *swatch_field(NSTextField *text)
+{
+    XUIFormColorField *row = [XUIFormColorField new];
+    row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    row.text = text;
+    text.delegate = row;
+    row.well = [[NSColorWell alloc] initWithFrame:NSMakeRect(0, 0, 42, 24)];
+    row.well.target = row;
+    row.well.action = @selector(colorChanged:);
+    [row addArrangedSubview:text];
+    [row addArrangedSubview:row.well];
+    [row.well.widthAnchor constraintEqualToConstant:42].active = YES;
+    [row updateSwatch];
+    return row;
+}
+
 xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form *form,
     const xui_form_style *style, char *error, size_t capacity)
 {
-    if (form->preview || form->apply || form->reset || form->preview_on_enter) {
-        snprintf(error, capacity, "Form preview and reset require Win32");
-        return XUI_FORM_ERROR;
-    }
-    for (size_t i = 0; i < form->field_count; ++i) {
-        if (form->fields[i].color_swatch || form->fields[i].reset_value) {
-            snprintf(error, capacity, "Form color fields and reset values require Win32");
-            return XUI_FORM_ERROR;
-        }
-    }
     @autoreleasepool {
         NSString *title = optional_string(form->title);
         NSString *accept = optional_string(form->accept);
@@ -969,36 +1076,65 @@ xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form
             [labels addObject:label];
             [controls addObject:control];
         }
-        NSArray<NSString *> *buttons = alternate ? @[accept, cancel, alternate] : @[accept, cancel];
-        NSAlert *alert = _xui_appkit_create_form(owner, title, nil, labels, controls, buttons);
+        NSMutableArray<NSView *> *rows = [controls mutableCopy];
+        for (size_t i = 0; i < form->field_count; ++i)
+            if (form->fields[i].color_swatch) rows[i] = swatch_field((NSTextField *)controls[i]);
+        NSMutableArray *buttons = [NSMutableArray arrayWithObjects:accept, cancel, nil];
+        if (alternate) [buttons addObject:alternate];
+        NSInteger reset = -1, preview = -1;
+        if (form->reset) {
+            reset = buttons.count;
+            [buttons addObject:optional_string(form->reset) ?: @"Reset"];
+        }
+        if (form->apply || form->preview_on_enter) {
+            preview = buttons.count;
+            [buttons addObject:optional_string(form->apply) ?: @"Preview"];
+        }
+        NSAlert *alert = _xui_appkit_create_form(owner, title, nil, labels, rows, buttons);
+        if (!alert) return XUI_FORM_ERROR;
+        if (form->preview_on_enter) {
+            alert.buttons.firstObject.keyEquivalent = @"";
+            alert.buttons[preview].keyEquivalent = @"\r";
+        }
+        __attribute__((objc_precise_lifetime)) XUIFormPreview *live = [XUIFormPreview new];
+        live.form = form;
+        live.controls = controls;
+        live.alert = alert;
+        for (size_t i = 0; form->preview && i < form->field_count; ++i) {
+            if (form->fields[i].option_count) {
+                NSPopUpButton *popup = (NSPopUpButton *)controls[i];
+                popup.target = live;
+                popup.action = @selector(preview:);
+            } else if (!form->preview_on_enter) {
+                if (form->fields[i].color_swatch) ((XUIFormColorField *)rows[i]).preview = live;
+                else ((NSTextField *)controls[i]).delegate = live;
+            }
+        }
+        alert.window.initialFirstResponder = controls.firstObject;
         [owner makeKeyWindow];
         for (;;) {
             const NSModalResponse result = [alert runModal];
+            for (NSView *row in rows)
+                if ([row isKindOfClass:XUIFormColorField.class]) [((XUIFormColorField *)row).well deactivate];
             if (result == NSAlertThirdButtonReturn && alternate) {
                 if (!confirmation) return XUI_FORM_ALTERNATE;
                 const NSModalResponse confirmed = xui_appkit_run_form(confirmation, nil, @[], @[], @[cancel, alternate]);
                 return confirmed == NSAlertSecondButtonReturn ? XUI_FORM_ALTERNATE : XUI_FORM_CANCELLED;
             }
-            if (result != NSAlertFirstButtonReturn) return XUI_FORM_CANCELLED;
-            if (!form->submit) return XUI_FORM_ACCEPTED;
-            const char *values[XUI_FORM_MAX_FIELDS];
-            __attribute__((objc_precise_lifetime)) NSMutableArray<NSString *> *fieldValues =
-                [NSMutableArray arrayWithCapacity:form->field_count];
-            for (size_t i = 0; i < form->field_count; ++i) {
-                NSString *value = form->fields[i].option_count
-                    ? ((NSPopUpButton *)controls[i]).selectedItem.representedObject
-                    : ((NSTextField *)controls[i]).stringValue;
-                values[i] = value.UTF8String;
-                if (!values[i]) {
-                    snprintf(error, capacity, "Could not read form fields");
-                    return XUI_FORM_ERROR;
+            if (result < NSAlertFirstButtonReturn || result == NSAlertSecondButtonReturn) return XUI_FORM_CANCELLED;
+            NSInteger button = result - NSAlertFirstButtonReturn;
+            if (button == reset) {
+                for (size_t i = 0; i < form->field_count; ++i) {
+                    if (!form->fields[i].reset_value) continue;
+                    ((NSTextField *)controls[i]).stringValue = optional_string(form->fields[i].reset_value) ?: @"";
+                    if (form->fields[i].color_swatch) [(XUIFormColorField *)rows[i] updateSwatch];
                 }
-                [fieldValues addObject:value];
             }
-            const char *message = form->submit(form->context, values, form->field_count);
-            if (!message) return XUI_FORM_ACCEPTED;
-            NSString *detail = optional_string(message);
-            xui_appkit_run_form(title, detail ?: @"Could not submit form", @[], @[], @[@"OK"]);
+            const BOOL saving = button == 0;
+            NSString *detail = form_callback(form, controls, saving ? form->submit : form->preview);
+            if (detail) xui_appkit_run_form(title, detail, @[], @[], @[@"OK"]);
+            else if (saving) return XUI_FORM_ACCEPTED;
+            else alert.informativeText = @"";
         }
     }
 }

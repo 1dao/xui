@@ -1,25 +1,16 @@
 #ifndef XUI_IMAGE_WIN32_H
 #define XUI_IMAGE_WIN32_H
 
-#include "xui.h"
+#include "image.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define XUI_WIN32_MAX_IMAGE_BYTES (20u * 1024u * 1024u)
+#define XUI_WIN32_MAX_IMAGE_BYTES XUI_MAX_IMAGE_BYTES
 
-typedef struct {
-    void *data;
-    size_t length;
-    const char *media_type; /* Borrowed MIME type string. */
-} xui_win32_image_data;
-
-typedef struct {
-    void *data; /* Premultiplied RGBA8, with pitch bytes per row. */
-    size_t length;
-    uint32_t width, height, pitch;
-} xui_win32_image_pixels;
+typedef xui_image_data xui_win32_image_data;
+typedef xui_image_pixels xui_win32_image_pixels;
 
 /* Pass an empty output. Release a successful result with the matching free
  * function. Failures clear the output. Input files and blobs are limited to

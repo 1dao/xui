@@ -54,8 +54,8 @@ typedef struct {
     bool password;
     const xui_form_option *options;
     size_t option_count;
-    bool color_swatch;       /* Win32 text fields can show a #RRGGBB[AA] swatch. */
-    const char *reset_value; /* Value used by the Win32 reset button, when provided. */
+    bool color_swatch;       /* Text fields can show a #RRGGBB[AA] swatch. */
+    const char *reset_value; /* Value used by the reset button, when provided. */
 } xui_form_field;
 typedef struct {
     xui_color background, text, heading, outline;
@@ -138,6 +138,8 @@ bool xui_window_attach_edit(xui_window *window, xui_widget_id slot, const char *
  * Hidden scrollbars still allow scrolling. Options and strings are copied as needed. */
 bool xui_window_attach_edit_with_options(xui_window *window, xui_widget_id slot, const char *text,
     xui_edit_mode mode, const xui_edit_options *options);
+/* For layouts that already draw their own edit frame. Win32 edits are borderless by default. */
+bool xui_window_set_edit_borderless(xui_window *window, xui_widget_id slot, bool borderless);
 /* Set the opaque background and text colors of an attached native edit. */
 bool xui_window_set_edit_colors(xui_window *window, xui_widget_id slot, xui_color background, xui_color text);
 /* Release owned text returned by edit, tree, dialog or clipboard calls with xui_window_free_text. */

@@ -838,6 +838,12 @@ void _xui_window_host_remove_splitter(xui_window_host *window, xui_widget_id div
     free(item);
 }
 
+bool _xui_window_host_edit_borderless(xui_window_host *host, xui_widget_id slot, bool borderless)
+{
+    (void)borderless;
+    return _xui_window_host_win32_edit(host, slot) != NULL;
+}
+
 bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, const char *text, xui_edit_mode mode,
     const xui_edit_options *options)
 {

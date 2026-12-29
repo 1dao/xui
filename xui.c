@@ -650,6 +650,11 @@ char *xui_window_get_edit_text(xui_window *window, xui_widget_id slot)
     return xui_window_is_slot(window, slot) ? _xui_window_host_get_edit_text(window->host, slot) : NULL;
 }
 
+bool xui_window_set_edit_borderless(xui_window *window, xui_widget_id slot, bool borderless)
+{
+    return xui_window_is_slot(window, slot) && _xui_window_host_edit_borderless(window->host, slot, borderless);
+}
+
 bool xui_window_set_edit_colors(xui_window *window, xui_widget_id slot, xui_color background, xui_color text)
 {
     return xui_window_is_slot(window, slot) && _xui_window_host_set_edit_colors(window->host, slot, background, text);

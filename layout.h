@@ -19,6 +19,7 @@ typedef enum { XUI_EDIT_SCROLLBAR_DEFAULT, XUI_EDIT_SCROLLBAR_AUTO, XUI_EDIT_SCR
 typedef struct {
     const char *placeholder; /* Optional single-line UTF-8 cue for an empty editable control. */
     xui_edit_scrollbar scrollbar;
+    bool borderless; /* Suppress the native border and focus ring inside a styled panel. */
 } xui_edit_options;
 
 /* Native control declarations are borrowed from the layout. The host owns the controls. */

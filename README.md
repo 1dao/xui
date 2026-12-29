@@ -15,7 +15,7 @@ xui is an embeddable desktop UI library with a C API and Lua bindings. It combin
 - Define resizable interfaces in JSON using edge anchors, row and column flows, scroll panels, splitters, and named theme styles.
 - Combine panels, labels, buttons, and rich tree views with native text fields, checkboxes, and selection controls. Native windows also provide shortcuts, popup menus, file dialogs, and clipboard text.
 - Compile lightweight Markdown into styled display rows through the C API or the Lua binding. The C parser can also be built as a separate shared library.
-- Use the Windows image API to decode PNG and JPEG files, upload textures, and receive pasted images.
+- Use the [shared image API](image.h) on Windows and macOS to decode PNG and JPEG files, upload textures, and receive pasted images.
 
 ## Build and run the C example
 

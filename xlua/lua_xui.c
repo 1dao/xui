@@ -12,6 +12,7 @@
 #include "lua_xui_markdown.h"
 #include "json.h"
 #include "utils.h"
+#include "image.h"
 
 #include <float.h>
 #include <inttypes.h>
@@ -21,8 +22,6 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
-#include "d3d11_renderer.h"
-#include "image_win32.h"
 #include "win32.h"
 #endif
 
@@ -31,8 +30,6 @@ static const char widget_type[] = "xui.widget";
 
 #if defined(_WIN32) || defined(__APPLE__)
 #ifdef __APPLE__
-#include "metal_renderer.h"
-#include "xui_host.h"
 static const char texture_type[] = "xui.metal.texture";
 #else
 static const char texture_type[] = "xui.win32.texture";
@@ -48,37 +45,19 @@ typedef struct {
 static int destroy_texture(lua_State *L)
 {
     lua_texture *texture = luaL_checkudata(L, 1, texture_type);
-#ifdef __APPLE__
-    xui_metal_destroy_texture(texture->handle);
-#else
-    xui_d3d11_destroy_texture(texture->handle);
-#endif
+    xui_window_destroy_texture(texture->handle);
     texture->handle = NULL;
     return 0;
 }
 
-#ifdef __APPLE__
-static void retain_texture_owner(lua_State *L, int owner);
-bool xui_lua_push_metal_texture(lua_State *L, int owner, const void *rgba, size_t length,
+static bool push_texture(lua_State *L, xui_window *window, const void *rgba, size_t length,
     uint32_t width, uint32_t height, uint32_t pitch)
 {
-    owner = lua_absindex(L, owner);
-    xui_window *window = *(xui_window **)luaL_checkudata(L, owner, window_type);
     if (xui_window_closed(window)) return false;
-#else
-bool xui_lua_push_win32_texture(lua_State *L, xui_window *window, const void *rgba, size_t length,
-    uint32_t width, uint32_t height, uint32_t pitch)
-{
-#endif
     lua_texture *texture = lua_newuserdatauv(L, sizeof(*texture), 1);
     *texture = (lua_texture){.window = window, .source = {0, 0, (float)width, (float)height}};
     luaL_setmetatable(L, texture_type);
-#ifdef __APPLE__
-    texture->handle = _xui_appkit_create_texture(window, rgba, length, width, height, pitch);
-    if (texture->handle) retain_texture_owner(L, owner);
-#else
-    texture->handle = xui_window_win32_create_texture(window, rgba, length, width, height, pitch);
-#endif
+    texture->handle = xui_window_create_texture(window, rgba, length, width, height, pitch);
     if (!texture->handle) lua_pop(L, 1);
     return texture->handle != NULL;
 }
@@ -122,8 +101,32 @@ static const char *c_string(lua_State *L, int index)
 static xui_window **window_handle(lua_State *L) { return luaL_checkudata(L, 1, window_type); }
 static xui_window *get_window(lua_State *L) { return *window_handle(L); }
 
-#ifdef _WIN32
-#include "lua_xui_images_win32.inl"
+#if defined(_WIN32) || defined(__APPLE__)
+static bool push_owned_texture(lua_State *L, int owner, const void *rgba, size_t length,
+    uint32_t width, uint32_t height, uint32_t pitch)
+{
+    owner = lua_absindex(L, owner);
+    xui_window *window = *(xui_window **)luaL_checkudata(L, owner, window_type);
+    if (!push_texture(L, window, rgba, length, width, height, pitch)) return false;
+    retain_texture_owner(L, owner);
+    return true;
+}
+
+#ifdef __APPLE__
+bool xui_lua_push_metal_texture(lua_State *L, int owner, const void *rgba, size_t length,
+    uint32_t width, uint32_t height, uint32_t pitch)
+{
+    return push_owned_texture(L, owner, rgba, length, width, height, pitch);
+}
+#else
+bool xui_lua_push_win32_texture(lua_State *L, xui_window *window, const void *rgba, size_t length,
+    uint32_t width, uint32_t height, uint32_t pitch)
+{
+    return push_texture(L, window, rgba, length, width, height, pitch);
+}
+#endif
+
+#include "lua_xui_images.inl"
 
 static int window_create_texture(lua_State *L)
 {
@@ -137,10 +140,8 @@ static int window_create_texture(lua_State *L)
     luaL_argcheck(L, pitch >= width * 4 && (lua_Unsigned)pitch <= UINT32_MAX, 5, "invalid texture pitch");
     luaL_argcheck(L, xui_valid_rgba8(pixels, length, (uint32_t)width, (uint32_t)height, (size_t)pitch),
         2, "incomplete RGBA pixels");
-    xui_window *window = get_window(L);
-    if (!xui_lua_push_win32_texture(L, window, pixels, length, (uint32_t)width,
+    if (!push_owned_texture(L, 1, pixels, length, (uint32_t)width,
             (uint32_t)height, (uint32_t)pitch)) return fail(L, "Could not upload the texture");
-    retain_texture_owner(L, 1);
     return 1;
 }
 
@@ -153,7 +154,10 @@ static int window_enable_image_paste(lua_State *L)
 {
     xui_window *window = get_window(L);
     const xui_widget_id target = xui_window_find(window, c_string(L, 2));
-    if (!xui_window_win32_enable_image_paste(window, target)) return fail(L, "Expected an attached Win32 edit control");
+    lua_Integer capacity = luaL_optinteger(L, 3, 4);
+    luaL_argcheck(L, capacity >= 1 && capacity <= 64, 3, "expected a capacity from 1 to 64");
+    if (!xui_window_enable_image_paste_with_capacity(window, target, (unsigned)capacity))
+        return fail(L, "Expected an attached multiline edit control");
     lua_pushboolean(L, true);
     return 1;
 }
@@ -815,6 +819,10 @@ static int attach_slot_edit(lua_State *L, xui_window *window, xui_widget_id slot
             luaL_checktype(L, -1, LUA_TSTRING);
             options.placeholder = c_string(L, -1);
         }
+        lua_getfield(L, options_index, "borderless");
+        if (!lua_isnil(L, -1)) luaL_checktype(L, -1, LUA_TBOOLEAN);
+        options.borderless = lua_toboolean(L, -1);
+        lua_pop(L, 1);
         lua_getfield(L, options_index, "scrollbar");
         options.scrollbar = (xui_edit_scrollbar)luaL_checkoption(L, -1, "default", scrollbars);
     }
@@ -1788,9 +1796,7 @@ __declspec(dllexport)
 int luaopen_xui(lua_State *L)
 {
 #if defined(_WIN32) || defined(__APPLE__)
-#ifdef _WIN32
     register_image_pixels(L);
-#endif
     luaL_newmetatable(L, texture_type);
     lua_pushcfunction(L, destroy_texture);
     lua_setfield(L, -2, "__gc");
@@ -1813,7 +1819,7 @@ int luaopen_xui(lua_State *L)
         {"set_title_bar", window_set_title_bar},
         {"open_file", window_open_file}, {"save_file", window_save_file}, {"select_folder", window_select_folder},
         {"get_clipboard", window_get_clipboard}, {"set_clipboard", window_set_clipboard},
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         {"create_texture", window_create_texture}, {"image_texture", window_image_texture},
         {"enable_image_paste", window_enable_image_paste}, {"take_image_paste", window_take_image_paste},
 #endif
@@ -1844,7 +1850,7 @@ int luaopen_xui(lua_State *L)
         {"open", open_window},
         {"json_encode", lua_json_encode}, {"json_decode", lua_json_decode}, {"json_array", lua_json_array},
         {"read_layout_file", lua_read_layout_file}, {"save_layout_file", lua_save_layout_file},
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         {"read_image_file", _xui_lua_read_image_file},
 #endif
         {NULL, NULL},

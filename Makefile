@@ -100,6 +100,7 @@ ifeq ($(PLATFORM),macos)
     MARKDOWN_LINK := -dynamiclib -fPIC -fvisibility=hidden
     METAL_LIB := $(BIN_DIR)/libxui_metal$(SUFFIX).a
     APPKIT_LIB := $(BIN_DIR)/libxui_appkit$(SUFFIX).a
+    APPKIT_TEST := $(BIN_DIR)/xui_appkit_test$(SUFFIX)
     METAL_TEST := $(BIN_DIR)/xui_metal_test$(SUFFIX)
     METAL_LIBS := -framework Foundation -framework CoreGraphics -framework CoreText -framework Metal
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX)
@@ -110,7 +111,7 @@ ifeq ($(PLATFORM),macos)
     WINDOW_SHARED := $(BIN_DIR)/xui_window$(SUFFIX).dylib
     WINDOW_EXPORTS := $(OBJ_DIR)/window_exports.txt
     WINDOW_EXAMPLE := $(BIN_DIR)/xui_window_example$(SUFFIX)
-    WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_host_appkit.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(OBJ_DIR)/appkit.o $(OBJ_DIR)/metal_renderer.o
+    WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_host_appkit.o $(OBJ_DIR)/image_appkit.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(OBJ_DIR)/appkit.o $(OBJ_DIR)/metal_renderer.o
     TARGETS += $(METAL_LIB) $(APPKIT_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/appkit.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(LUA_OBJECTS)
 endif
@@ -192,7 +193,7 @@ embed: $(EMBED_LIB) $(WIN32_LIB) $(RENDER_LIB) $(LAYOUT_LIB) $(CORE_LIB) $(CHAT_
 
 lua: $(LUA_MODULE)
 
-$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_images_win32.inl xlua/lua_xui_json.inl Makefile | $(LUA_OBJ_DIR)
+$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_images.inl xlua/lua_xui_json.inl Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
 $(LUA_OBJ_DIR)/lua_xui_markdown.o: xlua/lua_xui_markdown.c Makefile | $(LUA_OBJ_DIR)
@@ -274,11 +275,12 @@ test: $(DEMO) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(WINDOW_EXAMPLE)
 	$(subst /,\,$(DEMO)) --self-test
 	$(subst /,\,$(WINDOW_EXAMPLE)) --self-test
 else
-test: $(C_TEST) $(CHAT_TEST) $(METAL_TEST) $(DEMO) $(WINDOW_EXAMPLE)
+test: $(C_TEST) $(CHAT_TEST) $(APPKIT_TEST) $(METAL_TEST) $(DEMO) $(WINDOW_EXAMPLE)
 	./$(C_TEST)
 	./$(CHAT_TEST)
 ifeq ($(PLATFORM),macos)
 	./$(METAL_TEST)
+	./$(APPKIT_TEST)
 	./$(DEMO) --dropdown-self-test
 	./$(WINDOW_EXAMPLE) --self-test
 endif
@@ -294,16 +296,19 @@ $(EMBED_LIB): $(LUA_OBJECTS) $(WINDOW_OBJECTS) Makefile | $(BIN_DIR)
 
 lua: $(LUA_MODULE)
 
-$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_json.inl Makefile | $(LUA_OBJ_DIR)
+$(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_images.inl xlua/lua_xui_json.inl Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
 $(LUA_OBJ_DIR)/lua_xui_markdown.o: xlua/lua_xui_markdown.c Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) $(LUA_HEADERS) -std=c11 -MMD -MP -c $< -o $@
 
+$(OBJ_DIR)/image_appkit.o: image_appkit.m Makefile | $(OBJ_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
+
 $(OBJ_DIR)/xui_host_appkit.o: xui_host_appkit.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
-WINDOW_LIBS := $(METAL_LIBS) -framework AppKit -framework MetalKit
+WINDOW_LIBS := $(METAL_LIBS) -framework AppKit -framework MetalKit -framework ImageIO
 
 $(LUA_MODULE): $(LUA_OBJECTS) $(WINDOW_LIB) $(LUA_IMPORT_LIB)
 	$(call mkdir_if_needed,$(@D))
@@ -343,12 +348,15 @@ $(OBJ_DIR)/metal_renderer_test.o: tests/metal_renderer_test.m Makefile | $(OBJ_D
 $(METAL_LIB): $(OBJ_DIR)/metal_renderer.o | $(BIN_DIR)
 	$(AR) rcs $@ $<
 
+$(APPKIT_TEST): tests/appkit_test.m $(WINDOW_LIB)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 $(LDFLAGS) -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
+
 $(METAL_TEST): $(OBJ_DIR)/metal_renderer_test.o $(METAL_LIB) $(CORE_LIB)
 	$(CC) $(LDFLAGS) -o $@ $^ $(METAL_LIBS) $(LDLIBS)
 endif
 
 clean:
-	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(WINDOW_EXAMPLE) $(WINDOW_SHARED) $(WINDOW_IMPORT) $(WINDOW_EXPORTS) $(LUA_MODULE) $(EMBED_LIB) $(MARKDOWN_MODULE) $(OBJECTS) $(OBJECTS:.o=.d))
+	$(call remove_files,$(TARGETS) $(C_TEST) $(CHAT_TEST) $(D3D_TEST) $(METAL_TEST) $(APPKIT_TEST) $(WINDOW_EXAMPLE) $(WINDOW_SHARED) $(WINDOW_IMPORT) $(WINDOW_EXPORTS) $(LUA_MODULE) $(EMBED_LIB) $(MARKDOWN_MODULE) $(OBJECTS) $(OBJECTS:.o=.d))
 ifneq ($(LUA_MODULE),)
 	@$(call remove_empty_dir,$(dir $(LUA_MODULE)))
 	@$(call remove_empty_dir,$(LUA_OBJ_DIR))

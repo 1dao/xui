@@ -5,6 +5,8 @@ local self_test = arg and arg[1] == '--self-test'
 if self_test then
     assert(not window:load_layout('{"type":"select","id":"broken","items":[1]}'))
     assert(not window:load_layout('{"type":"edit","id":"broken","text":"first\\nsecond"}'))
+    assert(not window:load_layout('{"type":"edit","id":"broken","borderless":1}'))
+    assert(not window:load_layout('{"type":"label","id":"broken","borderless":true}'))
     assert(not window:find('broken'))
 end
 assert(window:load_layout([[
@@ -146,7 +148,12 @@ if self_test then
         assert(not notes:attach_edit('', 'single_line', {scrollbar = 'hidden'}))
         assert(not notes:attach_edit('', 'multiline', {placeholder = 'two\nlines'}))
         assert(not pcall(notes.attach_edit, notes, '', 'multiline', {scrollbar = 'invalid'}))
-        assert(notes:attach_edit('', 'multiline', {placeholder = '写点什么…', scrollbar = 'auto'}))
+        assert(not pcall(notes.attach_edit, notes, '', 'multiline', {borderless = 'yes'}))
+        assert(notes:attach_edit('', 'multiline', {placeholder = '写点什么…', scrollbar = 'auto', borderless = true}))
+        assert(other:enable_image_paste('notes', 2))
+        assert(not other:take_image_paste('notes'))
+        assert(not other:image_texture('invalid'))
+        assert(other:create_texture(string.char(255, 0, 0, 255), 1, 1))
         collectgarbage()
         assert(notes:get_text() == '')
         assert(notes:set_text(('一行\n'):rep(20)) and other:step())
