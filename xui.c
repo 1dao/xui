@@ -406,7 +406,7 @@ bool xui_window_load_layout(xui_window *window, const char *json, size_t length,
         }
     }
     if (!attach_layout_splitters(window, detail, sizeof(detail))) goto rollback;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     const xui_layout_title_bar *bar = xui_layout_get_title_bar(window->layout);
     if (bar) {
         const xui_window_title_bar title_bar = {
@@ -1006,7 +1006,7 @@ bool xui_window_set_frame_colors(xui_window *window, const xui_color *caption,
 
 bool xui_window_set_title_bar(xui_window *window, const xui_window_title_bar *title_bar)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     if (xui_window_closed(window) || !title_bar) return false;
     const xui_ui *ui = window->ui;
     const xui_widget_id drag = title_bar->drag;

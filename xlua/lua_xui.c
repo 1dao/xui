@@ -29,8 +29,14 @@
 static const char window_type[] = "xui.window";
 static const char widget_type[] = "xui.widget";
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
+#ifdef __APPLE__
+#include "metal_renderer.h"
+#include "xui_host.h"
+static const char texture_type[] = "xui.metal.texture";
+#else
 static const char texture_type[] = "xui.win32.texture";
+#endif
 
 typedef struct {
     xui_window *window;
@@ -42,18 +48,37 @@ typedef struct {
 static int destroy_texture(lua_State *L)
 {
     lua_texture *texture = luaL_checkudata(L, 1, texture_type);
+#ifdef __APPLE__
+    xui_metal_destroy_texture(texture->handle);
+#else
     xui_d3d11_destroy_texture(texture->handle);
+#endif
     texture->handle = NULL;
     return 0;
 }
 
+#ifdef __APPLE__
+static void retain_texture_owner(lua_State *L, int owner);
+bool xui_lua_push_metal_texture(lua_State *L, int owner, const void *rgba, size_t length,
+    uint32_t width, uint32_t height, uint32_t pitch)
+{
+    owner = lua_absindex(L, owner);
+    xui_window *window = *(xui_window **)luaL_checkudata(L, owner, window_type);
+    if (xui_window_closed(window)) return false;
+#else
 bool xui_lua_push_win32_texture(lua_State *L, xui_window *window, const void *rgba, size_t length,
     uint32_t width, uint32_t height, uint32_t pitch)
 {
+#endif
     lua_texture *texture = lua_newuserdatauv(L, sizeof(*texture), 1);
     *texture = (lua_texture){.window = window, .source = {0, 0, (float)width, (float)height}};
     luaL_setmetatable(L, texture_type);
+#ifdef __APPLE__
+    texture->handle = _xui_appkit_create_texture(window, rgba, length, width, height, pitch);
+    if (texture->handle) retain_texture_owner(L, owner);
+#else
     texture->handle = xui_window_win32_create_texture(window, rgba, length, width, height, pitch);
+#endif
     if (!texture->handle) lua_pop(L, 1);
     return texture->handle != NULL;
 }
@@ -243,7 +268,7 @@ static xui_window *widget_window(lua_State *L, lua_widget *widget)
     return *handle_ptr;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 static int push_texture_refs(lua_State *L)
 {
     if (luaL_testudata(L, 1, widget_type)) lua_getiuservalue(L, 1, 1);
@@ -330,7 +355,7 @@ static int widget_set_layout_insets(lua_State *L)
     return 1;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 static int widget_set_image(lua_State *L)
 {
     lua_widget widget;
@@ -511,7 +536,7 @@ static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Int
     static const char *const kinds[] = {"paragraph", "heading", "list", "quote", "rule", "code", "copy_action", NULL};
     *style = (xui_text_style){0};
     const int row = lua_gettop(L);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     raw_field(L, row, "image");
     if (!lua_isnil(L, -1)) {
         const lua_texture *texture = luaL_checkudata(L, -1, texture_type);
@@ -596,7 +621,7 @@ static int apply_tree_nodes(lua_State *L, xui_window *window, xui_widget_id widg
     lua_createtable(L, (int)count, 0);
     const int source = lua_gettop(L);
     int images = 0;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     if (rich) {
         lua_newtable(L);
         images = lua_gettop(L);
@@ -642,7 +667,7 @@ static int apply_tree_nodes(lua_State *L, xui_window *window, xui_widget_id widg
         ? xui_window_set_rich_nodes(window, widget, nodes, count, styles, (xui_window_scroll_mode)(update - TREE_RICH_TOP))
         : xui_window_set_nodes(window, widget, nodes, count, update == TREE_REFRESH);
     if (!changed) return fail(L, "Could not set xui tree nodes");
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     const int refs = push_texture_refs(L);
     if (images) lua_pushvalue(L, images);
     else lua_pushnil(L);
@@ -1762,8 +1787,10 @@ __declspec(dllexport)
 #endif
 int luaopen_xui(lua_State *L)
 {
+#if defined(_WIN32) || defined(__APPLE__)
 #ifdef _WIN32
     register_image_pixels(L);
+#endif
     luaL_newmetatable(L, texture_type);
     lua_pushcfunction(L, destroy_texture);
     lua_setfield(L, -2, "__gc");
@@ -1795,7 +1822,7 @@ int luaopen_xui(lua_State *L)
     static const luaL_Reg widget_methods[] = {
         {"bounds", widget_bounds}, {"set_bounds", widget_set_bounds},
         {"set_layout_insets", widget_set_layout_insets},
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         {"set_image", widget_set_image},
 #endif
         {"set_visible", widget_set_visible}, {"focus", widget_focus},

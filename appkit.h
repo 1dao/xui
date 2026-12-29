@@ -26,6 +26,7 @@
 @property(nonatomic, copy) NSString *placeholder;
 @property(nonatomic) unsigned submitModifiers;
 @property(nonatomic, copy) void (^onSubmit)(void);
+@property(nonatomic, copy) BOOL (^onPaste)(NSPasteboard *board);
 - (void)syncScrollSize;
 @end
 

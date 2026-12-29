@@ -188,7 +188,7 @@ bool xui_window_set_frame_colors(xui_window *window, const xui_color *caption, c
 typedef struct {
     xui_widget_id drag, minimize, maximize, close;
 } xui_window_title_bar;
-/* Opt in once on Win32 after loading the layout. Use an empty drag panel and
+/* Opt in once on Win32 or AppKit after loading the layout. Use an empty drag panel and
  * three distinct buttons reserved for the window commands. */
 bool xui_window_set_title_bar(xui_window *window, const xui_window_title_bar *title_bar);
 

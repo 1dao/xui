@@ -31,6 +31,7 @@
 @end
 
 @interface XUIWindowCanvas : XUIAppKitMetalView
+@property(nonatomic, assign) xui_widget_id titleDrag;
 @property(nonatomic, assign) xui_window_context_menu contextMenuEvent;
 @property(nonatomic, assign) void *contextMenuContext;
 @property(nonatomic, assign) xui_window_file_drag fileDrag;
@@ -42,6 +43,15 @@
 
 - (void)mouseDown:(NSEvent *)event
 {
+    xui_rect drag;
+    if (self.titleDrag && xui_get_visible_bounds(self.ui, self.titleDrag, &drag)) {
+        const xui_point p = [self xuiPositionForEvent:event];
+        if (NSPointInRect(NSMakePoint(p.x, p.y), NSMakeRect(drag.x, drag.y, drag.width, drag.height))) {
+            if (event.clickCount == 2) [self.window zoom:nil];
+            else [self.window performWindowDragWithEvent:event];
+            return;
+        }
+    }
     [self.window makeFirstResponder:self];
     [super mouseDown:event];
 }
@@ -243,6 +253,37 @@
 static XUIWindowHost *native_window(const xui_window_host *host)
 {
     return (__bridge XUIWindowHost *)host;
+}
+
+static void minimize_window(void *context) { [native_window(context).window miniaturize:nil]; }
+static void zoom_window(void *context) { [native_window(context).window zoom:nil]; }
+static void close_window(void *context) { [native_window(context).window performClose:nil]; }
+
+bool _xui_window_host_set_title_bar(xui_window_host *host, const xui_window_title_bar *bar)
+{
+    XUIWindowHost *owner = native_window(host);
+    if (owner.canvas.titleDrag) return false;
+    owner.canvas.titleDrag = bar->drag;
+    NSWindow *window = owner.window;
+    window.titleVisibility = NSWindowTitleHidden;
+    window.titlebarAppearsTransparent = YES;
+    window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+    [window standardWindowButton:NSWindowCloseButton].hidden = YES;
+    [window standardWindowButton:NSWindowMiniaturizeButton].hidden = YES;
+    [window standardWindowButton:NSWindowZoomButton].hidden = YES;
+    xui_set_button_callback(owner.canvas.ui, bar->minimize, minimize_window, host);
+    xui_set_button_callback(owner.canvas.ui, bar->maximize, zoom_window, host);
+    xui_set_button_callback(owner.canvas.ui, bar->close, close_window, host);
+    [owner resizeContent];
+    return true;
+}
+
+xui_texture _xui_appkit_create_texture(xui_window *window, const void *pixels, size_t length,
+    uint32_t width, uint32_t height, size_t pitch)
+{
+    NSWindow *native = (__bridge NSWindow *)xui_window_native_handle(window);
+    XUIWindowHost *host = (XUIWindowHost *)native.delegate;
+    return xui_metal_create_texture(host.renderer, pixels, length, width, height, pitch);
 }
 
 void *_xui_host_native(xui_window_host *host, xui_widget_id id)
@@ -578,6 +619,11 @@ bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, con
             scroll.borderType = NSBezelBorder;
             XUIAppKitTextView *edit = [[XUIAppKitTextView alloc] initWithFrame:scroll.contentView.bounds];
             edit.richText = NO;
+            // Preserve literal file references and source text across focus changes.
+            edit.automaticQuoteSubstitutionEnabled = NO;
+            edit.automaticDashSubstitutionEnabled = NO;
+            edit.automaticTextReplacementEnabled = NO;
+            edit.automaticSpellingCorrectionEnabled = NO;
             edit.allowsUndo = mode != XUI_EDIT_READ_ONLY;
             edit.editable = mode != XUI_EDIT_READ_ONLY;
             edit.verticallyResizable = YES;

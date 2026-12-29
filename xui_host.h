@@ -29,13 +29,16 @@ bool _xui_window_host_step(xui_window_host *host, int wait_ms, char *error, size
 void _xui_window_host_redraw(xui_window_host *host);
 xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form *form,
     const xui_form_style *style, char *error, size_t capacity);
+bool _xui_window_host_set_title_bar(xui_window_host *host, const xui_window_title_bar *title_bar);
+#ifdef __APPLE__
+xui_texture _xui_appkit_create_texture(xui_window *, const void *, size_t, uint32_t, uint32_t, size_t);
+#endif
 void _xui_window_host_update_theme(xui_window_host *host);
 #ifdef _WIN32
 #include <windows.h>
 HWND _xui_window_host_win32_edit(xui_window_host *host, xui_widget_id slot);
 xui_texture _xui_window_host_win32_create_texture(xui_window_host *host, const void *rgba, size_t length,
     uint32_t width, uint32_t height, uint32_t pitch);
-bool _xui_window_host_set_title_bar(xui_window_host *host, const xui_window_title_bar *title_bar);
 bool _xui_window_host_set_frame_colors(xui_window_host *host, const xui_color *caption,
     const xui_color *text, const xui_color *border);
 #endif

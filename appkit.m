@@ -181,6 +181,12 @@ static void submit_text_view(void *context)
 
 @implementation XUIAppKitTextView
 
+- (void)paste:(id)sender
+{
+    if (self.editable && self.onPaste && self.onPaste(NSPasteboard.generalPasteboard)) return;
+    [super paste:sender];
+}
+
 - (void)setPlaceholder:(NSString *)placeholder
 {
     _placeholder = [placeholder copy];
@@ -201,6 +207,11 @@ static void submit_text_view(void *context)
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event
 {
+    if (self.onPaste && (event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) == NSEventModifierFlagCommand &&
+        [event.charactersIgnoringModifiers isEqualToString:@"v"]) {
+        [self paste:nil];
+        return YES;
+    }
     void (^submit)(void) = self.onSubmit;
     if (submit && event.type == NSEventTypeKeyDown && !self.hasMarkedText) {
         NSString *key = event.charactersIgnoringModifiers;

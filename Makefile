@@ -104,6 +104,7 @@ ifeq ($(PLATFORM),macos)
     METAL_LIBS := -framework Foundation -framework CoreGraphics -framework CoreText -framework Metal
     DEMO := $(BIN_DIR)/xui_demo$(SUFFIX)
     LUA_MODULE := $(BIN_DIR)/lua$(SUFFIX)/xui.so
+    EMBED_LIB := $(BIN_DIR)/libxui_embed$(SUFFIX).a
     LUA_OBJECTS := $(LUA_OBJ_DIR)/lua_xui.o $(LUA_OBJ_DIR)/lua_xui_markdown.o
     WINDOW_LIB := $(BIN_DIR)/libxui_window$(SUFFIX).a
     WINDOW_SHARED := $(BIN_DIR)/xui_window$(SUFFIX).dylib
@@ -283,7 +284,13 @@ endif
 endif
 
 ifeq ($(PLATFORM),macos)
-.PHONY: lua
+.PHONY: lua embed
+embed: $(EMBED_LIB)
+
+$(EMBED_LIB): $(LUA_OBJECTS) $(WINDOW_OBJECTS) Makefile | $(BIN_DIR)
+	$(RM) $@
+	$(AR) rcs $@ $(LUA_OBJECTS) $(WINDOW_OBJECTS)
+
 lua: $(LUA_MODULE)
 
 $(LUA_OBJ_DIR)/lua_xui.o: xlua/lua_xui.c xlua/lua_xui_json.inl Makefile | $(LUA_OBJ_DIR)
