@@ -293,6 +293,280 @@ NSTextField *xui_appkit_form_field(NSString *value, NSString *placeholder, BOOL 
     return field;
 }
 
+static NSColor *menu_color(xui_color c)
+{
+    return [NSColor colorWithSRGBRed:c.r / 255.0 green:c.g / 255.0 blue:c.b / 255.0 alpha:c.a / 255.0];
+}
+
+static NSDictionary *menu_attributes(xui_appkit_menu_style colors, BOOL enabled)
+{
+    NSColor *ink = menu_color(colors.text);
+    return @{NSFontAttributeName:[NSFont menuFontOfSize:13],
+        NSForegroundColorAttributeName:enabled ? ink : [ink colorWithAlphaComponent:0.45]};
+}
+
+@interface XUIWindowMenuRow : NSView
+@property(nonatomic) xui_appkit_menu_style colors;
+@end
+
+@implementation XUIWindowMenuRow {
+    BOOL _hovered;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self) {
+        [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:self.bounds
+            options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect |
+                NSTrackingEnabledDuringMouseDrag owner:self userInfo:nil]];
+    }
+    return self;
+}
+
+- (void)mouseEntered:(NSEvent *)event { (void)event; _hovered = YES; self.needsDisplay = YES; }
+- (void)mouseExited:(NSEvent *)event { (void)event; _hovered = NO; self.needsDisplay = YES; }
+
+- (void)drawRect:(NSRect)dirty
+{
+    (void)dirty;
+    NSMenuItem *item = self.enclosingMenuItem;
+    BOOL checked = item.state == NSControlStateValueOn;
+    BOOL hover = item.enabled && (_hovered || item.highlighted);
+    [menu_color(hover ? _colors.hover : checked ? _colors.selected : _colors.background) setFill];
+    NSRectFill(self.bounds);
+    NSDictionary *attributes = menu_attributes(_colors, item.enabled);
+    CGFloat y = floor((NSHeight(self.bounds) - [item.title sizeWithAttributes:attributes].height) / 2);
+    if (checked) [@"✓" drawAtPoint:NSMakePoint(6, y) withAttributes:attributes];
+    [item.title drawInRect:NSMakeRect(24, y, NSWidth(self.bounds) - 34, NSHeight(self.bounds) - 2*y)
+        withAttributes:attributes];
+}
+
+- (void)mouseUp:(NSEvent *)event
+{
+    NSMenuItem *item = self.enclosingMenuItem;
+    if (!item.enabled || !NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.bounds)) return;
+    NSMenu *menu = item.menu;
+    NSInteger index = [menu indexOfItem:item];
+    [menu cancelTracking];
+    if (index >= 0) [menu performActionForItemAtIndex:index];
+}
+@end
+
+// Long lists need a persistent, draggable thumb. Keep native menu tracking
+// for short lists and use a scroll view for lists longer than one page.
+@interface XUIAppKitMenuList : NSView
+@property(nonatomic, strong) NSArray<NSMenuItem *> *items;
+@property(nonatomic) xui_appkit_menu_style colors;
+@property(nonatomic) NSInteger cursor;
+@end
+
+@implementation XUIAppKitMenuList
+- (BOOL)isFlipped { return YES; }
+
+- (void)drawRect:(NSRect)dirty
+{
+    [menu_color(_colors.background) setFill];
+    NSRectFill(dirty);
+    for (NSInteger i = MAX(0, floor(NSMinY(dirty)/28)); i < (NSInteger)_items.count && i*28 < NSMaxY(dirty); ++i) {
+        NSMenuItem *item = _items[i];
+        NSRect row = NSMakeRect(0, i*28, NSWidth(self.bounds), 28);
+        if (item.separatorItem) {
+            [menu_color(_colors.outline) setFill];
+            NSRectFill(NSInsetRect(row, 6, 13.5));
+            continue;
+        }
+        BOOL checked = item.state == NSControlStateValueOn;
+        if (checked || i == _cursor) {
+            [menu_color(i == _cursor ? _colors.hover : _colors.selected) setFill];
+            NSRectFill(row);
+        }
+        NSDictionary *attrs = menu_attributes(_colors, item.enabled);
+        if (checked) [@"✓" drawAtPoint:NSMakePoint(6, row.origin.y+6) withAttributes:attrs];
+        [item.title drawInRect:NSMakeRect(24, row.origin.y+6, row.size.width-30, 20) withAttributes:attrs];
+    }
+}
+@end
+
+static NSInteger track_menu_list(NSMenu *menu, NSView *view, NSRect frame, xui_appkit_menu_style colors)
+{
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless |
+        NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    panel.appearance = menu.appearance;
+    panel.level = NSPopUpMenuWindowLevel;
+    panel.hasShadow = YES;
+    panel.worksWhenModal = YES;
+    panel.acceptsMouseMovedEvents = YES;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:panel.contentView.bounds];
+    scroll.backgroundColor = menu_color(colors.background);
+    scroll.scrollerStyle = NSScrollerStyleLegacy;
+    scroll.hasVerticalScroller = YES;
+    scroll.autohidesScrollers = NO;
+    scroll.verticalLineScroll = 28;
+    XUIAppKitMenuList *list = [[XUIAppKitMenuList alloc] initWithFrame:
+        NSMakeRect(0, 0, scroll.contentSize.width, menu.numberOfItems * 28)];
+    list.colors = colors;
+    list.items = menu.itemArray;
+    list.cursor = -1;
+    scroll.documentView = list;
+    panel.contentView = scroll;
+    for (NSInteger i = 0; i < menu.numberOfItems; ++i) {
+        if (list.items[i].state != NSControlStateValueOn) continue;
+        list.cursor = i;
+        [list scrollRectToVisible:NSMakeRect(0, i*28, 1, 28)];
+        break;
+    }
+    [panel orderFront:nil];
+    NSInteger chosen = -1;
+    BOOL wasActive = NSApp.active;
+    while (view.window.visible && panel.visible) {
+        @autoreleasepool {
+            if (wasActive && !NSApp.active) break;
+            wasActive = NSApp.active;
+            NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                untilDate:[NSDate dateWithTimeIntervalSinceNow:0.1] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+            if (!event) continue;
+            if (event.type == NSEventTypeKeyDown) {
+                NSString *key = event.charactersIgnoringModifiers;
+                if (key.length != 1) break;
+                unichar c = [key characterAtIndex:0];
+                if (c == 27) break;
+                if (c == 13 || c == 3 || c == 32) { chosen = list.cursor; break; }
+                NSInteger step = c == NSUpArrowFunctionKey ? -1 : c == NSDownArrowFunctionKey ? 1 : 0;
+                if (!step) continue;
+                NSInteger start = list.cursor < 0 && step < 0 ? menu.numberOfItems : list.cursor;
+                for (NSInteger i = start + step; i >= 0 && i < menu.numberOfItems; i += step) {
+                    if (!list.items[i].enabled || list.items[i].separatorItem) continue;
+                    list.cursor = i;
+                    [list scrollRectToVisible:NSMakeRect(0, i*28, 1, 28)];
+                    list.needsDisplay = YES;
+                    break;
+                }
+                continue;
+            }
+            if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown) {
+                if (event.window != panel) break;
+            }
+            if (event.window == panel && (event.type == NSEventTypeMouseMoved || event.type == NSEventTypeLeftMouseDown)) {
+                NSPoint p = [list convertPoint:event.locationInWindow fromView:nil];
+                if (NSPointInRect(p, list.visibleRect)) {
+                    NSInteger i = floor(p.y / 28);
+                    list.cursor = list.items[i].enabled && !list.items[i].separatorItem ? i : -1;
+                    list.needsDisplay = YES;
+                    if (event.type == NSEventTypeLeftMouseDown && list.cursor >= 0) { chosen = i; break; }
+                    continue;
+                }
+            }
+            if (event.type == NSEventTypeScrollWheel && event.window == panel)
+                [scroll scrollWheel:event];
+            else [NSApp sendEvent:event];
+        }
+    }
+    [panel orderOut:nil];
+    return chosen;
+}
+
+void xui_appkit_popup_menu(NSMenu *menu, NSView *view, NSRect anchor, BOOL right, xui_appkit_menu_style colors)
+{
+    // AppKit paints the margins and separators outside the custom row views.
+    const xui_color bg = colors.background;
+    const bool dark = 299 * bg.r + 587 * bg.g + 114 * bg.b < 128000;
+    menu.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    NSRect screen = view.window.screen.visibleFrame;
+    NSRect field = [view.window convertRectToScreen:[view convertRect:anchor toView:nil]];
+    NSDictionary *attributes = menu_attributes(colors, YES);
+    CGFloat width = MAX(100, NSWidth(field));
+    for (NSMenuItem *item in menu.itemArray)
+        width = MAX(width, ceil([item.title sizeWithAttributes:attributes].width) + 40);
+    width = MIN(width, NSWidth(screen) - 32);
+    CGFloat above = NSMaxY(screen) - NSMaxY(field);
+    CGFloat below = NSMinY(field) - NSMinY(screen);
+    BOOL bottom = NSMidY(field) < NSMidY(view.window.frame);
+    if (menu.numberOfItems > 10 || menu.numberOfItems * 28 + 10 > MAX(above, below)) {
+        CGFloat height = MIN(280, MIN(menu.numberOfItems * 28, MAX(above, below) - 6));
+        BOOL up = (bottom && height + 4 <= above) || below < height + 4;
+        CGFloat x = right ? NSMaxX(field) - width : NSMinX(field);
+        CGFloat y = up ? NSMaxY(field) + 4 : NSMinY(field) - height - 4;
+        x = MAX(NSMinX(screen), MIN(x, NSMaxX(screen) - width));
+        NSInteger index = track_menu_list(menu, view, NSMakeRect(x, y, width, height), colors);
+        if (index >= 0 && index < menu.numberOfItems && [menu itemAtIndex:index].enabled) {
+            if ([view isKindOfClass:NSPopUpButton.class]) [(NSPopUpButton *)view selectItemAtIndex:index];
+            [menu performActionForItemAtIndex:index];
+        }
+        return;
+    }
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.separatorItem) continue;
+        XUIWindowMenuRow *row = [[XUIWindowMenuRow alloc] initWithFrame:NSMakeRect(0, 0, width, 28)];
+        row.colors = colors;
+        item.view = row;
+    }
+    NSSize size = menu.size;
+    CGFloat x = right ? NSMaxX(field) - size.width : NSMinX(field);
+    CGFloat y = NSMinY(field);
+    if (NSHeight(anchor) > 0) {
+        if ((bottom && size.height <= above) || (size.height > below && above > below))
+            y = NSMaxY(field) + size.height;
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, y) inView:nil];
+    for (NSMenuItem *item in menu.itemArray)
+        if (!item.separatorItem) item.view = nil;
+}
+
+@interface XUIWindowDropdown : NSPopUpButton
+@property(nonatomic) xui_appkit_menu_style colors;
+@end
+
+@implementation XUIWindowDropdown
+- (void)drawRect:(NSRect)dirty
+{
+    (void)dirty;
+    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5)
+        xRadius:7 yRadius:7];
+    [menu_color(_colors.background) setFill];
+    [box fill];
+    [menu_color(_colors.outline) setStroke];
+    [box stroke];
+    NSDictionary *attrs = menu_attributes(_colors, self.enabled);
+    NSString *title = self.titleOfSelectedItem ?: @"";
+    CGFloat height = [@"A" sizeWithAttributes:attrs].height;
+    CGFloat y = floor((NSHeight(self.bounds) - height) / 2);
+    [title drawWithRect:NSMakeRect(9, y, MAX(0, NSWidth(self.bounds)-31), height)
+        options:NSStringDrawingTruncatesLastVisibleLine | NSStringDrawingUsesLineFragmentOrigin
+        attributes:attrs];
+    [@"⌄" drawAtPoint:NSMakePoint(NSWidth(self.bounds)-18, y) withAttributes:attrs];
+}
+
+- (void)performClick:(id)sender
+{
+    (void)sender;
+    if (!self.enabled || !self.numberOfItems) return;
+    self.menu.autoenablesItems = NO;
+    for (NSMenuItem *item in self.itemArray)
+        item.state = item == self.selectedItem ? NSControlStateValueOn : NSControlStateValueOff;
+    xui_appkit_popup_menu(self.menu, self, self.bounds, NO, _colors);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)mouseDown:(NSEvent *)event { [self performClick:event]; }
+- (void)keyDown:(NSEvent *)event
+{
+    NSString *key = event.charactersIgnoringModifiers;
+    if ([key isEqualToString:@" "] || [key isEqualToString:@"\r"] ||
+        (key.length == 1 && ([key characterAtIndex:0] == NSDownArrowFunctionKey ||
+            [key characterAtIndex:0] == NSUpArrowFunctionKey)))
+        [self performClick:event];
+    else [super keyDown:event];
+}
+@end
+
+void xui_appkit_dropdown_set_style(NSPopUpButton *popup, xui_appkit_menu_style colors)
+{
+    if (![popup isKindOfClass:XUIWindowDropdown.class]) return;
+    ((XUIWindowDropdown *)popup).colors = colors;
+    popup.needsDisplay = YES;
+}
+
 void xui_appkit_dropdown_set_items(NSPopUpButton *popup, NSArray<NSMenuItem *> *items, NSInteger selected)
 {
     [popup removeAllItems];
@@ -302,7 +576,9 @@ void xui_appkit_dropdown_set_items(NSPopUpButton *popup, NSArray<NSMenuItem *> *
 
 NSPopUpButton *xui_appkit_dropdown_create(NSArray<NSMenuItem *> *items, NSInteger selected)
 {
-    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    XUIWindowDropdown *popup = [[XUIWindowDropdown alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    xui_tree_style tree = xui_default_tree_style();
+    popup.colors = (xui_appkit_menu_style){tree.background, tree.text, tree.indicator, tree.hover, tree.selected};
     xui_appkit_dropdown_set_items(popup, items, selected);
     return popup;
 }

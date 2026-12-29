@@ -48,6 +48,14 @@ void xui_appkit_sync_slot(NSView *control, const xui_ui *ui, xui_widget_id slot)
 
 /* Call on the main thread. A secure field uses NSSecureTextField. */
 NSTextField *xui_appkit_form_field(NSString *value, NSString *placeholder, BOOL secure);
+typedef struct {
+    xui_color background, text, outline, hover, selected;
+} xui_appkit_menu_style;
+
+/* Plain menu items and separators. Anchor uses view coordinates. */
+void xui_appkit_popup_menu(NSMenu *menu, NSView *view, NSRect anchor, BOOL right, xui_appkit_menu_style colors);
+/* Optional override for dropdowns created below. Indices are zero-based. */
+void xui_appkit_dropdown_set_style(NSPopUpButton *popup, xui_appkit_menu_style colors);
 NSPopUpButton *xui_appkit_dropdown_create(NSArray<NSMenuItem *> *items, NSInteger selected);
 void xui_appkit_dropdown_set_items(NSPopUpButton *popup, NSArray<NSMenuItem *> *items, NSInteger selected);
 

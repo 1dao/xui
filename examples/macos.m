@@ -1461,9 +1461,49 @@ static void install_main_menu(CoduaHost *host)
     NSApp.mainMenu = menu;
 }
 
+static int test_dropdown(void)
+{
+    [NSApplication sharedApplication];
+    [NSApp finishLaunching];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 420, 480)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    NSMutableArray *items = [NSMutableArray array];
+    for (int i = 0; i < 40; ++i)
+        [items addObject:[[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"Item %d", i]
+            action:NULL keyEquivalent:@""]];
+    NSPopUpButton *popup = xui_appkit_dropdown_create(items, 32);
+    popup.frame = NSMakeRect(20, 15, 140, 28);
+    [window.contentView addSubview:popup];
+    [window center];
+    [window orderFront:nil];
+    __block BOOL passed = NO;
+    NSTimer *check = [NSTimer timerWithTimeInterval:0.1 repeats:NO block:^(NSTimer *timer) {
+        (void)timer;
+        for (NSWindow *panel in NSApp.windows) {
+            if (!panel.visible || ![panel.contentView isKindOfClass:NSScrollView.class]) continue;
+            NSScrollView *scroll = (NSScrollView *)panel.contentView;
+            NSRect field = [window convertRectToScreen:[popup convertRect:popup.bounds toView:nil]];
+            passed = NSMinY(panel.frame) >= NSMaxY(field) && scroll.verticalScroller.enabled &&
+                !scroll.verticalScroller.hidden && NSMinY(scroll.documentVisibleRect) > 0;
+        }
+        for (NSString *key in @[@"\uF701", @"\r"])
+            [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                timestamp:0 windowNumber:window.windowNumber context:nil characters:key
+                charactersIgnoringModifiers:key isARepeat:NO keyCode:0] atStart:NO];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:check forMode:NSEventTrackingRunLoopMode];
+    [popup performClick:nil];
+    [check invalidate];
+    [window orderOut:nil];
+    if (!passed || popup.indexOfSelectedItem != 33) return 1;
+    puts("PASS AppKit scrollable dropdown");
+    return 0;
+}
+
 int main(int argc, const char *argv[])
 {
     @autoreleasepool {
+        if (argc == 2 && strcmp(argv[1], "--dropdown-self-test") == 0) return test_dropdown();
         const bool chatTest = argc >= 3 && strcmp(argv[1], "--history-chat-self-test") == 0;
         const bool test = chatTest || (argc >= 3 && strcmp(argv[1], "--history-self-test") == 0);
         if (argc < 4 || (!test && strcmp(argv[1], "--history") != 0)) {

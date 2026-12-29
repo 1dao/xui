@@ -279,6 +279,7 @@ test: $(C_TEST) $(CHAT_TEST) $(METAL_TEST) $(DEMO) $(WINDOW_EXAMPLE)
 	./$(CHAT_TEST)
 ifeq ($(PLATFORM),macos)
 	./$(METAL_TEST)
+	./$(DEMO) --dropdown-self-test
 	./$(WINDOW_EXAMPLE) --self-test
 endif
 endif

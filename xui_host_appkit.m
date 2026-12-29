@@ -7,160 +7,13 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct {
-    xui_color background, text, outline, hover, selected;
-} menu_colors;
-
-static menu_colors menu_palette(const xui_ui *ui)
+static xui_appkit_menu_style menu_palette(const xui_ui *ui)
 {
     const widget *root = &ui->widgets[XUI_ROOT];
-    return (menu_colors){_xui_native_background(ui, root->native_background),
+    return (xui_appkit_menu_style){_xui_native_background(ui, root->native_background),
         root->native_text.a ? root->native_text : ui->theme.tree.text,
         _xui_control_outline(&ui->theme), ui->theme.tree.hover, ui->theme.tree.selected};
 }
-
-static NSColor *menu_color(xui_color c)
-{
-    return [NSColor colorWithSRGBRed:c.r / 255.0 green:c.g / 255.0 blue:c.b / 255.0 alpha:c.a / 255.0];
-}
-
-static NSDictionary *menu_attributes(menu_colors colors, BOOL enabled)
-{
-    NSColor *ink = menu_color(colors.text);
-    return @{NSFontAttributeName:[NSFont menuFontOfSize:13],
-        NSForegroundColorAttributeName:enabled ? ink : [ink colorWithAlphaComponent:0.45]};
-}
-
-@interface XUIWindowMenuRow : NSView
-@property(nonatomic) menu_colors colors;
-@end
-
-@implementation XUIWindowMenuRow {
-    BOOL _hovered;
-}
-
-- (instancetype)initWithFrame:(NSRect)frame
-{
-    self = [super initWithFrame:frame];
-    if (self) {
-        [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:self.bounds
-            options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect |
-                NSTrackingEnabledDuringMouseDrag owner:self userInfo:nil]];
-    }
-    return self;
-}
-
-- (void)mouseEntered:(NSEvent *)event { (void)event; _hovered = YES; self.needsDisplay = YES; }
-- (void)mouseExited:(NSEvent *)event { (void)event; _hovered = NO; self.needsDisplay = YES; }
-
-- (void)drawRect:(NSRect)dirty
-{
-    (void)dirty;
-    NSMenuItem *item = self.enclosingMenuItem;
-    BOOL checked = item.state == NSControlStateValueOn;
-    BOOL hover = item.enabled && (_hovered || item.highlighted);
-    [menu_color(hover ? _colors.hover : checked ? _colors.selected : _colors.background) setFill];
-    NSRectFill(self.bounds);
-    NSDictionary *attributes = menu_attributes(_colors, item.enabled);
-    CGFloat y = floor((NSHeight(self.bounds) - [item.title sizeWithAttributes:attributes].height) / 2);
-    if (checked) [@"✓" drawAtPoint:NSMakePoint(6, y) withAttributes:attributes];
-    [item.title drawInRect:NSMakeRect(24, y, NSWidth(self.bounds) - 34, NSHeight(self.bounds) - 2*y)
-        withAttributes:attributes];
-}
-
-- (void)mouseUp:(NSEvent *)event
-{
-    NSMenuItem *item = self.enclosingMenuItem;
-    if (!item.enabled || !NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.bounds)) return;
-    NSMenu *menu = item.menu;
-    NSInteger index = [menu indexOfItem:item];
-    [menu cancelTracking];
-    if (index >= 0) [menu performActionForItemAtIndex:index];
-}
-@end
-
-// Keep AppKit's menu tracking, scrolling and keyboard navigation. Position the
-// whole menu relative to the field, never the selected row over the field.
-static void show_menu(NSMenu *menu, NSView *view, NSRect anchor, BOOL right, menu_colors colors)
-{
-    // AppKit paints the margins and separators outside the custom row views.
-    const xui_color bg = colors.background;
-    const bool dark = 299 * bg.r + 587 * bg.g + 114 * bg.b < 128000;
-    menu.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    NSRect screen = view.window.screen.visibleFrame;
-    NSRect field = [view.window convertRectToScreen:[view convertRect:anchor toView:nil]];
-    NSDictionary *attributes = menu_attributes(colors, YES);
-    CGFloat width = MAX(100, NSWidth(field));
-    for (NSMenuItem *item in menu.itemArray)
-        width = MAX(width, ceil([item.title sizeWithAttributes:attributes].width) + 40);
-    width = MIN(width, NSWidth(screen) - 32);
-    for (NSMenuItem *item in menu.itemArray) {
-        if (item.separatorItem) continue;
-        XUIWindowMenuRow *row = [[XUIWindowMenuRow alloc] initWithFrame:NSMakeRect(0, 0, width, 28)];
-        row.colors = colors;
-        item.view = row;
-    }
-    NSSize size = menu.size;
-    CGFloat x = right ? NSMaxX(field) - size.width : NSMinX(field);
-    CGFloat y = NSMinY(field);
-    if (NSHeight(anchor) > 0) {
-        CGFloat above = NSMaxY(screen) - NSMaxY(field);
-        CGFloat below = NSMinY(field) - NSMinY(screen);
-        BOOL bottom = NSMidY(field) < NSMidY(view.window.frame);
-        if ((bottom && size.height <= above) || (size.height > below && above > below))
-            y = NSMaxY(field) + size.height;
-    }
-    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, y) inView:nil];
-    for (NSMenuItem *item in menu.itemArray)
-        if (!item.separatorItem) item.view = nil;
-}
-
-@interface XUIWindowDropdown : NSPopUpButton
-@property(nonatomic) menu_colors colors;
-@end
-
-@implementation XUIWindowDropdown
-- (void)drawRect:(NSRect)dirty
-{
-    (void)dirty;
-    NSBezierPath *box = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5)
-        xRadius:7 yRadius:7];
-    [menu_color(_colors.background) setFill];
-    [box fill];
-    [menu_color(_colors.outline) setStroke];
-    [box stroke];
-    NSDictionary *attrs = menu_attributes(_colors, self.enabled);
-    NSString *title = self.titleOfSelectedItem ?: @"";
-    CGFloat height = [@"A" sizeWithAttributes:attrs].height;
-    CGFloat y = floor((NSHeight(self.bounds) - height) / 2);
-    [title drawWithRect:NSMakeRect(9, y, MAX(0, NSWidth(self.bounds)-31), height)
-        options:NSStringDrawingTruncatesLastVisibleLine | NSStringDrawingUsesLineFragmentOrigin
-        attributes:attrs];
-    [@"⌄" drawAtPoint:NSMakePoint(NSWidth(self.bounds)-18, y) withAttributes:attrs];
-}
-
-- (void)performClick:(id)sender
-{
-    (void)sender;
-    if (!self.enabled || !self.numberOfItems) return;
-    self.menu.autoenablesItems = NO;
-    for (NSMenuItem *item in self.itemArray)
-        item.state = item == self.selectedItem ? NSControlStateValueOn : NSControlStateValueOff;
-    show_menu(self.menu, self, self.bounds, NO, _colors);
-    [self setNeedsDisplay:YES];
-}
-
-- (void)mouseDown:(NSEvent *)event { [self performClick:event]; }
-- (void)keyDown:(NSEvent *)event
-{
-    NSString *key = event.charactersIgnoringModifiers;
-    if ([key isEqualToString:@" "] || [key isEqualToString:@"\r"] ||
-        (key.length == 1 && ([key characterAtIndex:0] == NSDownArrowFunctionKey ||
-            [key characterAtIndex:0] == NSUpArrowFunctionKey)))
-        [self performClick:event];
-    else [super keyDown:event];
-}
-@end
 
 @interface XUIWindowTextArea : NSScrollView
 @property(nonatomic, assign) NSInteger tag;
@@ -841,9 +694,8 @@ void _xui_window_host_update_theme(xui_window_host *host)
         const widget *item = &ui->widgets[slot];
         xui_color bg = item->native_background, ink = item->native_text;
         if (!ink.a) ink = ui->theme.tree.text;
-        if ([view isKindOfClass:XUIWindowDropdown.class]) {
-            ((XUIWindowDropdown *)view).colors = menu_palette(ui);
-            [view setNeedsDisplay:YES];
+        if ([view isKindOfClass:NSPopUpButton.class]) {
+            xui_appkit_dropdown_set_style((NSPopUpButton *)view, menu_palette(ui));
         } else if ([view isKindOfClass:NSButton.class] && ![view isKindOfClass:NSPopUpButton.class]) {
             apply_checkbox_colors(host, slot, bg, ink);
         } else if ([view isKindOfClass:NSTextField.class] || [view isKindOfClass:XUIWindowTextArea.class]) {
@@ -991,9 +843,8 @@ bool _xui_window_host_attach_choice(xui_window_host *host, const xui_layout_cont
         } else {
             NSArray<NSMenuItem *> *items = choice_items(window, control->widget, control->items, control->item_count);
             if (!items) return false;
-            XUIWindowDropdown *popup = [[XUIWindowDropdown alloc] initWithFrame:NSZeroRect pullsDown:NO];
-            popup.colors = menu_palette(window.canvas.ui);
-            xui_appkit_dropdown_set_items(popup, items, control->value - 1);
+            NSPopUpButton *popup = xui_appkit_dropdown_create(items, control->value - 1);
+            xui_appkit_dropdown_set_style(popup, menu_palette(window.canvas.ui));
             native = popup;
         }
         if (!native) return false;
@@ -1078,7 +929,6 @@ static NSView *form_control(const xui_form_field *field)
 xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form *form,
     const xui_form_style *style, char *error, size_t capacity)
 {
-    (void)style;
     if (form->preview || form->apply || form->reset || form->preview_on_enter) {
         snprintf(error, capacity, "Form preview and reset require Win32");
         return XUI_FORM_ERROR;
@@ -1109,6 +959,12 @@ xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form
             if (!label || !control) {
                 snprintf(error, capacity, "Could not create form field");
                 return XUI_FORM_ERROR;
+            }
+            if ([control isKindOfClass:NSPopUpButton.class]) {
+                xui_appkit_menu_style palette = menu_palette(native_window(host).canvas.ui);
+                if (style) palette = (xui_appkit_menu_style){style->field, style->text, style->outline,
+                    style->button, style->button_pressed};
+                xui_appkit_dropdown_set_style((NSPopUpButton *)control, palette);
             }
             [labels addObject:label];
             [controls addObject:control];
@@ -1227,7 +1083,7 @@ xui_window_result _xui_window_host_popup_menu(xui_window_host *host, xui_point p
         const NSRect bounds = window.canvas.bounds;
         NSRect field = anchor ? NSMakeRect(anchor->x, anchor->y, anchor->width, anchor->height)
                               : NSMakeRect(point.x, point.y, 0, 0);
-        show_menu(menu, window.canvas, NSOffsetRect(field, NSMinX(bounds), NSMinY(bounds)),
+        xui_appkit_popup_menu(menu, window.canvas, NSOffsetRect(field, NSMinX(bounds), NSMinY(bounds)),
             alignment == XUI_POPUP_ALIGN_RIGHT, menu_palette(window.canvas.ui));
         *selected = (size_t)window.popupSelection;
         return *selected ? XUI_WINDOW_OK : XUI_WINDOW_NO_RESULT;
