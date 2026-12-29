@@ -14,6 +14,8 @@
 @end
 
 @implementation XUIWindowTextArea
+@synthesize tag = _tag;
+
 - (NSView *)hitTest:(NSPoint)point
 {
     return self.inputDisabled ? nil : [super hitTest:point];
@@ -25,6 +27,7 @@
 @end
 
 @implementation XUIWindowSplitterView
+@synthesize tag = _tag;
 @end
 
 @interface XUIWindowCanvas : XUIAppKitMetalView
