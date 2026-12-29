@@ -7,6 +7,8 @@ if self_test then
     assert(not window:load_layout('{"type":"edit","id":"broken","text":"first\\nsecond"}'))
     assert(not window:load_layout('{"type":"edit","id":"broken","borderless":1}'))
     assert(not window:load_layout('{"type":"label","id":"broken","borderless":true}'))
+    assert(not window:load_layout('{"type":"image","id":"broken","fit":"unknown"}'))
+    assert(not window:load_layout('{"type":"panel","id":"broken","interactive":true}'))
     assert(not window:find('broken'))
 end
 assert(window:load_layout([[
@@ -103,6 +105,39 @@ if self_test then
     assert(profile:set_items({'新选项'}) and profile:get_value() == 0)
     assert(profile:set_value(1) and profile:get_value() == 1)
     local original = assert(window:get_theme())
+    assert(window:push_shortcuts() and window:set_shortcut('escape', {}, 'outer'))
+    assert(window:push_shortcuts() and window:set_shortcut('escape', {}, 'inner'))
+    assert(window:pop_shortcuts() and window:pop_shortcuts() and not window:pop_shortcuts())
+    local helper_path = debug.getinfo(1, 'S').source:match('^@(.+[/\\])')
+    local helpers = dofile((helper_path or 'examples/') .. '../helpers.lua')
+    local themes = helpers.themes(window)
+    themes:register('plain'):register('accent', {button = {normal = '#123456'}})
+    assert(themes:apply('accent', {control = {outline = '#070809'}}))
+    assert(window:get_theme().button.normal == '#123456FF')
+    assert(themes:apply('plain') and window:get_theme().button.normal == original.button.normal)
+    assert(themes:apply('accent') and window:get_theme().control.outline == '#070809FF')
+    assert(themes:reset('accent') and window:get_theme().control.outline == original.control.outline)
+    assert(themes:apply('plain'))
+    local accept = false
+    local editor = helpers.themes({
+        get_theme = function() return window:get_theme() end,
+        set_theme = function(_, theme) return window:set_theme(theme) end,
+        show_form = function(_, form, submit)
+            assert(form.preview({'invalid'}))
+            assert(not form.preview({'#FF3300'}))
+            assert(window:get_theme().button.normal == '#FF3300FF')
+            if accept then
+                assert(not submit({'#113355'}))
+                return 'accepted'
+            end
+        end,
+    }):register('test')
+    local fields = {{'button', 'normal'}}
+    assert(editor:apply('test') and not editor:edit(fields))
+    assert(window:get_theme().button.normal == original.button.normal)
+    accept = true
+    assert(editor:edit(fields) == 'accepted' and editor:apply('test'))
+    assert(window:get_theme().button.normal == '#113355FF' and editor:reset('test'))
     assert(window:set_theme{control = {outline = '#D0D8D7'}})
     assert(window:get_theme().control.outline == '#D0D8D7FF')
     assert(original.button.normal:match('^#%x%x%x%x%x%x%x%x$'))

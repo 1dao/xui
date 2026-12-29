@@ -771,3 +771,57 @@ widget or rich text row that displays it.
   the current values without closing the form. Reset repopulates the specified
   fields and runs preview. Return an error string from either callback to show
   it in the dialog. Use either `reset` or `alternate` for the secondary button.
+
+## Image viewing, shortcuts and named themes
+
+An image accepts "fit" with values "stretch" (default), "contain" or "cover".
+Contain and cover preserve the aspect ratio and center the texture. Cover
+clips overflow to the widget. Set "interactive" to true for wheel zoom around
+the cursor and primary-button panning. Replacing the image resets both.
+Use `widget:set_image_fit('contain', true)` or xui_window_set_image_fit at runtime.
+The image_bounds method returns the destination in window coordinates before
+clipping. The bounds method still returns the widget rectangle.
+
+For optional Lua controllers install helpers.lua as xui/helpers.lua on
+package.path. The caller owns the window, layout and event loop.
+
+~~~lua
+local helpers = require('xui.helpers')
+local viewer = helpers.image_viewer(window, {
+    panel = window:find('viewer'), picture = window:find('picture'),
+    close = window:find('close'), content = window:find('main'),
+    action = 'dismiss', insets = {top = 40},
+})
+assert(viewer:open(texture))
+-- Call viewer:layout() after resizing. Route events through viewer:handle(event)
+-- before application actions. Bind the close button to dismiss.
+~~~
+
+Start with the viewer panel hidden. Make the picture a direct child. Escape
+and the close action restore content and focus. For other modal panels call
+window:push_shortcuts() before hiding the current controls, then bind local
+shortcuts and call window:pop_shortcuts() after showing the old controls.
+An optional widget argument selects the focus target on return. Scopes nest.
+
+~~~lua
+local themes = helpers.themes(window)
+themes:register('default'):register('night', {tree = {background = '#142233'}})
+assert(themes:apply('night'))
+local result, err = themes:edit({{'tree', 'background', label = 'Background'}})
+if result == 'accepted' then
+    assert(xui.layout_metadata(path, 'night', window:get_theme()))
+end
+-- themes:reset('night') restores the registered colors.
+~~~
+
+Applying a named theme with a second table argument saves the patch for this
+registry. Edits remain in memory until the host saves them. C hosts can use
+xui_window_edit_palette with RGB fields, local labels and an update callback.
+Preview and cancellation call the callback with save=false. A non-null error
+on submission keeps the editor open.
+
+xui.layout_metadata(path, key) reads one entry. Supplying a third argument
+atomically replaces that entry in an existing JSON object while preserving
+other entries. The operation rewrites formatting. Serialize concurrent writers
+in the host. The C equivalents are xui_layout_read_document, xui_layout_metadata
+and xui_layout_write_metadata. Free the document with json_doc_free.

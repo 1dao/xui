@@ -2,6 +2,8 @@
 #define XUI_LAYOUT_H
 
 #include "ui.h"
+#include "utils.h"
+#include "json.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -9,6 +11,14 @@ extern "C" {
 
 #define XUI_LAYOUT_MAX_BYTES (1024u * 1024u)
 #define XUI_LAYOUT_MAX_SELECT_ITEMS 4096u
+
+/* Caller owns the document. Metadata is borrowed. Serialize concurrent edits in the host. */
+json_doc *xui_layout_read_document(const xui_path_char *path);
+json_val *xui_layout_metadata(json_val *root, const char *name);
+bool xui_layout_write_metadata(const xui_path_char *path, json_val *root, const char *name, json_val *value);
+/* Shallow object copy for serialization only. Free out->as.object.members after use.
+ * Object, key and value remain borrowed. */
+bool xui_layout_overlay(json_val *out, json_val *object, json_val *key, json_val *value);
 
 typedef struct xui_layout xui_layout;
 typedef enum {

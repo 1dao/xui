@@ -193,6 +193,9 @@ xui_widget_id xui_add_tree(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
  * clears the image. The image is drawn only by renderers with draw_texture. */
 xui_widget_id xui_add_image(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
                             xui_texture texture, xui_rect source);
+typedef enum { XUI_IMAGE_STRETCH, XUI_IMAGE_CONTAIN, XUI_IMAGE_COVER } xui_image_fit;
+bool xui_set_image_fit(xui_ui *ui, xui_widget_id id, xui_image_fit fit, bool interactive);
+bool xui_image_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *out);
 bool xui_set_image(xui_ui *ui, xui_widget_id id, xui_texture texture, xui_rect source);
 bool xui_set_text(xui_ui *ui, xui_widget_id id, const char *text);
 /* Borrowed until the text changes or the UI is destroyed. NULL for non-text widgets. */

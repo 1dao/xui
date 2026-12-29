@@ -22,6 +22,10 @@ EXPORTS
     xui_window_set_bounds
     xui_window_set_layout_insets
     xui_window_set_color
+    xui_window_set_image_fit
+    xui_window_image_bounds
+    xui_window_push_shortcuts
+    xui_window_pop_shortcuts
     xui_window_set_image
     xui_window_set_button_style
     xui_window_set_visible
@@ -75,6 +79,7 @@ EXPORTS
     xui_window_popup_menu_at
     xui_window_pick_path
     xui_window_set_form_style
+    xui_window_edit_palette
     xui_window_show_form
     xui_window_get_clipboard
     xui_window_set_clipboard

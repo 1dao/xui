@@ -1402,6 +1402,18 @@ int main(void)
     CHECK(test.tree_rows == 2);
     CHECK(test.button.r == 210 && test.override.r == button.normal.r);
     CHECK(test.textures == 1);
+    xui_rect picture;
+    CHECK(xui_set_image_fit(test.ui, image, XUI_IMAGE_CONTAIN, false));
+    CHECK(xui_image_bounds(test.ui, image, &picture) && picture.x == 16 && picture.width == 16);
+    CHECK(xui_set_image_fit(test.ui, image, XUI_IMAGE_COVER, true));
+    CHECK(xui_image_bounds(test.ui, image, &picture) && picture.y == 94 && picture.height == 24);
+    xui_input_event zoom = {.type = XUI_INPUT_SCROLL, .data.scroll = {{24, 106}, 0, -3}};
+    CHECK(xui_dispatch_input(test.ui, &zoom) & XUI_INPUT_HANDLED);
+    CHECK(xui_image_bounds(test.ui, image, &picture) && picture.width > 24);
+    CHECK(primary_pointer(test.ui, XUI_INPUT_POINTER_DOWN, (xui_point){24, 106}) & XUI_INPUT_CAPTURE);
+    CHECK(primary_pointer(test.ui, XUI_INPUT_POINTER_MOVE, (xui_point){150, 106}) & XUI_INPUT_HANDLED);
+    CHECK(xui_image_bounds(test.ui, image, &picture) && fabsf(picture.x - 12) < 0.001f);
+    primary_pointer(test.ui, XUI_INPUT_POINTER_UP, (xui_point){150, 106});
     CHECK(xui_set_image(test.ui, image, NULL, (xui_rect){0}));
     xui_draw(test.ui, &renderer);
     CHECK(test.textures == 1);

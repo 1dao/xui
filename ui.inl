@@ -86,6 +86,10 @@ typedef struct {
     xui_tree_bubble_style bubbles;
     xui_color code_background;
     xui_texture texture;
+    xui_image_fit fit;
+    bool interactive;
+    float zoom;
+    xui_point pan, drag;
     xui_rect source;
     xui_layout_rules layout;
     xui_insets insets;

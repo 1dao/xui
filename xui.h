@@ -121,6 +121,8 @@ bool xui_window_bounds(const xui_window *window, xui_widget_id id, xui_rect *bou
 bool xui_window_set_bounds(xui_window *window, xui_widget_id id, xui_rect bounds);
 bool xui_window_set_layout_insets(xui_window *window, xui_widget_id id, xui_insets insets);
 bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color);
+bool xui_window_set_image_fit(xui_window *window, xui_widget_id id, xui_image_fit fit, bool interactive);
+bool xui_window_image_bounds(xui_window *window, xui_widget_id id, xui_rect *out);
 bool xui_window_set_image(xui_window *window, xui_widget_id id, xui_texture texture, xui_rect source);
 /* NULL restores the window theme for this button. */
 bool xui_window_set_button_style(xui_window *window, xui_widget_id id, const xui_button_style *style);
@@ -195,6 +197,10 @@ typedef struct {
 bool xui_window_set_title_bar(xui_window *window, const xui_window_title_bar *title_bar);
 
 unsigned xui_window_primary_modifier(void);
+/* Push an isolated shortcut map. Pop restores the previous map and tries to
+ * focus the supplied widget (XUI_INVALID_WIDGET captures current focus). */
+bool xui_window_push_shortcuts(xui_window *window, xui_widget_id focus);
+bool xui_window_pop_shortcuts(xui_window *window);
 /* XUI_INVALID_WIDGET gives window scope. A NULL action removes the binding. */
 bool xui_window_set_shortcut(xui_window *window, xui_key key, unsigned modifiers, const char *action, xui_widget_id edit);
 bool xui_window_attach_splitter(xui_window *window, xui_widget_id divider, xui_widget_id first,
@@ -215,6 +221,19 @@ xui_window_result xui_window_pick_path(xui_window *window, xui_dialog_kind kind,
 /* Optional Win32 palette. NULL restores colors derived from the window's theme. */
 bool xui_window_set_form_style(xui_window *window, const xui_form_style *style);
 /* Displays a modal form on the window's UI thread. Supply submit to receive field values. */
+/* RGB values are 0xRRGGBB. Empty input restores the field default.
+ * On cancellation the callback receives the original colors with save=false. */
+typedef struct { const char *label; uint32_t rgb, default_rgb; } xui_palette_field;
+typedef const char *(*xui_palette_fn)(void *context, const uint32_t *rgb, size_t count, bool save);
+typedef struct {
+    const char *title, *accept, *cancel, *apply, *reset, *invalid_color;
+    const xui_palette_field *fields;
+    size_t count;
+    xui_palette_fn update;
+    void *context;
+} xui_palette_editor;
+xui_form_result xui_window_edit_palette(xui_window *window, const xui_palette_editor *editor,
+    char *error, size_t capacity);
 xui_form_result xui_window_show_form(xui_window *window, const xui_form *form, char *error, size_t capacity);
 xui_window_result xui_window_get_clipboard(xui_window *window, char **text);
 bool xui_window_set_clipboard(xui_window *window, const char *text);

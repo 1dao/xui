@@ -13,14 +13,14 @@ enum property {
     TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
     COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, MODE, CHECKED, ITEMS,
     SELECTED, BOLD, VISIBLE, PLACEHOLDER, SCROLLBAR, SPLITTER, TITLE_BAR, THEME,
-    FLOW, PADDING, GAP, GROW, SCROLL, FONT_FAMILY, ROW_HEIGHT, TEXT_OVERFLOW, BORDERLESS, PROPERTY_COUNT
+    FLOW, PADDING, GAP, GROW, SCROLL, FONT_FAMILY, ROW_HEIGHT, TEXT_OVERFLOW, BORDERLESS, FIT, INTERACTIVE, PROPERTY_COUNT
 };
 
 static const char *const property_names[] = {
     "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
     "color", "radius", "align", "folders", "children", "on_click", "on_select",
     "mode", "checked", "items", "selected", "bold", "visible", "placeholder", "scrollbar",
-    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow", "scroll", "font", "row_height", "overflow", "borderless"
+    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow", "scroll", "font", "row_height", "overflow", "borderless", "fit", "interactive"
 };
 
 typedef struct {
@@ -397,6 +397,15 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, js
     if (widget == XUI_INVALID_WIDGET || !remember_widget(layout, name, widget, slot || edit))
         return fail(error, name, "could not create widget");
     xui_layout_control *control = &layout->entries[layout->count - 1].control;
+    if (values[FIT] || values[INTERACTIVE]) {
+        xui_image_fit fit = XUI_IMAGE_STRETCH;
+        if (!image || (values[INTERACTIVE] && !json_is_bool(values[INTERACTIVE])))
+            return fail(error, name, "expected image with boolean interactive");
+        if (json_equals_str(values[FIT], "contain")) fit = XUI_IMAGE_CONTAIN;
+        else if (json_equals_str(values[FIT], "cover")) fit = XUI_IMAGE_COVER;
+        else if (values[FIT] && !json_equals_str(values[FIT], "stretch")) return fail(error, name, "invalid image fit");
+        xui_set_image_fit(ui, widget, fit, values[INTERACTIVE] && json_get_bool(values[INTERACTIVE]));
+    }
     if (values[SIZE] && !_xui_valid_font_size(size)) return fail(error, name, "invalid font size");
     if (values[SIZE] && (tree || button)) ui->widgets[widget].font_size = size;
     if (values[ROW_HEIGHT] && (!tree || !read_number(values[ROW_HEIGHT], &ui->widgets[widget].row_height) ||
@@ -575,4 +584,64 @@ void xui_layout_free(xui_layout *layout)
     json_doc_free(layout->document);
     free(layout->entries);
     free(layout);
+}
+
+json_doc *xui_layout_read_document(const xui_path_char *path)
+{
+    char *text;
+    size_t len;
+    if (xui_read_file(path, XUI_LAYOUT_MAX_BYTES, &text, &len) != XUI_FILE_OK) return NULL;
+    json_doc *document = json_read(text, len, NULL);
+    free(text);
+    return document;
+}
+
+static json_val json_string(const char *text)
+{
+    return (json_val){.type = JSON_STRING, .as.string = {text, strlen(text)}};
+}
+
+bool xui_layout_overlay(json_val *out, json_val *object, json_val *key, json_val *value)
+{
+    if (!out || !json_is_obj(object) || !key || key->type != JSON_STRING || !value) return false;
+    size_t count = object->as.object.count;
+    if (count >= SIZE_MAX / sizeof(json_member)) return false;
+    json_member *members = malloc((count + 1) * sizeof(*members));
+    if (!members) return false;
+    if (count) memcpy(members, object->as.object.members, count * sizeof(*members));
+    size_t i = 0;
+    while (i < count && (members[i].key->as.string.len != key->as.string.len ||
+        memcmp(members[i].key->as.string.ptr, key->as.string.ptr, key->as.string.len))) ++i;
+    members[i] = (json_member){key, value};
+    *out = (json_val){.type = JSON_OBJECT};
+    out->as.object.members = members;
+    out->as.object.count = count + (i == count);
+    return true;
+}
+
+bool xui_layout_write_metadata(const xui_path_char *path, json_val *root, const char *name, json_val *value)
+{
+    if (!path || !name || !*name || !value || !json_is_obj(root)) return false;
+    json_val empty = {.type = JSON_OBJECT};
+    json_val *metadata = json_obj_get(root, "metadata");
+    if (metadata && !json_is_obj(metadata)) return false;
+    if (!metadata) metadata = &empty;
+
+    json_val metadata_key = json_string("metadata");
+    json_val key = json_string(name);
+    json_val updated = {0}, document = {0};
+    bool ok = xui_layout_overlay(&updated, metadata, &key, value) &&
+        xui_layout_overlay(&document, root, &metadata_key, &updated);
+    size_t len;
+    char *text = ok ? json_write_pretty(&document, &len) : NULL;
+    ok = text && len <= XUI_LAYOUT_MAX_BYTES && xui_write_file_atomic(path, text, len);
+    free(text);
+    free(updated.as.object.members);
+    free(document.as.object.members);
+    return ok;
+}
+
+json_val *xui_layout_metadata(json_val *root, const char *name)
+{
+    return json_obj_get(json_obj_get(root, "metadata"), name);
 }

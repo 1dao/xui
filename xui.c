@@ -141,6 +141,56 @@ static bool valid_form(const xui_form *form)
     return true;
 }
 
+static const char *update_palette(const xui_palette_editor *editor, const char *const *values, bool save)
+{
+    uint32_t rgb[XUI_FORM_MAX_FIELDS];
+    for (size_t i = 0; i < editor->count; ++i) {
+        const char *value = values[i];
+        rgb[i] = editor->fields[i].default_rgb;
+        if (*value && (strlen(value) != 7 || *value != '#' || !xui_parse_hex(value + 1, 6, &rgb[i])))
+            return editor->invalid_color ? editor->invalid_color : "Expected #RRGGBB or an empty field";
+    }
+    return editor->update(editor->context, rgb, editor->count, save);
+}
+
+static const char *preview_palette(void *context, const char *const *values, size_t count)
+{
+    (void)count;
+    return update_palette(context, values, false);
+}
+
+static const char *submit_palette(void *context, const char *const *values, size_t count)
+{
+    (void)count;
+    return update_palette(context, values, true);
+}
+
+xui_form_result xui_window_edit_palette(xui_window *window, const xui_palette_editor *editor,
+    char *error, size_t capacity)
+{
+    if (!editor || !editor->update || !editor->fields || !editor->count ||
+        editor->count > XUI_FORM_MAX_FIELDS) return XUI_FORM_ERROR;
+    xui_form_field fields[XUI_FORM_MAX_FIELDS];
+    uint32_t original[XUI_FORM_MAX_FIELDS];
+    char initial[XUI_FORM_MAX_FIELDS][8], reset[XUI_FORM_MAX_FIELDS][8];
+    for (size_t i = 0; i < editor->count; ++i) {
+        const xui_palette_field *field = &editor->fields[i];
+        if (field->rgb > 0xffffff || field->default_rgb > 0xffffff) return XUI_FORM_ERROR;
+        original[i] = field->rgb;
+        snprintf(initial[i], sizeof(initial[i]), "#%06X", (unsigned)field->rgb);
+        snprintf(reset[i], sizeof(reset[i]), "#%06X", (unsigned)field->default_rgb);
+        fields[i] = (xui_form_field){.label = field->label, .value = initial[i],
+            .color_swatch = true, .reset_value = reset[i]};
+    }
+    const xui_form form = {.title = editor->title, .fields = fields, .field_count = editor->count,
+        .accept = editor->accept, .cancel = editor->cancel, .apply = editor->apply, .reset = editor->reset,
+        .context = (void *)editor, .preview = preview_palette, .submit = submit_palette, .preview_on_enter = true};
+    xui_form_result result = xui_window_show_form(window, &form, error, capacity);
+    if (result != XUI_FORM_ACCEPTED && editor->update(editor->context, original, editor->count, false))
+        return XUI_FORM_ERROR;
+    return result;
+}
+
 xui_form_result xui_window_show_form(xui_window *window, const xui_form *form, char *error, size_t capacity)
 {
     if (xui_window_closed(window) || window->form_active || !valid_form(form)) {
@@ -274,7 +324,7 @@ static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widg
 {
     xui_window *window = context;
     const window_shortcut *match = NULL;
-    for (const window_shortcut *item = window->shortcuts; item; item = item->next) {
+    for (const window_shortcut *item = window->shortcuts; item && *item->action; item = item->next) {
         if (item->key != key->data.key.code || item->modifiers != key->modifiers) continue;
         if (item->edit == XUI_INVALID_WIDGET) match = item;
         else if (item->edit == edit) {
@@ -542,6 +592,16 @@ bool xui_window_set_color(xui_window *window, xui_widget_id id, xui_color color)
     if (xui_window_closed(window) || !xui_set_color(window->ui, id, color)) return false;
     if (window->ui->widgets[id].kind == PANEL) _xui_window_host_update_theme(window->host);
     return redraw(window, true);
+}
+
+bool xui_window_set_image_fit(xui_window *window, xui_widget_id id, xui_image_fit fit, bool interactive)
+{
+    return !xui_window_closed(window) && redraw(window, xui_set_image_fit(window->ui, id, fit, interactive));
+}
+
+bool xui_window_image_bounds(xui_window *window, xui_widget_id id, xui_rect *out)
+{
+    return !xui_window_closed(window) && xui_image_bounds(window->ui, id, out);
 }
 
 bool xui_window_set_image(xui_window *window, xui_widget_id id, xui_texture texture, xui_rect source)
@@ -1038,15 +1098,46 @@ unsigned xui_window_primary_modifier(void)
 #endif
 }
 
+bool xui_window_push_shortcuts(xui_window *window, xui_widget_id focus)
+{
+    if (xui_window_closed(window)) return false;
+    window_shortcut *marker = calloc(1, sizeof(*marker) + 1);
+    if (!marker) return false;
+    if (focus == XUI_INVALID_WIDGET) focus = _xui_window_host_focused_edit(window->host);
+    if (focus == XUI_INVALID_WIDGET) focus = xui_focused_widget(window->ui);
+    marker->edit = focus;
+    marker->next = window->shortcuts;
+    window->shortcuts = marker;
+    return true;
+}
+
+bool xui_window_pop_shortcuts(xui_window *window)
+{
+    if (xui_window_closed(window)) return false;
+    window_shortcut *marker = window->shortcuts;
+    while (marker && *marker->action) marker = marker->next;
+    if (!marker) return false;
+    xui_widget_id focus = marker->edit;
+    while (window->shortcuts != marker) {
+        window_shortcut *item = window->shortcuts;
+        window->shortcuts = item->next;
+        free(item);
+    }
+    window->shortcuts = marker->next;
+    free(marker);
+    if (focus != XUI_INVALID_WIDGET) xui_window_focus(window, focus);
+    return true;
+}
+
 bool xui_window_set_shortcut(xui_window *window, xui_key key, unsigned modifiers, const char *action, xui_widget_id edit)
 {
     if (xui_window_closed(window) || (action && !*action) ||
         (edit != XUI_INVALID_WIDGET && !xui_window_is_slot(window, edit))) return false;
     window_shortcut **entry = &window->shortcuts;
-    while (*entry && ((*entry)->key != key || (*entry)->modifiers != modifiers || (*entry)->edit != edit))
+    while (*entry && *(*entry)->action && ((*entry)->key != key || (*entry)->modifiers != modifiers || (*entry)->edit != edit))
         entry = &(*entry)->next;
-    window_shortcut *prior = *entry;
-    window_shortcut *next = prior ? prior->next : NULL;
+    window_shortcut *prior = *entry && *(*entry)->action ? *entry : NULL;
+    window_shortcut *next = prior ? prior->next : *entry;
     if (action) {
         const size_t size = strlen(action) + 1;
         window_shortcut *item = malloc(sizeof(*item) + size);

@@ -35,7 +35,7 @@ static int return_image_data(lua_State *L, xui_image_data *image, int results)
     return status == LUA_OK ? results : lua_error(L);
 }
 
-int _xui_lua_take_image_paste(lua_State *L, xui_window *window, xui_widget_id target)
+static int _xui_lua_take_image_paste(lua_State *L, xui_window *window, xui_widget_id target)
 {
     xui_image_data image = {0};
     const xui_window_result result = xui_window_take_image_paste(window, target, &image);
@@ -44,7 +44,7 @@ int _xui_lua_take_image_paste(lua_State *L, xui_window *window, xui_widget_id ta
     return return_image_data(L, &image, 1);
 }
 
-int _xui_lua_image_texture(lua_State *L, int owner, int index)
+static int _xui_lua_image_texture(lua_State *L, int owner, int index)
 {
     xui_window *window = *(xui_window **)luaL_checkudata(L, owner, window_type);
     if (xui_window_closed(window)) return fail(L, "The xui window is closed");
@@ -66,7 +66,7 @@ int _xui_lua_image_texture(lua_State *L, int owner, int index)
     return 3;
 }
 
-int _xui_lua_read_image_file(lua_State *L)
+static int _xui_lua_read_image_file(lua_State *L)
 {
     size_t length;
     const char *path = luaL_checklstring(L, 1, &length);

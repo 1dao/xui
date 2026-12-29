@@ -785,15 +785,86 @@ xui_widget_id xui_add_image(xui_ui *ui, xui_widget_id parent, xui_rect bounds,
 bool xui_set_image(xui_ui *ui, xui_widget_id id, xui_texture texture, xui_rect source)
 {
     if (!ui || id >= ui->count || ui->widgets[id].kind != IMAGE || !valid_source(texture, source)) return false;
+    ui->widgets[id].zoom = 1;
+    ui->widgets[id].pan = (xui_point){0};
     ui->widgets[id].texture = texture;
     ui->widgets[id].source = source;
+    return true;
+}
+
+bool xui_set_image_fit(xui_ui *ui, xui_widget_id id, xui_image_fit fit, bool interactive)
+{
+    if (!ui || id >= ui->count || ui->widgets[id].kind != IMAGE || (unsigned)fit > XUI_IMAGE_COVER) return false;
+    widget *image = &ui->widgets[id];
+    image->fit = fit;
+    image->interactive = interactive;
+    image->zoom = 1;
+    image->pan = (xui_point){0};
+    return true;
+}
+
+static float pan_limit(float offset, float extra)
+{
+    float limit = fmaxf(0, extra * 0.5f);
+    return fminf(limit, fmaxf(-limit, offset));
+}
+
+static xui_rect image_rect(const widget *image, xui_rect box)
+{
+    float w = box.width, h = box.height;
+    if (image->fit != XUI_IMAGE_STRETCH && image->source.width > 0 && image->source.height > 0) {
+        float sx = w / image->source.width, sy = h / image->source.height;
+        float scale = image->fit == XUI_IMAGE_CONTAIN ? fminf(sx, sy) : fmaxf(sx, sy);
+        w = image->source.width * scale;
+        h = image->source.height * scale;
+    }
+    w *= fmaxf(1, image->zoom);
+    h *= fmaxf(1, image->zoom);
+    return (xui_rect){box.x + (box.width - w) / 2 + pan_limit(image->pan.x, w - box.width),
+        box.y + (box.height - h) / 2 + pan_limit(image->pan.y, h - box.height), w, h};
+}
+
+bool xui_image_bounds(const xui_ui *ui, xui_widget_id id, xui_rect *out)
+{
+    if (!out || !xui_get_bounds(ui, id, out) || ui->widgets[id].kind != IMAGE) return false;
+    *out = image_rect(&ui->widgets[id], *out);
+    return true;
+}
+
+static bool image_input(xui_ui *ui, xui_widget_id id, const xui_input_event *event)
+{
+    widget *image = &ui->widgets[id];
+    xui_rect box, clip;
+    if (!image->interactive || !image->texture || !_xui_widget_rect(ui, id, &box, &clip)) return false;
+    if (event->type == XUI_INPUT_POINTER_DOWN && event->data.pointer.button == XUI_POINTER_PRIMARY) {
+        image->drag = event->data.pointer.position;
+        return true;
+    }
+    xui_rect rect = image_rect(image, box);
+    float x = box.x + box.width / 2, y = box.y + box.height / 2;
+    float dx = rect.x + rect.width / 2 - x, dy = rect.y + rect.height / 2 - y;
+    if (event->type == XUI_INPUT_SCROLL && event->data.scroll.y != 0) {
+        xui_point p = event->data.scroll.position;
+        float zoom = fminf(16, fmaxf(1, image->zoom * powf(1.15f, -event->data.scroll.y)));
+        float ratio = zoom / image->zoom;
+        dx = dx * ratio + (p.x - x) * (1 - ratio);
+        dy = dy * ratio + (p.y - y) * (1 - ratio);
+        image->zoom = zoom;
+    } else if (event->type == XUI_INPUT_POINTER_MOVE && ui->captured == id) {
+        xui_point p = event->data.pointer.position;
+        dx += p.x - image->drag.x;
+        dy += p.y - image->drag.y;
+        image->drag = p;
+    } else return false;
+    rect = image_rect(image, box);
+    image->pan = (xui_point){pan_limit(dx, rect.width - box.width), pan_limit(dy, rect.height - box.height)};
     return true;
 }
 
 static void draw_image(const widget *value, const xui_renderer *renderer, void *context, xui_rect bounds)
 {
     if (value->texture && renderer->draw_texture) {
-        renderer->draw_texture(context, value->texture, value->source, bounds);
+        renderer->draw_texture(context, value->texture, value->source, image_rect(value, bounds));
     }
 }
 
@@ -873,7 +944,7 @@ static hit hit_test(const xui_ui *ui, xui_widget_id id, xui_point position, xui_
     }
     if (value->scroll_panel) return (hit){.widget = id, .node = NONE,
         .scrollbar = position.x >= bounds.x + content_width(value) && panel_scroll_limit(ui, value) > 0};
-    if (!value->tree) return value->kind == BUTTON || value->input ? (hit){.widget = id, .node = NONE} : _xui_no_hit;
+    if (!value->tree) return value->kind == BUTTON || value->input || value->interactive ? (hit){.widget = id, .node = NONE} : _xui_no_hit;
     return _xui_hit_test_tree(ui, id, value, position, bounds, clip);
 }
 
@@ -1062,7 +1133,8 @@ static bool dispatch_handler(xui_ui *ui, xui_widget_id id, const xui_input_event
 {
     if (id == NONE) return false;
     const widget *value = &ui->widgets[id];
-    return value->input && value->input(value->input_context, event);
+    if (value->input) return value->input(value->input_context, event);
+    return value->kind == IMAGE && image_input(ui, id, event);
 }
 
 static unsigned pointer_cancel(xui_ui *ui, const xui_input_event *event)

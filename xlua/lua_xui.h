@@ -17,10 +17,5 @@ bool xui_lua_push_metal_texture(lua_State *lua, int owner, const void *rgba,
 bool xui_lua_push_win32_texture(lua_State *lua, xui_window *window, const void *rgba,
     size_t length, uint32_t width, uint32_t height, uint32_t pitch);
 #endif
-#if defined(_WIN32) || defined(__APPLE__)
-int _xui_lua_take_image_paste(lua_State *lua, xui_window *window, xui_widget_id target);
-int _xui_lua_image_texture(lua_State *lua, int owner, int index);
-int _xui_lua_read_image_file(lua_State *lua);
-#endif
 
 #endif

@@ -35,6 +35,11 @@ local ok, err = xpcall(function()
     local original = assert(io.open(path, 'rb'))
     assert(original:read('*a') == source)
     assert(original:close())
+    assert(xui.layout_metadata(path, 'theme') == 'light')
+    assert(xui.layout_metadata(path, 'theme', 'dark'))
+    assert(xui.layout_metadata(path, 'other', {value = 42}))
+    assert(xui.layout_metadata(path, 'other').value == 42)
+    assert(xui.layout_metadata(path, 'theme') == 'dark')
     local layout = assert(xui.read_layout_file(path))
     layout.metadata.theme = 'dark'
     layout.children[1].text = 'Apply'

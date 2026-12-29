@@ -23,6 +23,15 @@ static const char *submit(void *context, const char *const *values, size_t count
     return NULL;
 }
 
+static const char *palette_change(void *context, const uint32_t *colors, size_t count, bool save)
+{
+    (void)context;
+    CHECK(count == 1 && colors[0] == (previews ? 0x223344u : 0x112233u));
+    if (save) ++saves;
+    else ++previews;
+    return NULL;
+}
+
 static void check_form(xui_window *window)
 {
     const xui_form_field field = {.label = "Color", .value = "#112233", .color_swatch = true,
@@ -39,7 +48,10 @@ static void check_form(xui_window *window)
     }];
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSModalPanelRunLoopMode];
     char error[192] = {0};
-    xui_form_result result = xui_window_show_form(window, &form, error, sizeof(error));
+    const xui_palette_field color = {"Color", 0x112233, 0x223344};
+    const xui_palette_editor editor = {.title = "Palette", .accept = "Save", .cancel = "Cancel",
+        .reset = "Reset", .apply = "Preview", .fields = &color, .count = 1, .update = palette_change};
+    xui_form_result result = xui_window_edit_palette(window, &editor, error, sizeof(error));
     [timer invalidate];
     CHECK(result == XUI_FORM_ACCEPTED && saves == 1 && previews == 2);
 
@@ -72,6 +84,10 @@ int main(void)
         xui_widget_id slot = xui_window_find(window, "input");
         NSScrollView *scroll = (__bridge NSScrollView *)xui_window_native_control(window, slot);
         XUIAppKitTextView *edit = (XUIAppKitTextView *)scroll.documentView;
+        CHECK(xui_window_set_edit_colors(window, slot, (xui_color){17, 34, 51, 255}, (xui_color){51, 102, 153, 255}));
+        NSColor *bg = [edit.backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        NSColor *fg = [edit.textColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        CHECK(lround(bg.redComponent * 255) == 17 && lround(fg.blueComponent * 255) == 153);
         CHECK(scroll.borderType == NSNoBorder && edit.focusRingType == NSFocusRingTypeNone);
         CHECK(xui_window_set_edit_borderless(window, slot, false) && scroll.borderType == NSBezelBorder);
         CHECK(xui_window_enable_image_paste_with_capacity(window, slot, 1));

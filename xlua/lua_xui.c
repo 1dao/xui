@@ -360,6 +360,29 @@ static int widget_set_layout_insets(lua_State *L)
 }
 
 #if defined(_WIN32) || defined(__APPLE__)
+static int widget_image_bounds(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    xui_rect box;
+    if (!xui_window_image_bounds(window, widget.id, &box)) return fail(L, "Expected image");
+    lua_pushnumber(L, box.x);
+    lua_pushnumber(L, box.y);
+    lua_pushnumber(L, box.width);
+    lua_pushnumber(L, box.height);
+    return 4;
+}
+
+static int widget_set_image_fit(lua_State *L)
+{
+    static const char *const modes[] = {"stretch", "contain", "cover", NULL};
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    xui_image_fit fit = (xui_image_fit)luaL_checkoption(L, 2, "stretch", modes);
+    lua_pushboolean(L, xui_window_set_image_fit(window, widget.id, fit, lua_toboolean(L, 3)));
+    return 1;
+}
+
 static int widget_set_image(lua_State *L)
 {
     lua_widget widget;
@@ -1057,6 +1080,26 @@ static void push_widget_event(lua_State *L, const xui_layout_event *data)
         lua_pushstring(L, data->node_label);
         lua_setfield(L, -2, "node_label");
     }
+}
+
+static int push_shortcuts(lua_State *L)
+{
+    xui_window *window = get_window(L);
+    xui_widget_id focus = XUI_INVALID_WIDGET;
+    if (!lua_isnoneornil(L, 2)) {
+        const lua_widget *widget = luaL_checkudata(L, 2, widget_type);
+        lua_getiuservalue(L, 2, 1);
+        luaL_argcheck(L, lua_rawequal(L, 1, -1), 2, "expected widget from this window");
+        focus = widget->id;
+    }
+    lua_pushboolean(L, xui_window_push_shortcuts(window, focus));
+    return 1;
+}
+
+static int pop_shortcuts(lua_State *L)
+{
+    lua_pushboolean(L, xui_window_pop_shortcuts(get_window(L)));
+    return 1;
 }
 
 static int set_shortcut(lua_State *L)
@@ -1809,6 +1852,7 @@ int luaopen_xui(lua_State *L)
         {"set_file_drop_target", window_set_file_drop_target},
         {"set_tree_nodes", set_tree_nodes}, {"attach_edit", attach_edit}, {"get_edit_text", get_edit_text},
         {"set_edit_text", set_edit_text}, {"set_shortcut", set_shortcut},
+        {"push_shortcuts", push_shortcuts}, {"pop_shortcuts", pop_shortcuts},
         {"attach_splitter", attach_splitter}, {"set_splitter_position", set_splitter_position},
         {"set_splitter_collapsed", set_splitter_collapsed},
         {"popup_menu", popup_menu}, {"popup_menu_at", popup_menu_at}, {"show_form", window_show_form},
@@ -1829,7 +1873,7 @@ int luaopen_xui(lua_State *L)
         {"bounds", widget_bounds}, {"set_bounds", widget_set_bounds},
         {"set_layout_insets", widget_set_layout_insets},
 #if defined(_WIN32) || defined(__APPLE__)
-        {"set_image", widget_set_image},
+        {"set_image", widget_set_image}, {"set_image_fit", widget_set_image_fit}, {"image_bounds", widget_image_bounds},
 #endif
         {"set_visible", widget_set_visible}, {"focus", widget_focus},
         {"has_focus", widget_has_focus},
@@ -1849,7 +1893,7 @@ int luaopen_xui(lua_State *L)
     static const luaL_Reg module[] = {
         {"open", open_window},
         {"json_encode", lua_json_encode}, {"json_decode", lua_json_decode}, {"json_array", lua_json_array},
-        {"read_layout_file", lua_read_layout_file}, {"save_layout_file", lua_save_layout_file},
+        {"layout_metadata", lua_layout_metadata}, {"read_layout_file", lua_read_layout_file}, {"save_layout_file", lua_save_layout_file},
 #if defined(_WIN32) || defined(__APPLE__)
         {"read_image_file", _xui_lua_read_image_file},
 #endif

@@ -347,6 +347,34 @@ static int lua_read_layout_file(lua_State *L)
     return 1;
 }
 
+static int lua_layout_metadata(lua_State *L)
+{
+    const bool write = lua_gettop(L) >= 3;
+    const char *name = c_string(L, 1), *key = c_string(L, 2);
+    lua_json_storage *storage = new_json_storage(L);
+    const xui_path_char *path = json_layout_path(storage, name);
+    if (!path || !*key) return fail(L, "Invalid layout path or metadata key");
+    storage->document = xui_layout_read_document(path);
+    json_val *root = json_doc_get_root(storage->document);
+    if (!json_is_obj(root)) return fail(L, "Invalid layout document");
+    if (!write) {
+        json_val *value = xui_layout_metadata(root, key);
+        if (value) push_json_value(L, value);
+        else lua_pushnil(L);
+        return 1;
+    }
+    size_t length;
+    const char *error = encode_json(L, 3, false, &storage->bytes, &length);
+    if (error) return fail(L, error);
+    if (length > XUI_LAYOUT_MAX_BYTES) return fail(L, "Metadata exceeds 1 MiB");
+    json_doc *doc = json_read(storage->bytes, length, NULL);
+    bool ok = doc && xui_layout_write_metadata(path, root, key, json_doc_get_root(doc));
+    json_doc_free(doc);
+    if (!ok) return fail(L, "Could not save layout metadata");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int lua_save_layout_file(lua_State *L)
 {
     const char *name = c_string(L, 1);
