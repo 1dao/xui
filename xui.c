@@ -742,7 +742,7 @@ bool xui_window_set_checkbox_colors(xui_window *window, xui_widget_id id, xui_co
 
 bool xui_window_set_popup_colors(xui_window *window, xui_color background, xui_color text)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     if (xui_window_closed(window)) return false;
     window->ui->widgets[XUI_ROOT].native_background = background;
     window->ui->widgets[XUI_ROOT].native_text = text;

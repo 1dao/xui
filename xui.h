@@ -99,7 +99,7 @@ bool xui_window_set_icon(xui_window *window, void *icon);
 /* Native controls accept a UTF-8 family. Canvas widgets use the renderer's family. */
 bool xui_window_set_font(xui_window *window, xui_widget_id id, const char *family, float size);
 bool xui_window_set_checkbox_colors(xui_window *window, xui_widget_id id, xui_color background, xui_color text);
-/* Win32 menus and selects. Zero alpha inherits the corresponding tree theme color. */
+/* Win32 and AppKit menus and selects. Zero alpha inherits the corresponding tree theme color. */
 bool xui_window_set_popup_colors(xui_window *window, xui_color background, xui_color text);
 void xui_window_destroy(xui_window *window);
 bool xui_window_closed(const xui_window *window);
