@@ -72,6 +72,7 @@ typedef struct {
     bool show_folders;
     bool focus_disabled;
     bool tree_copy_enabled;
+    bool tree_rows_only;
     bool hidden;
     bool disabled;
     bool scroll_panel;

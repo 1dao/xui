@@ -1078,8 +1078,8 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
     const float right = bounds.x + bounds.width - XUI_SCROLLBAR_GUTTER;
     const size_t first = tree_row_at(tree, style->row_height, clip.y - origin_y);
     const bool rounded_rows = value->corner_radius > 0 && renderer->fill_rounded_rectangle;
-    const bool show_row_highlight = !value->focus_disabled || !geometry->hit;
-    const bool viewport_focus = geometry->hit && tree->keyboard == NONE;
+    const bool show_row_highlight = value->tree_rows_only || !value->focus_disabled || !geometry->hit;
+    const bool viewport_focus = !value->tree_rows_only && geometry->hit && tree->keyboard == NONE;
     size_t focus_row = tree->keyboard;
     if (rounded_rows && !viewport_focus && focus_row == NONE && tree->visible_count) {
         focus_row = tree->selected != NONE ? tree->selected : tree->visible[0];
@@ -1249,7 +1249,8 @@ hit _xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
     const float right = bounds.x + bounds.width - XUI_SCROLLBAR_GUTTER;
     hit result = {.widget = id, .node = NONE, .viewport_height = height};
     result.scrollbar = limit > 0 && position.x >= right;
-    result.text = value->text_layout.geometry.hit && tree->count && tree->visible_count == tree->count && position.x < right;
+    result.text = !value->tree_rows_only && value->text_layout.geometry.hit && tree->count &&
+        tree->visible_count == tree->count && position.x < right;
     if (row < tree->visible_count && position.x < right) {
         result.node = tree->visible[row];
         const tree_node *node = &tree->nodes[result.node];

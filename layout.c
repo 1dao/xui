@@ -13,14 +13,14 @@ enum property {
     TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
     COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, MODE, CHECKED, ITEMS,
     SELECTED, BOLD, VISIBLE, PLACEHOLDER, SCROLLBAR, SPLITTER, TITLE_BAR, THEME,
-    FLOW, PADDING, GAP, GROW, SCROLL, FONT_FAMILY, ROW_HEIGHT, TEXT_OVERFLOW, BORDERLESS, FIT, INTERACTIVE, PROPERTY_COUNT
+    FLOW, PADDING, GAP, GROW, SCROLL, FONT_FAMILY, ROW_HEIGHT, TEXT_OVERFLOW, BORDERLESS, FIT, INTERACTIVE, TEXT_SELECTABLE, PROPERTY_COUNT
 };
 
 static const char *const property_names[] = {
     "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
     "color", "radius", "align", "folders", "children", "on_click", "on_select",
     "mode", "checked", "items", "selected", "bold", "visible", "placeholder", "scrollbar",
-    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow", "scroll", "font", "row_height", "overflow", "borderless", "fit", "interactive"
+    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow", "scroll", "font", "row_height", "overflow", "borderless", "fit", "interactive", "text_selectable"
 };
 
 typedef struct {
@@ -354,6 +354,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, js
         (values[COLOR] && !panel && !label && !tree) || (values[ALIGN] && !label) ||
         (values[BOLD] && (!label || !json_is_bool(values[BOLD]))) ||
         (values[RADIUS] && !panel && !button && !tree) ||
+        (values[TEXT_SELECTABLE] && (!tree || !json_is_bool(values[TEXT_SELECTABLE]))) ||
         (values[FOLDERS] && (!tree || !json_is_bool(values[FOLDERS]))) ||
         ((values[MODE] || values[PLACEHOLDER] || values[SCROLLBAR]) && !edit) ||
         (values[BORDERLESS] && (!edit || !json_is_bool(values[BORDERLESS]))) ||
@@ -408,6 +409,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, js
     }
     if (values[SIZE] && !_xui_valid_font_size(size)) return fail(error, name, "invalid font size");
     if (values[SIZE] && (tree || button)) ui->widgets[widget].font_size = size;
+    if (values[TEXT_SELECTABLE]) ui->widgets[widget].tree_rows_only = !json_get_bool(values[TEXT_SELECTABLE]);
     if (values[ROW_HEIGHT] && (!tree || !read_number(values[ROW_HEIGHT], &ui->widgets[widget].row_height) ||
         ui->widgets[widget].row_height < 1)) return fail(error, name, "invalid tree row height");
     if (values[TEXT_OVERFLOW]) {

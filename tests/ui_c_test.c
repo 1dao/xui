@@ -910,7 +910,7 @@ static void test_layout_events(void)
         "{\"type\":\"button\",\"id\":\"native\",\"left\":60,\"width\":50,\"height\":25,"
         "\"on_click\":{\"source\":\"c\",\"name\":\"shared.open\"}},"
         "{\"type\":\"tree\",\"id\":\"tree\",\"top\":30,\"width\":160,\"height\":60,"
-        "\"on_select\":{\"source\":\"lua\",\"name\":\"shared.open\"}}]}";
+        "\"text_selectable\":false,\"on_select\":{\"source\":\"lua\",\"name\":\"shared.open\"}}]}";
     xui_ui *ui = xui_create((xui_color){0});
     CHECK(ui);
     xui_resize(ui, 200, 120);
@@ -944,6 +944,10 @@ static void test_layout_events(void)
 
     const xui_tree_node node = {"first", "第一行", 0, false};
     CHECK(xui_set_tree_nodes(ui, test.tree, &node, 1, false));
+    text_probe probe = {0};
+    const xui_text_geometry geometry = {&probe, hit_utf8, range_utf8};
+    CHECK(xui_tree_set_text_geometry(ui, test.tree, &geometry));
+    CHECK(xui_set_focus_enabled(ui, test.tree, false));
     CHECK(test.default_clicks == 0 && test.native_clicks == 0 && test.selections == 0);
     CHECK(click_primary(ui, (xui_point){10, 10}));
     CHECK(click_primary(ui, (xui_point){65, 10}));
