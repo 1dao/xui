@@ -1381,7 +1381,7 @@ typedef struct {
     const xui_win32_form *form;
     const xui_win32_form_style *style;
     HFONT font, label_font;
-    HBRUSH brush;
+    HBRUSH brush, edit_brush;
     bool ready;
 } form_window;
 
@@ -1502,14 +1502,19 @@ static INT_PTR form_initialize(HWND window, form_window *state)
     const HINSTANCE instance = GetModuleHandleW(NULL);
     const HFONT font = state->font ? state->font : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     const HFONT label_font = state->label_font ? state->label_font : font;
-    const int label_width = form_label_width(window, form, label_font, dpi);
-    const int extra_width = label_width - 120;
-    int y = 14;
+    const int content = form->top_label_width;
+    const int label_width = content ? 0 : form_label_width(window, form, label_font, dpi);
+    const int extra_width = content ? content - 470 : label_width - 120;
+    int y = 14, column = 0, row_height = 0;
     bool read_only = true;
     for (size_t i = 0; i < form->field_count; ++i) {
         xui_win32_form_field *field = &form->fields[i];
+        const int left = 14 + column;
+        const int width = field->next_column ? field->next_column - column - 16 : content - column;
+        const int edit_left = content ? left : 136 + extra_width;
+        const int edit_top = content ? y + 22 : y;
         if (!form_add_control(window, instance, label_font, dpi, L"STATIC", field->label,
-                SS_CENTERIMAGE | SS_NOPREFIX, 0, 14, y, label_width, 27))
+                SS_CENTERIMAGE | SS_NOPREFIX, 0, left, y, content ? width : label_width, content ? 22 : 27))
             return form_fail(window);
         if (field->options) {
             field->control = form_add_dropdown(window, instance, label_font, dpi, field, style, 100 + (int)i,
@@ -1529,10 +1534,10 @@ static INT_PTR form_initialize(HWND window, form_window *state)
         const bool locked = (field->style & ES_READONLY) != 0;
         if (!locked) read_only = false;
         const xui_win32_edit_spec spec = {field->label, value, NULL, WS_VISIBLE | field->style,
-            100u + (UINT)i, locked ? 0u : 16384u, &style->edit_frame};
-        const int edit_right = (field->swatch ? 382 : 484) + extra_width;
-        const RECT bounds = {MulDiv(136 + extra_width, dpi, 96), MulDiv(y, dpi, 96), MulDiv(edit_right, dpi, 96),
-            MulDiv(y + field->height, dpi, 96)};
+            100u + (UINT)i, locked ? 0u : (field->text_limit ? field->text_limit : 16384u), &style->edit_frame};
+        const int edit_right = content ? left + width : (field->swatch ? 382 : 484) + extra_width;
+        const RECT bounds = {MulDiv(edit_left, dpi, 96), MulDiv(edit_top, dpi, 96), MulDiv(edit_right, dpi, 96),
+            MulDiv(edit_top + field->height, dpi, 96)};
         field->control = xui_win32_edit_create(window, instance, bounds, &spec);
         free(multiline);
         if (!field->control) return form_fail(window);
@@ -1546,8 +1551,14 @@ static INT_PTR form_initialize(HWND window, form_window *state)
             if (!field->swatch_control) return form_fail(window);
             SetWindowLongPtrW(field->swatch_control, GWLP_USERDATA, (LONG_PTR)field->swatch);
         }
-        y += field->height + 8;
+        if (field->height > row_height) row_height = field->height;
+        column = field->next_column;
+        if (!column) {
+            y = edit_top + row_height + 8;
+            row_height = 0;
+        }
     }
+    if (content) y += 6;
     const DWORD button = WS_TABSTOP | BS_OWNERDRAW;
     if (form->alternate && !form_add_control(window, instance, label_font, dpi, L"BUTTON", form->alternate, button,
             IDRETRY, 14, y, 110, 28)) return form_fail(window);
@@ -1558,7 +1569,8 @@ static INT_PTR form_initialize(HWND window, form_window *state)
         button, IDOK, (show_cancel ? 310 : 402) + extra_width, y, 82, 28);
     if (!accept || (show_cancel && !form_add_control(window, instance, label_font, dpi, L"BUTTON",
             form->cancel ? form->cancel : L"Cancel", button, IDCANCEL, 402 + extra_width, y, 82, 28))) return form_fail(window);
-    SendMessageW(window, DM_SETDEFID, IDOK, 0);
+    const bool cancel = show_cancel && form->default_cancel;
+    SendMessageW(window, DM_SETDEFID, cancel ? IDCANCEL : IDOK, 0);
 
     RECT bounds = {0, 0, MulDiv(498 + extra_width, dpi, 96), MulDiv(y + 42, dpi, 96)}, parent = {0};
     AdjustWindowRectExForDpi(&bounds, GetWindowLongW(window, GWL_STYLE), FALSE,
@@ -1568,6 +1580,10 @@ static INT_PTR form_initialize(HWND window, form_window *state)
     SetWindowPos(window, NULL, parent.left + (parent.right - parent.left - width) / 2,
         parent.top + (parent.bottom - parent.top - height) / 2, width, height, SWP_NOZORDER);
     state->ready = true;
+    if (cancel) {
+        SetFocus(GetDlgItem(window, IDCANCEL));
+        return FALSE;
+    }
     if (read_only) SetFocus(accept);
     return !read_only;
 }
@@ -1633,9 +1649,12 @@ static INT_PTR CALLBACK form_message(HWND window, UINT code, WPARAM wparam, LPAR
     if (!state) return FALSE;
     if (code == WM_CTLCOLORDLG || code == WM_CTLCOLOREDIT || code == WM_CTLCOLORSTATIC) {
         const HDC dc = (HDC)wparam;
-        SetBkColor(dc, xui_win32_color(state->style->background));
+        // Read-only EDIT controls also send WM_CTLCOLORSTATIC.
+        const bool edit = code == WM_CTLCOLOREDIT ||
+            (code == WM_CTLCOLORSTATIC && edit_state((HWND)lparam));
+        SetBkColor(dc, xui_win32_color(edit ? state->style->edit_frame.fill : state->style->background));
         SetTextColor(dc, xui_win32_color(state->style->text));
-        return (INT_PTR)state->brush;
+        return (INT_PTR)(edit ? state->edit_brush : state->brush);
     }
     if (code == WM_DRAWITEM) {
         const DRAWITEMSTRUCT *item = (const DRAWITEMSTRUCT *)lparam;
@@ -1654,10 +1673,19 @@ static INT_PTR CALLBACK form_message(HWND window, UINT code, WPARAM wparam, LPAR
 INT_PTR xui_win32_form_show(HWND parent, const xui_win32_form *form, const xui_win32_form_style *style)
 {
     if (!form || !style || (!form->fields && form->field_count)) return -1;
-    int height = 54;
+    const int content = form->top_label_width;
+    if (content && (content < 470 || content > SHRT_MAX - 28)) return -1;
+    int height = 54, column = 0;
     bool valid = true;
     for (size_t i = 0; i < form->field_count; ++i) {
         xui_win32_form_field *field = &form->fields[i];
+        if (content) {
+            if (field->options || field->swatch) valid = false;
+            if (field->next_column && (field->next_column <= column + 16 ||
+                    field->next_column >= content || i + 1 == form->field_count)) valid = false;
+            if (!column && height <= SHRT_MAX - 22) height += 22;
+            column = field->next_column;
+        } else if (field->next_column) valid = false;
         field->control = NULL;
         field->swatch_control = NULL;
         field->result = NULL;
@@ -1675,6 +1703,11 @@ INT_PTR xui_win32_form_show(HWND parent, const xui_win32_form *form, const xui_w
 
     form_window state = {.form = form, .style = style, .brush = CreateSolidBrush(xui_win32_color(style->background))};
     if (!state.brush) return -1;
+    state.edit_brush = CreateSolidBrush(xui_win32_color(style->edit_frame.fill));
+    if (!state.edit_brush) {
+        DeleteObject(state.brush);
+        return -1;
+    }
     struct form_dialog_template {
         DLGTEMPLATE dialog;
         WORD menu, window_class, title;
@@ -1700,6 +1733,7 @@ INT_PTR xui_win32_form_show(HWND parent, const xui_win32_form *form, const xui_w
     }
     if (state.font) DeleteObject(state.font);
     if (state.label_font) DeleteObject(state.label_font);
+    DeleteObject(state.edit_brush);
     DeleteObject(state.brush);
     return result;
 }

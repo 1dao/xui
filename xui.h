@@ -172,6 +172,7 @@ bool xui_window_attach_node_action(xui_window *window, xui_widget_id tree, const
 bool xui_window_set_tree_folder_icons(xui_window *window, xui_widget_id id, const char *const *ids, size_t count);
 bool xui_window_set_rich_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count,
     const xui_text_style *styles, xui_window_scroll_mode mode);
+bool xui_window_tree_at_end(const xui_window *window, xui_widget_id id);
 bool xui_window_get_scroll(const xui_window *window, xui_widget_id id, float *position, float *limit);
 bool xui_window_set_scroll(xui_window *window, xui_widget_id id, float position);
 bool xui_window_get_tree_selection(const xui_window *window, xui_widget_id id, const char **node, const char **label);

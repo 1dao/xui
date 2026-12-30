@@ -300,6 +300,19 @@ static bool verify_swap_target_retry(test_run *tests);
 static bool draw_frame(test_run *tests, bool present);
 static test_pixels capture(test_run *tests);
 
+static bool verify_form_edit_fill(HWND dialog, HWND edit)
+{
+    RECT bounds;
+    test_surface surface = {0};
+    if (!edit || !GetClientRect(edit, &bounds) || !open_surface(&surface, dialog, bounds.right, bounds.bottom))
+        return false;
+    const xui_win32_form_style style = xui_win32_settings_form_style(codua_chat_colors(CODUA_THEME_DARK));
+    SendMessageW(edit, WM_PRINTCLIENT, (WPARAM)surface.dc, PRF_CLIENT);
+    const COLORREF fill = GetPixel(surface.dc, bounds.right - 10, bounds.bottom / 2);
+    close_surface(&surface);
+    return fill == xui_win32_color(style.edit_frame.fill);
+}
+
 static bool verify_form_dropdown_colors(HWND dialog, HWND combo)
 {
     RECT bounds;
@@ -338,7 +351,9 @@ static void CALLBACK answer_native_form(HWND owner, UINT message, UINT_PTR id, D
     const HWND combo = GetDlgItem(dialog, 102);
     wchar_t value[32] = {0};
     if (read_only) GetWindowTextW(read_only, value, (int)(COUNT(value)));
-    const bool valid = edit && (GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD) &&
+    const bool valid = edit && SendMessageW(edit, EM_GETLIMITTEXT, 0, 0) == 40 &&
+        verify_form_edit_fill(dialog, edit) && verify_form_edit_fill(dialog, read_only) &&
+        (GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD) &&
         wcscmp(value, L"第一行\r\n第二行") == 0 && SetWindowTextW(edit, L"更新") &&
         combo && SendMessageW(combo, CB_GETCURSEL, 0, 0) == 1 &&
         verify_form_dropdown_colors(dialog, combo) &&
@@ -544,6 +559,7 @@ static bool verify_native_form(test_run *tests)
         form_field(L"Read-only", L"第一行\n第二行", ES_READONLY | ES_MULTILINE, 55),
         {.label = L"协议", .value = L"openai", .height = 27, .options = protocols, .option_count = COUNT(protocols)},
     };
+    fields[0].text_limit = 40;
     const xui_win32_form form = settings_dialog(L"xui form self-test", fields, COUNT(fields));
     const xui_win32_form_style style = xui_win32_settings_form_style(codua_chat_colors(CODUA_THEME_DARK));
     const UINT_PTR timer = 19;

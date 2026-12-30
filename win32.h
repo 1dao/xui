@@ -220,6 +220,8 @@ typedef struct {
     size_t option_count;
     const xui_color *swatch; /* Optional color drawn beside a text field. */
     HWND swatch_control; /* Borrowed during callbacks, cleared on return. */
+    UINT text_limit; /* UTF-16 units. Zero retains the default edit limit. */
+    int next_column; /* Top labels only. Offset of the next field in this row, or zero to end the row. */
 } xui_win32_form_field;
 
 /* Read an editable field during a form callback. Free the returned value. */
@@ -239,6 +241,8 @@ typedef struct {
     bool show_cancel; /* Also show Cancel on forms with no editable fields. */
     bool preview_on_enter; /* Preview single-line edits on Enter instead of on change. */
     bool alternate_closes;
+    bool default_cancel; /* Focus Cancel initially when present. */
+    int top_label_width; /* Nonzero sets the content width for text fields with labels above, in logical pixels. */
 } xui_win32_form;
 
 /* Fields and labels stay valid throughout the modal call. Result pointers are

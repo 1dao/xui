@@ -944,6 +944,11 @@ bool xui_window_set_rich_nodes(xui_window *window, xui_widget_id id, const xui_t
     return redraw(window, true);
 }
 
+bool xui_window_tree_at_end(const xui_window *window, xui_widget_id id)
+{
+    return !xui_window_closed(window) && xui_tree_at_end(window->ui, id);
+}
+
 bool xui_window_get_scroll(const xui_window *window, xui_widget_id id, float *position, float *limit)
 {
     return !xui_window_closed(window) && position && limit &&
