@@ -418,7 +418,17 @@ static void paint_popup_outline(HWND popup, HDC dc, UINT dpi, xui_win32_popup_st
     const HBRUSH background = CreateSolidBrush(xui_win32_color(style.background));
     const HBRUSH brush = CreateSolidBrush(xui_win32_color(style.outline));
     const int rim = MulDiv(3, dpi, 96);
-    if (outer && background) FrameRgn(dc, outer, background, rim, rim);
+    // WM_PRINT can target an unclipped rectangular bitmap. Clear the native
+    // frame outside the rounded outline too, even if window clipping failed.
+    if (outer && background) {
+        const HRGN corners = CreateRectRgn(0, 0, width, height);
+        if (corners) {
+            if (CombineRgn(corners, corners, outer, RGN_DIFF) != ERROR)
+                FillRgn(dc, corners, background);
+            DeleteObject(corners);
+        }
+        FrameRgn(dc, outer, background, rim, rim);
+    }
     if (outer && inner && brush && CombineRgn(outer, outer, inner, RGN_DIFF) != ERROR) {
         FillRgn(dc, outer, brush);
     }
@@ -447,7 +457,7 @@ typedef struct {
     RECT scrollbar_bounds, scrollbar_popup;
     int thumb_top, thumb_bottom;
     xui_win32_combo_style style;
-    bool fit_to_parent;
+    bool fit_to_parent, rounding;
 } styled_combo;
 
 static bool combo_item_text(HWND combo, WPARAM index, wchar_t **out)
@@ -585,8 +595,20 @@ static LRESULT CALLBACK combo_list_proc(HWND list, UINT message, WPARAM wparam, 
     if (!GetWindowSubclass(list, combo_list_proc, id, &current) || current != context) return result;
     if (message == WM_WINDOWPOSCHANGED && IsWindow(list)) {
         const WINDOWPOS *position = (const WINDOWPOS *)lparam;
-        if (position->flags & SWP_SHOWWINDOW) _xui_win32_round_popup(list, dpi, style.radius);
-        else if (position->flags & SWP_HIDEWINDOW) SetWindowRgn(list, NULL, FALSE);
+        if (position->flags & SWP_HIDEWINDOW) SetWindowRgn(list, NULL, FALSE);
+    }
+    // SetWindowRgn itself sends position messages and can trigger a repaint.
+    if (!state->rounding && style.radius > 0 && IsWindowVisible(list) &&
+        (message == WM_WINDOWPOSCHANGED || message == WM_PAINT || message == WM_NCPAINT)) {
+        RECT clip, bounds;
+        if (GetWindowRect(list, &bounds) && (GetWindowRgnBox(list, &clip) != COMPLEXREGION ||
+            clip.left || clip.top || clip.right != bounds.right - bounds.left ||
+            clip.bottom != bounds.bottom - bounds.top)) {
+            state->rounding = true;
+            _xui_win32_round_popup(list, dpi, style.radius);
+            if (!GetWindowSubclass(list, combo_list_proc, id, &current) || current != context) return result;
+            state->rounding = false;
+        }
     }
     if (message == WM_PRINT && (lparam & PRF_NONCLIENT)) {
         SCROLLBARINFO bar = {0};

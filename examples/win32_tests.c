@@ -989,7 +989,15 @@ static bool verify_classic_controls(test_run *tests)
     const HRGN region = CreateRectRgn(0, 0, 0, 0);
     const bool rounded = region && GetWindowRgn(info.hwndList, region) == COMPLEXREGION &&
         !PtInRegion(region, 0, 0) && PtInRegion(region, (popup.right - popup.left) / 2, 0);
+    VERIFY(SetWindowRgn(info.hwndList, NULL, FALSE), "Could not simulate lost popup clipping");
+    RedrawWindow(info.hwndList, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+    const int right = popup.right - popup.left - 1, bottom = popup.bottom - popup.top - 1;
+    const bool restored = region && GetWindowRgn(info.hwndList, region) == COMPLEXREGION &&
+        !PtInRegion(region, 0, 0) && !PtInRegion(region, right, 0) &&
+        !PtInRegion(region, 0, bottom) && !PtInRegion(region, right, bottom) &&
+        PtInRegion(region, right / 2, bottom);
     if (region) DeleteObject(region);
+    VERIFY(restored, "Repainting the model list must restore all four clipped corners");
     if (opened && rounded) RUN(verify_model_list_outline(tests, info.hwndList, popup));
     MapWindowPoints(demo->host.window, NULL, (POINT *)(&client), 2);
     SendMessageW(combo, CB_SHOWDROPDOWN, FALSE, 0);
