@@ -837,7 +837,22 @@ static void paint_popup_menu_item(const popup_menu *menu, const DRAWITEMSTRUCT *
         mark.right = label.left;
         xui_win32_paint_control_text(draw->hDC, menu->font_source, mark, L"\u2713", 1, ink, DT_LEFT);
     }
-    xui_win32_paint_control_text(draw->hDC, menu->font_source, label, item->label, -1, ink, DT_LEFT);
+    /* Follow the Win32 label\tshortcut convention for owner-drawn menus. */
+    const wchar_t *tab = wcschr(item->label, L'\t');
+    if (tab) {
+        SIZE hint = {0};
+        GetTextExtentPoint32W(draw->hDC, tab + 1, lstrlenW(tab + 1), &hint);
+        RECT right = label;
+        right.left = right.right - hint.cx - MulDiv(3, menu->dpi, 96);
+        label.right = right.left - MulDiv(8, menu->dpi, 96);
+        xui_color muted = ink;
+        muted.r = (3 * ink.r + background.r) / 4;
+        muted.g = (3 * ink.g + background.g) / 4;
+        muted.b = (3 * ink.b + background.b) / 4;
+        xui_win32_paint_control_text(draw->hDC, menu->font_source, right, tab + 1, -1, muted, DT_LEFT);
+    }
+    xui_win32_paint_control_text(draw->hDC, menu->font_source, label, item->label,
+        tab ? (int)(tab - item->label) : -1, ink, DT_LEFT);
     if (previous) SelectObject(draw->hDC, previous);
     if (saved) RestoreDC(draw->hDC, saved);
 }
@@ -849,7 +864,14 @@ static SIZE popup_item_size(HWND owner, const popup_menu *menu, const xui_win32_
     HDC dc = GetDC(owner);
     if (dc) {
         const HGDIOBJ previous = menu->font ? SelectObject(dc, menu->font) : NULL;
-        GetTextExtentPoint32W(dc, item->label, lstrlenW(item->label), &text);
+        const wchar_t *tab = wcschr(item->label, L'\t');
+        GetTextExtentPoint32W(dc, item->label, tab ? (int)(tab - item->label) : lstrlenW(item->label), &text);
+        if (tab) {
+            SIZE hint = {0};
+            GetTextExtentPoint32W(dc, tab + 1, lstrlenW(tab + 1), &hint);
+            text.cx += hint.cx + MulDiv(48, menu->dpi, 96);
+            text.cy = larger(text.cy, hint.cy);
+        }
         if (previous) SelectObject(dc, previous);
         ReleaseDC(owner, dc);
     }

@@ -1184,6 +1184,10 @@ static int poll_event(lua_State *L)
         lua_pushnumber(L, event->viewport.height);
         lua_setfield(L, -2, "height");
         break;
+    case XUI_WINDOW_CLOSE_REQUEST:
+        lua_pushliteral(L, "close_request");
+        lua_setfield(L, -2, "type");
+        break;
     case XUI_WINDOW_CLOSE:
         lua_pushliteral(L, "close");
         lua_setfield(L, -2, "type");
@@ -1617,6 +1621,18 @@ static int window_set_form_style(lua_State *L)
     return 1;
 }
 
+static int widget_set_color(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    lua_settop(L, 2);
+    xui_color color;
+    luaL_argcheck(L, read_theme_color(L, &color), 2, "expected #RRGGBB or #RRGGBBAA");
+    if (!xui_window_set_color(window, widget.id, color)) return fail(L, "Could not set widget color");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 static int window_set_background(lua_State *L)
 {
     lua_settop(L, 2);
@@ -1822,6 +1838,15 @@ static int window_set_title_bar(lua_State *L)
     return 1;
 }
 
+#ifdef _WIN32
+static int defer_close(lua_State *L)
+{
+    luaL_checktype(L, 2, LUA_TBOOLEAN);
+    lua_pushboolean(L, xui_window_defer_close(get_window(L), lua_toboolean(L, 2)));
+    return 1;
+}
+#endif
+
 static int close_window(lua_State *L)
 {
     xui_window **handle = window_handle(L);
@@ -1846,6 +1871,9 @@ int luaopen_xui(lua_State *L)
     lua_pop(L, 1);
 #endif
     static const luaL_Reg methods[] = {
+#ifdef _WIN32
+        {"defer_close", defer_close},
+#endif
         {"step", step}, {"should_close", should_close}, {"close", close_window}, {"size", window_size},
         {"load_layout", load_layout}, {"load_layout_file", load_layout_file},
         {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
@@ -1870,6 +1898,7 @@ int luaopen_xui(lua_State *L)
         {NULL, NULL},
     };
     static const luaL_Reg widget_methods[] = {
+        {"set_color", widget_set_color},
         {"bounds", widget_bounds}, {"set_bounds", widget_set_bounds},
         {"set_layout_insets", widget_set_layout_insets},
 #if defined(_WIN32) || defined(__APPLE__)

@@ -9,6 +9,7 @@ EXPORTS
     xui_window_set_popup_colors
     xui_window_destroy
     xui_window_closed
+    xui_window_defer_close
     xui_window_step
     xui_window_poll_event
     xui_window_set_file_drop_target

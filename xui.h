@@ -13,7 +13,8 @@ typedef struct xui_window xui_window;
 typedef enum {
     XUI_WINDOW_WIDGET, XUI_WINDOW_RESIZE, XUI_WINDOW_CLOSE,
     XUI_WINDOW_SHORTCUT, XUI_WINDOW_CONTEXT_MENU,
-    XUI_WINDOW_FILE_DRAG_ENTER, XUI_WINDOW_FILE_DRAG_LEAVE, XUI_WINDOW_FILE_DROP
+    XUI_WINDOW_FILE_DRAG_ENTER, XUI_WINDOW_FILE_DRAG_LEAVE, XUI_WINDOW_FILE_DROP,
+    XUI_WINDOW_CLOSE_REQUEST
 } xui_window_event_kind;
 
 typedef struct {
@@ -102,6 +103,10 @@ bool xui_window_set_checkbox_colors(xui_window *window, xui_widget_id id, xui_co
 /* Win32 and AppKit menus and selects. Zero alpha inherits the corresponding tree theme color. */
 bool xui_window_set_popup_colors(xui_window *window, xui_color background, xui_color text);
 void xui_window_destroy(xui_window *window);
+#ifdef _WIN32
+/* Opt in to close requests. Destroy explicitly to accept, ignore to cancel. */
+bool xui_window_defer_close(xui_window *window, bool enabled);
+#endif
 bool xui_window_closed(const xui_window *window);
 bool xui_window_step(xui_window *window, int wait_ms, char *error, size_t capacity);
 /* Strings in the event are borrowed until the next poll on this window or its destruction. */

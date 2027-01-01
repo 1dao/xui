@@ -35,6 +35,7 @@ typedef struct {
 
 struct xui_window_host {
     HWND hwnd;
+    bool defer_close, close_requested;
     HWND choice_popup;
     HINSTANCE instance;
     xui_ui *ui;
@@ -531,6 +532,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         DragFinish(files);
         return 0;
     }
+    case WM_CLOSE:
+        if (!window->defer_close) break;
+        window->close_requested = true;
+        return 0;
     case WM_DESTROY:
         revoke_file_drop(window);
         break;
@@ -694,6 +699,19 @@ xui_window_host *_xui_window_host_create(xui_ui *ui, int width, int height, cons
     SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW);
     leave_dpi_context(previous);
     return window;
+}
+
+void _xui_window_host_defer_close(xui_window_host *host, bool enabled)
+{
+    host->defer_close = enabled;
+    if (!enabled) host->close_requested = false;
+}
+
+bool _xui_window_host_take_close(xui_window_host *host)
+{
+    bool requested = host->close_requested;
+    host->close_requested = false;
+    return requested;
 }
 
 bool _xui_window_host_closed(const xui_window_host *window) { return !window || !window->hwnd; }
