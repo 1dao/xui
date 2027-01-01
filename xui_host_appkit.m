@@ -119,6 +119,7 @@ static xui_appkit_menu_style menu_palette(const xui_ui *ui)
 
 @interface XUIWindowHost : NSObject <NSWindowDelegate, MTKViewDelegate, NSTextFieldDelegate, NSTextViewDelegate>
 @property(nonatomic, strong) NSWindow *window;
+@property(nonatomic, assign) NSRect normalFrame;
 @property(nonatomic, strong) XUIWindowCanvas *canvas;
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, assign) xui_metal_renderer *renderer;
@@ -251,6 +252,13 @@ static xui_appkit_menu_style menu_palette(const xui_ui *ui)
         xui_appkit_draw_metal_frame(view, self.queue, self.renderer, self.canvas.ui, NO);
 }
 
+- (BOOL)windowShouldZoom:(NSWindow *)sender toFrame:(NSRect)frame
+{
+    (void)frame;
+    if (!sender.isZoomed) self.normalFrame = sender.frame;
+    return YES;
+}
+
 - (void)windowDidResize:(NSNotification *)notification
 {
     (void)notification;
@@ -262,6 +270,38 @@ static xui_appkit_menu_style menu_palette(const xui_ui *ui)
 static XUIWindowHost *native_window(const xui_window_host *host)
 {
     return (__bridge XUIWindowHost *)host;
+}
+
+bool xui_window_get_placement(xui_window *window, xui_window_placement *out)
+{
+    NSWindow *w = (__bridge NSWindow *)xui_window_native_handle(window);
+    if (!w || !out || (w.styleMask & NSWindowStyleMaskFullScreen)) return false;
+    XUIWindowHost *owner = (XUIWindowHost *)w.delegate;
+    NSRect r = w.isZoomed && !NSIsEmptyRect(owner.normalFrame) ? owner.normalFrame : w.frame;
+    *out = (xui_window_placement){(int)r.origin.x, (int)r.origin.y, (int)r.size.width,
+        (int)r.size.height, w.isZoomed != NO};
+    return true;
+}
+
+bool xui_window_set_placement(xui_window *window, const xui_window_placement *frame)
+{
+    NSWindow *w = (__bridge NSWindow *)xui_window_native_handle(window);
+    if (!w || !frame || frame->width <= 0 || frame->height <= 0 ||
+        (w.styleMask & NSWindowStyleMaskFullScreen)) return false;
+    NSRect r = NSMakeRect(frame->x, frame->y, frame->width, frame->height);
+    NSScreen *screen = NSScreen.mainScreen;
+    for (NSScreen *candidate in NSScreen.screens)
+        if (NSPointInRect(NSMakePoint(NSMidX(r), NSMidY(r)), candidate.frame)) { screen = candidate; break; }
+    if (!screen) return false;
+    NSRect area = screen.visibleFrame;
+    r.size.width = MIN(r.size.width, area.size.width);
+    r.size.height = MIN(r.size.height, area.size.height);
+    r.origin.x = MAX(NSMinX(area), MIN(r.origin.x, NSMaxX(area) - r.size.width));
+    r.origin.y = MAX(NSMinY(area), MIN(r.origin.y, NSMaxY(area) - r.size.height));
+    if (w.isZoomed) [w zoom:nil];
+    [w setFrame:r display:YES];
+    if (frame->maximized && !w.isZoomed) [w zoom:nil];
+    return true;
 }
 
 static void minimize_window(void *context) { [native_window(context).window miniaturize:nil]; }

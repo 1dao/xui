@@ -15,6 +15,7 @@
 #include "image.h"
 
 #include <float.h>
+#include <limits.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
@@ -1303,6 +1304,70 @@ static int should_close(lua_State *L)
     return 1;
 }
 
+static int get_placement(lua_State *L)
+{
+    xui_window_placement p;
+    if (!xui_window_get_placement(get_window(L), &p)) return fail(L, "Window placement unavailable");
+    lua_createtable(L, 0, 5);
+    lua_pushinteger(L, p.x); lua_setfield(L, -2, "x");
+    lua_pushinteger(L, p.y); lua_setfield(L, -2, "y");
+    lua_pushinteger(L, p.width); lua_setfield(L, -2, "width");
+    lua_pushinteger(L, p.height); lua_setfield(L, -2, "height");
+    lua_pushboolean(L, p.maximized); lua_setfield(L, -2, "maximized");
+    return 1;
+}
+
+static int placement_field(lua_State *L, const char *key)
+{
+    lua_getfield(L, 2, key);
+    lua_Integer value = luaL_checkinteger(L, -1);
+    luaL_argcheck(L, value >= INT_MIN && value <= INT_MAX, 2, "placement out of range");
+    lua_pop(L, 1);
+    return (int)value;
+}
+
+static int set_placement(lua_State *L)
+{
+    luaL_checktype(L, 2, LUA_TTABLE);
+    xui_window_placement p = {0};
+    p.x = placement_field(L, "x");
+    p.y = placement_field(L, "y");
+    p.width = placement_field(L, "width");
+    p.height = placement_field(L, "height");
+    lua_getfield(L, 2, "maximized");
+    p.maximized = lua_toboolean(L, -1);
+    lua_pushboolean(L, xui_window_set_placement(get_window(L), &p));
+    return 1;
+}
+
+static int app_dir(lua_State *L, int kind)
+{
+    char path[32768];
+    const char *name = kind >= 2 ? luaL_checkstring(L, 1) : NULL;
+    bool ok = kind == 0 ? xui_app_executable_dir(path, sizeof(path)) :
+              kind == 1 ? xui_app_resource_dir(path, sizeof(path)) :
+              kind == 2 ? xui_app_config_dir(name, path, sizeof(path)) :
+                          xui_app_cache_dir(name, path, sizeof(path));
+    if (!ok) return fail(L, "Application directory unavailable");
+    lua_pushstring(L, path);
+    return 1;
+}
+
+static int executable_dir(lua_State *L) { return app_dir(L, 0); }
+static int resource_dir(lua_State *L) { return app_dir(L, 1); }
+static int config_dir(lua_State *L) { return app_dir(L, 2); }
+static int cache_dir(lua_State *L) { return app_dir(L, 3); }
+static int is_bundle(lua_State *L) { lua_pushboolean(L, xui_app_is_bundle()); return 1; }
+static int app_message(lua_State *L)
+{
+    static const char *const kinds[] = {"information", "warning", "error", "confirm", NULL};
+    const char *title = luaL_checkstring(L, 1);
+    const char *text = luaL_checkstring(L, 2);
+    int kind = luaL_checkoption(L, 3, "information", kinds);
+    lua_pushboolean(L, xui_app_message(title, text, (xui_message_kind)kind));
+    return 1;
+}
+
 static int window_size(lua_State *L)
 {
     xui_window *window = get_window(L);
@@ -1875,6 +1940,7 @@ int luaopen_xui(lua_State *L)
         {"defer_close", defer_close},
 #endif
         {"step", step}, {"should_close", should_close}, {"close", close_window}, {"size", window_size},
+        {"get_placement", get_placement}, {"set_placement", set_placement},
         {"load_layout", load_layout}, {"load_layout_file", load_layout_file},
         {"find", find_widget}, {"set_text", set_text}, {"poll_event", poll_event},
         {"set_file_drop_target", window_set_file_drop_target},
@@ -1921,6 +1987,8 @@ int luaopen_xui(lua_State *L)
     };
     static const luaL_Reg module[] = {
         {"open", open_window},
+        {"executable_dir", executable_dir}, {"resource_dir", resource_dir},
+        {"config_dir", config_dir}, {"cache_dir", cache_dir}, {"is_bundle", is_bundle}, {"message", app_message},
         {"json_encode", lua_json_encode}, {"json_decode", lua_json_decode}, {"json_array", lua_json_array},
         {"layout_metadata", lua_layout_metadata}, {"read_layout_file", lua_read_layout_file}, {"save_layout_file", lua_save_layout_file},
 #if defined(_WIN32) || defined(__APPLE__)

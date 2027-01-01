@@ -1,4 +1,12 @@
 EXPORTS
+    xui_app_executable_dir
+    xui_app_resource_dir
+    xui_app_config_dir
+    xui_app_cache_dir
+    xui_app_is_bundle
+    xui_app_message
+    xui_window_get_placement
+    xui_window_set_placement
     xui_window_open
     xui_window_native_handle
     xui_window_native_control

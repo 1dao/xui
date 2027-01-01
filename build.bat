@@ -103,9 +103,10 @@ lib /nologo /OUT:"bin\xui_win32%SUFFIX%.lib" "%OBJDIR%\win32_input.obj" "%OBJDIR
 set CHAT_OBJECTS="%OBJDIR%\chat_view.obj" "%OBJDIR%\chat_session.obj" "%OBJDIR%\chat_protocol.obj" "%OBJDIR%\chat_history.obj"
 set WIN32_LIBS=d3d11.lib dxgi.lib d2d1.lib dwrite.lib user32.lib shell32.lib ole32.lib uuid.lib gdi32.lib comctl32.lib dwmapi.lib advapi32.lib winhttp.lib
 cl %COMMON% %FLAGS% /c xui.c /Fo"%OBJDIR%\xui.obj" || goto failed
+cl %COMMON% %FLAGS% /c xui_app_win32.c /Fo"%OBJDIR%\xui_app_win32.obj" || goto failed
 cl %COMMON% %FLAGS% /c xui_host_win32.c /Fo"%OBJDIR%\xui_host_win32.obj" || goto failed
 cl %COMMON% %FLAGS% /c image_win32.c /Fo"%OBJDIR%\image_win32.obj" || goto failed
-lib /nologo /OUT:"bin\xui_window%SUFFIX%.lib" "%OBJDIR%\xui.obj" "%OBJDIR%\xui_host_win32.obj" "%OBJDIR%\image_win32.obj" "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
+lib /nologo /OUT:"bin\xui_window%SUFFIX%.lib" "%OBJDIR%\xui.obj" "%OBJDIR%\xui_app_win32.obj" "%OBJDIR%\xui_host_win32.obj" "%OBJDIR%\image_win32.obj" "bin\xui_win32%SUFFIX%.lib" "bin\xui_d3d11%SUFFIX%.lib" "bin\xui_layout%SUFFIX%.lib" "bin\xui%SUFFIX%.lib" || goto failed
 if "%BUILD_SHARED%"=="1" (
     rc /nologo /d XUI_MANIFEST_ID=2 /i examples /fo "%OBJDIR%\dll_manifest.res" examples\win32_manifest.rc || goto failed
     link /nologo /DLL /MACHINE:X64 /MANIFEST:NO /INCREMENTAL:NO /DEF:xui_window.def /OUT:"bin\xui_window%SUFFIX%.dll" /IMPLIB:"bin\xui_window_import%SUFFIX%.lib" "%OBJDIR%\dll_manifest.res" "bin\xui_window%SUFFIX%.lib" %WIN32_LIBS% windowscodecs.lib || goto failed

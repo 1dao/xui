@@ -2,6 +2,7 @@
 #define XUI_H
 
 #include "layout.h"
+#include "xui_app.h"
 #include "utils.h"
 
 #ifdef __cplusplus
@@ -119,6 +120,10 @@ bool xui_window_load_layout_file(xui_window *window, const xui_path_char *path, 
 xui_widget_id xui_window_find(const xui_window *window, const char *id);
 xui_widget_id xui_window_find_slot(const xui_window *window, const char *id);
 bool xui_window_is_slot(const xui_window *window, xui_widget_id id);
+/* Normal outer frame in platform desktop coordinates. Save and restore on the same platform. */
+typedef struct { int x, y, width, height; bool maximized; } xui_window_placement;
+bool xui_window_get_placement(xui_window *window, xui_window_placement *out);
+bool xui_window_set_placement(xui_window *window, const xui_window_placement *frame);
 bool xui_window_size(const xui_window *window, float *width, float *height);
 
 bool xui_window_bounds(const xui_window *window, xui_widget_id id, xui_rect *bounds);

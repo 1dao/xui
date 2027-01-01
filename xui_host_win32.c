@@ -722,6 +722,38 @@ static void minimize_window(void *context)
     PostMessageW(window->hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
 }
 
+bool xui_window_get_placement(xui_window *window, xui_window_placement *out)
+{
+    HWND hwnd = (HWND)xui_window_native_handle(window);
+    WINDOWPLACEMENT placement = {0};
+    placement.length = sizeof(placement);
+    if (!hwnd || !out) return false;
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
+    BOOL ok = GetWindowPlacement(hwnd, &placement);
+    leave_dpi_context(previous);
+    if (!ok) return false;
+    RECT r = placement.rcNormalPosition;
+    *out = (xui_window_placement){r.left, r.top, r.right - r.left, r.bottom - r.top,
+        IsZoomed(hwnd) || (IsIconic(hwnd) && (placement.flags & WPF_RESTORETOMAXIMIZED))};
+    return true;
+}
+
+bool xui_window_set_placement(xui_window *window, const xui_window_placement *frame)
+{
+    HWND hwnd = (HWND)xui_window_native_handle(window);
+    if (!hwnd || !frame || frame->width <= 0 || frame->height <= 0 ||
+        frame->x > INT_MAX - frame->width || frame->y > INT_MAX - frame->height) return false;
+    WINDOWPLACEMENT placement = {0};
+    placement.length = sizeof(placement);
+    placement.showCmd = frame->maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    /* SetWindowPlacement uses workspace coordinates and relocates disconnected displays. */
+    placement.rcNormalPosition = (RECT){frame->x, frame->y, frame->x + frame->width, frame->y + frame->height};
+    const DPI_AWARENESS_CONTEXT previous = enter_dpi_context();
+    BOOL ok = SetWindowPlacement(hwnd, &placement);
+    leave_dpi_context(previous);
+    return ok != 0;
+}
+
 static void toggle_maximized(void *context)
 {
     xui_window_host *window = context;

@@ -825,3 +825,20 @@ atomically replaces that entry in an existing JSON object while preserving
 other entries. The operation rewrites formatting. Serialize concurrent writers
 in the host. The C equivalents are xui_layout_read_document, xui_layout_metadata
 and xui_layout_write_metadata. Free the document with json_doc_free.
+
+### Application paths and window placement
+
+Include xui_app.h and compile xui_app_win32.c (User32, Shell32) or
+xui_app_appkit.m (ARC, AppKit) for a standalone launcher without a renderer.
+Lua functions executable_dir(), resource_dir(), config_dir(name),
+cache_dir(name) and is_bundle() describe the current process. In a hosted
+runtime the process may differ from the launcher. Paths are UTF-8 and these
+queries create no directories. On macOS resource_dir() uses the application
+bundle resources. Call message(title, text, kind) on the main thread with
+information, warning, error or confirm. Cancel returns false.
+
+Save window:get_placement() before closing. Pass the table to
+window:set_placement(table) after loading the layout. The x, y, width and
+height describe the normal outer frame in Windows workspace pixels or AppKit
+screen points. The maximized flag represents Windows maximize or AppKit zoom.
+Full-screen AppKit windows do not return a placement. Keep records platform-local.

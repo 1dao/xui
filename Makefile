@@ -85,7 +85,7 @@ ifeq ($(OS),Windows_NT)
     WINDOW_SHARED := $(BIN_DIR)/xui_window$(SUFFIX).dll
     WINDOW_IMPORT := $(BIN_DIR)/libxui_window_import$(SUFFIX).a
     WINDOW_EXAMPLE := $(BIN_DIR)/xui_window_example$(SUFFIX).exe
-    WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_host_win32.o $(OBJ_DIR)/image_win32.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(WIN32_OBJECTS) $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o
+    WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_app_win32.o $(OBJ_DIR)/xui_host_win32.o $(OBJ_DIR)/image_win32.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(WIN32_OBJECTS) $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o
     DLL_WIN32_RESOURCE := $(OBJ_DIR)/dll_manifest.o
     OBJECTS += $(OBJ_DIR)/d3d11_renderer.o $(OBJ_DIR)/d3d11_sdk_c.o $(DEMO_WIN32_OBJECTS) $(DEMO_WIN32_RESOURCE) $(WIN32_OBJECTS)
     OBJECTS += $(OBJ_DIR)/lua_chat.o $(LUA_OBJECTS) $(DLL_WIN32_RESOURCE) $(EMBED_MARKDOWN)
@@ -111,7 +111,7 @@ ifeq ($(PLATFORM),macos)
     WINDOW_SHARED := $(BIN_DIR)/xui_window$(SUFFIX).dylib
     WINDOW_EXPORTS := $(OBJ_DIR)/window_exports.txt
     WINDOW_EXAMPLE := $(BIN_DIR)/xui_window_example$(SUFFIX)
-    WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_host_appkit.o $(OBJ_DIR)/image_appkit.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(OBJ_DIR)/appkit.o $(OBJ_DIR)/metal_renderer.o
+    WINDOW_OBJECTS := $(OBJ_DIR)/xui.o $(OBJ_DIR)/xui_app_appkit.o $(OBJ_DIR)/xui_host_appkit.o $(OBJ_DIR)/image_appkit.o $(CORE_OBJECTS) $(LAYOUT_OBJECTS) $(OBJ_DIR)/appkit.o $(OBJ_DIR)/metal_renderer.o
     TARGETS += $(METAL_LIB) $(APPKIT_LIB) $(DEMO) $(CHAT_LAYOUT_ASSET)
     OBJECTS += $(OBJ_DIR)/metal_renderer.o $(OBJ_DIR)/metal_renderer_test.o $(OBJ_DIR)/appkit.o $(OBJ_DIR)/macos.o $(OBJ_DIR)/macos_settings.o $(LUA_OBJECTS)
 endif
@@ -202,7 +202,7 @@ $(LUA_OBJ_DIR)/lua_xui_markdown.o: xlua/lua_xui_markdown.c Makefile | $(LUA_OBJ_
 $(EMBED_MARKDOWN): xlua/lua_xui_markdown.c Makefile | $(LUA_OBJ_DIR)
 	$(CC) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -DXUI_LUA_STATIC -I"$(XNET_ROOT)/3rd" -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/xui_host_win32.o: xui_host_win32.c Makefile | $(OBJ_DIR)
+$(OBJ_DIR)/xui_app_win32.o $(OBJ_DIR)/xui_host_win32.o: $(OBJ_DIR)/%.o: %.c Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(WINDOWS_FLAGS) $(INCLUDES) -std=c11 -MMD -MP -c $< -o $@
 
 $(OBJ_DIR)/image_win32.o: image_win32.c Makefile | $(OBJ_DIR)
@@ -305,7 +305,7 @@ $(LUA_OBJ_DIR)/lua_xui_markdown.o: xlua/lua_xui_markdown.c Makefile | $(LUA_OBJ_
 $(OBJ_DIR)/image_appkit.o: image_appkit.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
-$(OBJ_DIR)/xui_host_appkit.o: xui_host_appkit.m Makefile | $(OBJ_DIR)
+$(OBJ_DIR)/xui_app_appkit.o $(OBJ_DIR)/xui_host_appkit.o: $(OBJ_DIR)/%.o: %.m Makefile | $(OBJ_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(MODE_FLAGS) $(INCLUDES) -fobjc-arc -std=c11 -MMD -MP -c $< -o $@
 
 WINDOW_LIBS := $(METAL_LIBS) -framework AppKit -framework MetalKit -framework ImageIO
@@ -315,7 +315,7 @@ $(LUA_MODULE): $(LUA_OBJECTS) $(WINDOW_LIB) $(LUA_IMPORT_LIB)
 	$(CC) $(LDFLAGS) -bundle -undefined dynamic_lookup -o $@ $^ $(WINDOW_LIBS) $(LDLIBS)
 
 $(WINDOW_EXPORTS): xui_window.def | $(OBJ_DIR)
-	awk '/^ *xui_window_/ && !/^ *xui_window_win32_/ { print "_" $$1 }' $< > $@
+	awk '/^ *xui_(window|app)_/ && !/^ *xui_window_win32_/ { print "_" $$1 }' $< > $@
 
 $(WINDOW_SHARED): $(WINDOW_OBJECTS) $(WINDOW_EXPORTS) Makefile | $(BIN_DIR)
 	$(CC) $(LDFLAGS) -dynamiclib -Wl,-exported_symbols_list,$(WINDOW_EXPORTS) -o $@ $(WINDOW_OBJECTS) $(WINDOW_LIBS) $(LDLIBS)
