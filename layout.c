@@ -13,14 +13,14 @@ enum property {
     TYPE, ID, LEFT, TOP, RIGHT, BOTTOM, WIDTH, HEIGHT, TEXT, SIZE,
     COLOR, RADIUS, ALIGN, FOLDERS, CHILDREN, ON_CLICK, ON_SELECT, MODE, CHECKED, ITEMS,
     SELECTED, BOLD, VISIBLE, PLACEHOLDER, SCROLLBAR, SPLITTER, TITLE_BAR, THEME,
-    FLOW, PADDING, GAP, GROW, SCROLL, FONT_FAMILY, ROW_HEIGHT, TEXT_OVERFLOW, BORDERLESS, FIT, INTERACTIVE, TEXT_SELECTABLE, PROPERTY_COUNT
+    FLOW, PADDING, GAP, GROW, SCROLL, FONT_FAMILY, ROW_HEIGHT, TEXT_OVERFLOW, BORDERLESS, FIT, INTERACTIVE, TEXT_SELECTABLE, COLOR_SPANS, PROPERTY_COUNT
 };
 
 static const char *const property_names[] = {
     "type", "id", "left", "top", "right", "bottom", "width", "height", "text", "size",
     "color", "radius", "align", "folders", "children", "on_click", "on_select",
     "mode", "checked", "items", "selected", "bold", "visible", "placeholder", "scrollbar",
-    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow", "scroll", "font", "row_height", "overflow", "borderless", "fit", "interactive", "text_selectable"
+    "splitter", "window_title_bar", "theme", "flow", "padding", "gap", "grow", "scroll", "font", "row_height", "overflow", "borderless", "fit", "interactive", "text_selectable", "color_spans"
 };
 
 typedef struct {
@@ -177,6 +177,7 @@ static bool read_control(xui_layout_control *control, json_val **values, xui_lay
                 return fail(error, control->id, "invalid edit placeholder");
             control->edit_options.placeholder = cue;
         }
+        if (values[COLOR_SPANS]) control->edit_options.color_spans = json_get_bool(values[COLOR_SPANS]);
         if (values[BORDERLESS]) control->edit_options.borderless = json_get_bool(values[BORDERLESS]);
         if (values[SCROLLBAR]) {
             const char *scrollbar = string_value(values[SCROLLBAR]);
@@ -357,6 +358,7 @@ static bool load_widget(xui_layout *layout, xui_ui *ui, xui_widget_id parent, js
         (values[TEXT_SELECTABLE] && (!tree || !json_is_bool(values[TEXT_SELECTABLE]))) ||
         (values[FOLDERS] && (!tree || !json_is_bool(values[FOLDERS]))) ||
         ((values[MODE] || values[PLACEHOLDER] || values[SCROLLBAR]) && !edit) ||
+        (values[COLOR_SPANS] && (!edit || !json_is_bool(values[COLOR_SPANS]))) ||
         (values[BORDERLESS] && (!edit || !json_is_bool(values[BORDERLESS]))) ||
         (values[VISIBLE] && !json_is_bool(values[VISIBLE])) ||
         ((values[SPLITTER] || values[TITLE_BAR]) && !panel) || (values[CHECKED] && !checkbox) ||

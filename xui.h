@@ -151,6 +151,8 @@ bool xui_window_attach_edit_with_options(xui_window *window, xui_widget_id slot,
 /* For layouts that already draw their own edit frame. Win32 edits are borderless by default. */
 bool xui_window_set_edit_borderless(xui_window *window, xui_widget_id slot, bool borderless);
 /* Set the opaque background and text colors of an attached native edit. */
+/* Sorted, non-overlapping UTF-8 byte ranges, end exclusive. Pass zero to clear. */
+bool xui_window_set_edit_spans(xui_window *window, xui_widget_id slot, const xui_text_color_span *spans, size_t count);
 bool xui_window_set_edit_colors(xui_window *window, xui_widget_id slot, xui_color background, xui_color text);
 /* Release owned text returned by edit, tree, dialog or clipboard calls with xui_window_free_text. */
 char *xui_window_get_edit_text(xui_window *window, xui_widget_id slot);

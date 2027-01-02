@@ -7,6 +7,8 @@
 
 #include <commctrl.h>
 #include <ole2.h>
+#include <richedit.h>
+#include <tom.h>
 #include <shellapi.h>
 #include <windowsx.h>
 #include <limits.h>
@@ -34,6 +36,7 @@ typedef struct {
 } window_drop_target;
 
 struct xui_window_host {
+    HMODULE rich_module;
     HWND hwnd;
     bool defer_close, close_requested;
     HWND choice_popup;
@@ -212,7 +215,7 @@ typedef struct {
     xui_window_host *window;
     xui_edit_mode mode;
     COLORREF background, text;
-    bool composing;
+    bool composing, rich;
     wchar_t *composition_start;
     wchar_t *placeholder;
     xui_win32_edit_scrollbar *scrollbar;
@@ -236,6 +239,8 @@ static LRESULT CALLBACK edit_proc(HWND edit, UINT message, WPARAM wparam, LPARAM
         free(state);
         return result;
     }
+    if (state->rich && message == WM_PASTE)
+        return DefSubclassProc(edit, EM_PASTESPECIAL, CF_UNICODETEXT, 0);
     if (message == WM_IME_STARTCOMPOSITION && !state->composing) {
         state->composing = true;
         state->composition_start = xui_win32_read_control_text(edit);
@@ -644,6 +649,7 @@ void _xui_window_host_destroy(xui_window_host *window)
         window->splitters = item->next;
         free(item);
     }
+    if (window->rich_module) FreeLibrary(window->rich_module);
     free(window);
 }
 
@@ -917,7 +923,12 @@ bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, c
     swprintf(name, sizeof(name) / sizeof(*name), L"%zu", slot);
     const xui_win32_edit_spec spec = {.name = name, .text = wide, .style = style, .id = (UINT)slot,
         .placeholder = mode == XUI_EDIT_SINGLE_LINE ? placeholder : NULL};
-    const HWND edit = xui_win32_edit_create(window->hwnd, window->instance, (RECT){0}, &spec);
+    const bool rich = options && options->color_spans && mode == XUI_EDIT_MULTILINE;
+    if (rich && !window->rich_module)
+        window->rich_module = LoadLibraryExW(L"msftedit.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const HWND edit = rich ? (window->rich_module ? CreateWindowExW(0, L"RICHEDIT50W", wide,
+        WS_CHILD | WS_TABSTOP | style, 0, 0, 0, 0, window->hwnd, (HMENU)(UINT_PTR)slot,
+        window->instance, NULL) : NULL) : xui_win32_edit_create(window->hwnd, window->instance, (RECT){0}, &spec);
     free(wide);
     window_edit *state = edit ? calloc(1, sizeof(*state)) : NULL;
     if (!state || !SetWindowSubclass(edit, edit_proc, 0, (DWORD_PTR)state)) {
@@ -929,6 +940,8 @@ bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, c
     }
     state->window = window;
     state->mode = mode;
+    state->rich = rich;
+    if (rich) SendMessageW(edit, EM_SETEVENTMASK, 0, ENM_CHANGE);
     const xui_tree_style tree = window->ui->theme.tree;
     const xui_color background = _xui_native_background(window->ui, (xui_color){0});
     state->background = xui_win32_color(background);
@@ -942,7 +955,8 @@ bool _xui_window_host_attach_edit(xui_window_host *window, xui_widget_id slot, c
     } else if (scrollbar == XUI_EDIT_SCROLLBAR_HIDDEN) {
         state->scrollbar = _xui_win32_edit_scrollbar_attach_wheel(edit);
     }
-    if (mode != XUI_EDIT_SINGLE_LINE) SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
+    if (rich) SendMessageW(edit, EM_EXLIMITTEXT, 0, INT_MAX);
+    else if (mode != XUI_EDIT_SINGLE_LINE) SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
     const bool attached = (scrollbar == XUI_EDIT_SCROLLBAR_DEFAULT || state->scrollbar) &&
         sync_control(window, edit, GetDpiForWindow(window->hwnd));
     if (!attached) DestroyWindow(edit);
@@ -961,16 +975,74 @@ bool _xui_window_host_set_edit_colors(xui_window_host *window, xui_widget_id slo
     background = _xui_native_background(window->ui, background);
     state->background = xui_win32_color(background);
     state->text = xui_win32_color(text);
+    if (state->rich) SendMessageW(edit, EM_SETBKGNDCOLOR, 0, state->background);
     xui_win32_edit_scrollbar_set_colors(state->scrollbar, (xui_win32_scrollbar_colors){background, tree.indicator, tree.hover});
     InvalidateRect(edit, NULL, TRUE);
     return true;
+}
+
+static bool paint_range(ITextDocument *doc, LONG first, LONG end, COLORREF color)
+{
+    ITextRange *range = NULL;
+    ITextFont *font = NULL;
+    if (FAILED(doc->lpVtbl->Range(doc, first, end, &range))) return false;
+    bool ok = SUCCEEDED(range->lpVtbl->GetFont(range, &font));
+    if (ok) {
+        ok = SUCCEEDED(font->lpVtbl->SetForeColor(font, (LONG)color));
+        font->lpVtbl->Release(font);
+    }
+    range->lpVtbl->Release(range);
+    return ok;
+}
+
+bool _xui_window_host_set_edit_spans(xui_window_host *host, xui_widget_id slot,
+    const xui_text_color_span *spans, size_t count)
+{
+    const HWND edit = GetDlgItem(host->hwnd, (int)slot);
+    const window_edit *state = edit_state(edit);
+    if (!state || !state->rich || state->composing) return false;
+    // Independent TOM ranges leave the caret, selection and undo history alone.
+    static const IID document_id = {0x8cc497c0,0xa1df,0x11ce,{0x80,0x98,0,0xaa,0,0x47,0xbe,0x5d}};
+    IUnknown *object = NULL;
+    ITextDocument *doc = NULL;
+    if (!SendMessageW(edit, EM_GETOLEINTERFACE, 0, (LPARAM)&object) || !object) return false;
+    HRESULT hr = object->lpVtbl->QueryInterface(object, &document_id, (void **)&doc);
+    object->lpVtbl->Release(object);
+    if (FAILED(hr)) return false;
+    LONG level = 0;
+    const bool frozen = SUCCEEDED(doc->lpVtbl->Freeze(doc, &level));
+    const bool suspended = SUCCEEDED(doc->lpVtbl->Undo(doc, tomSuspend, NULL));
+    bool ok = suspended && paint_range(doc, 0, tomForward, state->text);
+    for (size_t i = 0; ok && i < count; ++i)
+        ok = paint_range(doc, (LONG)spans[i].range.start, (LONG)spans[i].range.end,
+            xui_win32_color(spans[i].color));
+    if (suspended) doc->lpVtbl->Undo(doc, tomResume, NULL);
+    if (frozen) doc->lpVtbl->Unfreeze(doc, &level);
+    doc->lpVtbl->Release(doc);
+    return ok;
+}
+
+// RichEdit indexes a paragraph break as one UTF-16 unit, unlike EDIT.
+static wchar_t *edit_value(HWND edit)
+{
+    wchar_t *text = xui_win32_read_control_text(edit);
+    const window_edit *state = edit_state(edit);
+    if (text && state && state->rich) {
+        wchar_t *out = text;
+        for (const wchar_t *p = text; *p; ++p) {
+            if (*p == L'\r' && p[1] == L'\n') continue;
+            *out++ = *p == L'\r' ? L'\n' : *p;
+        }
+        *out = 0;
+    }
+    return text;
 }
 
 char *_xui_window_host_get_edit_text(xui_window_host *window, xui_widget_id slot)
 {
     const HWND edit = GetDlgItem(window->hwnd, (int)slot);
     if (!edit_state(edit)) return NULL;
-    wchar_t *wide = xui_win32_read_control_text(edit);
+    wchar_t *wide = edit_value(edit);
     if (!wide) return NULL;
     char *text = xui_utf16_to_utf8_alloc(wide, wcslen(wide));
     free(wide);
@@ -1033,7 +1105,7 @@ bool _xui_window_host_get_edit_selection(xui_window_host *window, xui_widget_id 
     if (!state || state->composing) return false;
     DWORD first = 0, last = 0;
     SendMessageW(edit, EM_GETSEL, (WPARAM)&first, (LPARAM)&last);
-    wchar_t *text = xui_win32_read_control_text(edit);
+    wchar_t *text = edit_value(edit);
     const bool ok = text && edit_offset(text, first, false, start) && edit_offset(text, last, false, end);
     free(text);
     return ok;
@@ -1044,7 +1116,7 @@ bool _xui_window_host_set_edit_selection(xui_window_host *window, xui_widget_id 
     const HWND edit = GetDlgItem(window->hwnd, (int)slot);
     const window_edit *state = edit_state(edit);
     if (!state || state->composing) return false;
-    wchar_t *text = xui_win32_read_control_text(edit);
+    wchar_t *text = edit_value(edit);
     size_t first, last;
     const bool ok = text && edit_offset(text, start, true, &first) && edit_offset(text, end, true, &last);
     free(text);
@@ -1063,7 +1135,7 @@ bool _xui_window_host_replace_edit_selection(xui_window_host *window, xui_widget
     if (!wide) return false;
     DWORD first = 0, last = 0;
     SendMessageW(edit, EM_GETSEL, (WPARAM)&first, (LPARAM)&last);
-    wchar_t *previous = xui_win32_read_control_text(edit);
+    wchar_t *previous = edit_value(edit);
     size_t boundary;
     const size_t limit = (size_t)SendMessageW(edit, EM_GETLIMITTEXT, 0, 0);
     const bool ok = previous && last >= first && edit_offset(previous, first, false, &boundary) &&

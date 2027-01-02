@@ -847,6 +847,24 @@ static NSTextView *slot_text_view(xui_window_host *host, xui_widget_id slot)
     return nil;
 }
 
+bool _xui_window_host_set_edit_spans(xui_window_host *host, xui_widget_id slot, const xui_text_color_span *spans, size_t count)
+{
+    @autoreleasepool {
+        NSTextView *edit = slot_text_view(host, slot);
+        if (!edit || edit.hasMarkedText || !edit.layoutManager) return false;
+        NSLayoutManager *layout = edit.layoutManager;
+        [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:NSMakeRange(0, edit.string.length)];
+        for (size_t i = 0; i < count; ++i) {
+            const xui_color c = spans[i].color;
+            const xui_text_span r = spans[i].range;
+            NSColor *ink = [NSColor colorWithSRGBRed:c.r/255.0 green:c.g/255.0 blue:c.b/255.0 alpha:1];
+            [layout addTemporaryAttribute:NSForegroundColorAttributeName value:ink
+                forCharacterRange:NSMakeRange(r.start, r.end - r.start)];
+        }
+        return true;
+    }
+}
+
 static bool text_view_selection(NSTextView *edit, size_t *start, size_t *end)
 {
     const NSRange range = edit.selectedRange;

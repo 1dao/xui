@@ -729,6 +729,38 @@ bool xui_window_set_edit_borderless(xui_window *window, xui_widget_id slot, bool
     return xui_window_is_slot(window, slot) && _xui_window_host_edit_borderless(window->host, slot, borderless);
 }
 
+bool xui_window_set_edit_spans(xui_window *window, xui_widget_id slot, const xui_text_color_span *spans, size_t count)
+{
+    if (!xui_window_is_slot(window, slot) || count > 65536 || (count && !spans)) return false;
+    char *text = count ? xui_window_get_edit_text(window, slot) : NULL;
+    if (count && !text) return false;
+    const size_t length = text ? strlen(text) : 0;
+    xui_text_color_span *ranges = count ? malloc(count * sizeof(*ranges)) : NULL;
+    bool ok = !count || ranges;
+    size_t offset = 0, units = 0;
+    for (size_t i = 0; ok && i < count; ++i) {
+        const xui_text_span r = spans[i].range;
+        size_t gap, run;
+        ok = offset <= r.start && r.start < r.end && r.end <= length &&
+            xui_utf8_utf16_length(text + offset, r.start - offset, &gap) &&
+            xui_utf8_utf16_length(text + r.start, r.end - r.start, &run);
+        if (ok) {
+            units += gap;
+            ranges[i] = (xui_text_color_span){{units, units + run}, spans[i].color};
+            units += run;
+            offset = r.end;
+        }
+    }
+    free(text);
+    if (ok) {
+        window->setting_control = true;
+        ok = _xui_window_host_set_edit_spans(window->host, slot, ranges, count);
+        window->setting_control = false;
+    }
+    free(ranges);
+    return ok;
+}
+
 bool xui_window_set_edit_colors(xui_window *window, xui_widget_id slot, xui_color background, xui_color text)
 {
     return xui_window_is_slot(window, slot) && _xui_window_host_set_edit_colors(window->host, slot, background, text);

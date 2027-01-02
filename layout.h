@@ -30,6 +30,7 @@ typedef struct {
     const char *placeholder; /* Optional single-line UTF-8 cue for an empty editable control. */
     xui_edit_scrollbar scrollbar;
     bool borderless; /* Suppress the native border and focus ring inside a styled panel. */
+    bool color_spans; /* Opt in to native multiline syntax coloring. */
 } xui_edit_options;
 
 /* Native control declarations are borrowed from the layout. The host owns the controls. */

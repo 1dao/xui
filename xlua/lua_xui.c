@@ -930,6 +930,25 @@ static int widget_set_text(lua_State *L)
     return 1;
 }
 
+static int widget_set_edit_spans(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    lua_newtable(L);
+    const int keep = lua_gettop(L);
+    lua_newtable(L);
+    lua_pushvalue(L, 2);
+    lua_setfield(L, -2, "colors");
+    xui_text_style style = {0};
+    read_rich_colors(L, &style, keep, lua_gettop(L), 1, 2);
+    if (!widget.slot || xui_window_closed(window) ||
+        !xui_window_set_edit_spans(window, widget.id, style.colors, style.color_count))
+        return fail(L, "Cannot apply color ranges to this editor");
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 static int widget_get_edit_selection(lua_State *L)
 {
     lua_widget widget;
@@ -1975,6 +1994,7 @@ int luaopen_xui(lua_State *L)
         {"set_enabled", widget_set_enabled}, {"is_enabled", widget_is_enabled},
         {"set_focus_enabled", widget_set_focus_enabled},
         {"get_text", widget_get_text}, {"set_text", widget_set_text}, {"attach_edit", widget_attach_edit},
+        {"set_edit_spans", widget_set_edit_spans},
         {"get_edit_selection", widget_get_edit_selection}, {"set_edit_selection", widget_set_edit_selection},
         {"replace_selection", widget_replace_selection},
         {"get_value", widget_get_value}, {"set_value", widget_set_value}, {"set_items", widget_set_items},
