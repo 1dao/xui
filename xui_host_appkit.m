@@ -1173,9 +1173,15 @@ xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form
             preview = buttons.count;
             [buttons addObject:optional_string(form->apply) ?: @"Preview"];
         }
-        NSAlert *alert = _xui_appkit_create_form(owner, title, nil, labels, rows, buttons);
+        NSString *explanation = optional_string(form->detail);
+        if (form->detail && !explanation) return XUI_FORM_ERROR;
+        NSAlert *alert = _xui_appkit_create_form(owner, title, explanation, labels, rows, buttons);
         if (!alert) return XUI_FORM_ERROR;
-        if (form->preview_on_enter) {
+        if (form->default_cancel) {
+            alert.buttons.firstObject.keyEquivalent = @"";
+            alert.buttons[1].keyEquivalent = @"\r";
+            alert.window.defaultButtonCell = alert.buttons[1].cell;
+        } else if (form->preview_on_enter) {
             alert.buttons.firstObject.keyEquivalent = @"";
             alert.buttons[preview].keyEquivalent = @"\r";
         }
@@ -1193,7 +1199,7 @@ xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form
                 else ((NSTextField *)controls[i]).delegate = live;
             }
         }
-        alert.window.initialFirstResponder = controls.firstObject;
+        alert.window.initialFirstResponder = form->default_cancel ? alert.buttons[1] : controls.firstObject;
         [owner makeKeyWindow];
         for (;;) {
             const NSModalResponse result = [alert runModal];
@@ -1217,7 +1223,7 @@ xui_form_result _xui_window_host_show_form(xui_window_host *host, const xui_form
             NSString *detail = form_callback(form, controls, saving ? form->submit : form->preview);
             if (detail) xui_appkit_run_form(title, detail, @[], @[], @[@"OK"]);
             else if (saving) return XUI_FORM_ACCEPTED;
-            else alert.informativeText = @"";
+            else alert.informativeText = explanation ?: @"";
         }
     }
 }

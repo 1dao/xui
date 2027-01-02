@@ -243,6 +243,7 @@ typedef struct {
     bool alternate_closes;
     bool default_cancel; /* Focus Cancel initially when present. */
     int top_label_width; /* Nonzero sets the content width for text fields with labels above, in logical pixels. */
+    const wchar_t *detail;
 } xui_win32_form;
 
 /* Fields and labels stay valid throughout the modal call. Result pointers are

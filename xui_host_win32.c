@@ -1409,12 +1409,17 @@ xui_form_result _xui_window_host_show_form(xui_window_host *window, const xui_fo
         .alternate = optional_wide_string(form->reset ? form->reset : form->alternate),
         .apply = optional_wide_string(form->apply), .preview = submit_window_form, .show_cancel = true,
         .preview_on_enter = form->preview_on_enter,
+        .default_cancel = form->default_cancel,
         .alternate_closes = form->alternate != NULL,
     }};
     if (form->apply || form->reset) state.native.accessory = update_window_form;
     state.native.context = &state;
     wchar_t *confirm = optional_wide_string(form->confirm_alternate);
+    wchar_t *detail = optional_wide_string(form->detail);
+    if (detail) state.native.detail = xui_win32_copy_crlf(detail, wcslen(detail), NULL);
+    free(detail);
     bool ready = state.native.title && state.native.accept && state.native.cancel &&
+        (!form->detail || state.native.detail) &&
         (!(form->alternate || form->reset) || state.native.alternate) &&
         (!form->confirm_alternate || confirm) && (!form->apply || state.native.apply);
     for (size_t i = 0; i < form->field_count && ready; ++i) {
@@ -1453,6 +1458,7 @@ xui_form_result _xui_window_host_show_form(xui_window_host *window, const xui_fo
     free((void *)state.native.alternate);
     free((void *)state.native.apply);
     free(confirm);
+    free((void *)state.native.detail);
     if (result == IDOK) return XUI_FORM_ACCEPTED;
     if (alternate) return XUI_FORM_ALTERNATE;
     if (result == IDCANCEL || result == IDRETRY) return XUI_FORM_CANCELLED;

@@ -75,6 +75,8 @@ typedef struct {
     xui_form_submit_fn preview;
     const char *apply, *reset;
     bool preview_on_enter;
+    const char *detail; /* Optional read-only explanation above the fields. */
+    bool default_cancel;
 } xui_form;
 typedef enum { XUI_FORM_ERROR, XUI_FORM_CANCELLED, XUI_FORM_ACCEPTED, XUI_FORM_ALTERNATE } xui_form_result;
 

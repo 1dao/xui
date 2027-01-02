@@ -1570,6 +1570,8 @@ static int window_show_form(lua_State *L)
         .apply = retained_string(L, 2, "apply", strings, true),
         .reset = retained_string(L, 2, "reset", strings, true),
         .preview_on_enter = form_flag(L, 2, "preview_on_enter"),
+        .detail = retained_string(L, 2, "detail", strings, true),
+        .default_cancel = form_flag(L, 2, "default_cancel"),
     };
     xui_form_field fields[XUI_FORM_MAX_FIELDS] = {0};
     lua_getfield(L, 2, "fields");

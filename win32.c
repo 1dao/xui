@@ -1550,6 +1550,18 @@ static INT_PTR form_initialize(HWND window, form_window *state)
     const int label_width = content ? 0 : form_label_width(window, form, label_font, dpi);
     const int extra_width = content ? content - 470 : label_width - 120;
     int y = 14, column = 0, row_height = 0;
+    if (form->detail && *form->detail) {
+        // Wrap long paths and allow scrolling or copying without editing the text.
+        HWND detail = form_add_control(window, instance, label_font, dpi, L"EDIT", form->detail,
+            ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 14, y, 470 + extra_width, 80);
+        if (!detail) return form_fail(window);
+        const int lines = (int)SendMessageW(detail, EM_GETLINECOUNT, 0, 0);
+        const int height = (lines > 8 ? 8 : lines) * 22 + 6;
+        if (lines > 8) ShowScrollBar(detail, SB_VERT, TRUE);
+        SetWindowPos(detail, NULL, 0, 0, MulDiv(470 + extra_width, dpi, 96), MulDiv(height, dpi, 96),
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        y += height + 10;
+    }
     bool read_only = true;
     for (size_t i = 0; i < form->field_count; ++i) {
         xui_win32_form_field *field = &form->fields[i];
