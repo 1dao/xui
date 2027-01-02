@@ -102,6 +102,9 @@ void xui_win32_edit_set_frame(HWND edit, xui_win32_edit_frame frame);
  * borrowed until replaced or the edit is destroyed. NULL clears it. The line
  * height is in logical pixels and the left inset follows the edit's margin. */
 void xui_win32_edit_set_multiline_placeholder(HWND edit, const wchar_t *text, xui_color color, int line_height);
+/* Opt in by polling. Results are WM_MOUSEHOVER, WM_LBUTTONDOWN with Ctrl,
+   WM_MOUSELEAVE to dismiss, or zero. Offsets use normalized UTF-8 bytes. */
+UINT xui_win32_poll_edit_pointer(HWND edit, size_t *offset);
 bool xui_win32_edit_is_composing(HWND edit);
 
 typedef struct {

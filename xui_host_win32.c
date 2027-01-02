@@ -215,7 +215,9 @@ typedef struct {
     xui_window_host *window;
     xui_edit_mode mode;
     COLORREF background, text;
-    bool composing, rich;
+    bool composing, rich, track_pointer, hovering;
+    UINT pointer_message;
+    POINTL pointer_point;
     wchar_t *composition_start;
     wchar_t *placeholder;
     xui_win32_edit_scrollbar *scrollbar;
@@ -238,6 +240,29 @@ static LRESULT CALLBACK edit_proc(HWND edit, UINT message, WPARAM wparam, LPARAM
         free(state->placeholder);
         free(state);
         return result;
+    }
+    if (state->track_pointer && !state->composing) {
+        if (message == WM_MOUSEMOVE && !(wparam & MK_LBUTTON)) {
+            TRACKMOUSEEVENT track = {sizeof(track), TME_HOVER | TME_LEAVE, edit, 550};
+            TrackMouseEvent(&track);
+        }
+        if (message == WM_LBUTTONDOWN && (wparam & MK_CONTROL)) {
+            SetFocus(edit);
+            state->pointer_message = message;
+            state->pointer_point = (POINTL){GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+            return 0;
+        }
+        if (state->pointer_message != WM_LBUTTONDOWN) {
+            if (message == WM_MOUSEHOVER) {
+                state->pointer_message = message;
+                state->hovering = true;
+                state->pointer_point = (POINTL){GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+            } else if (state->hovering && (message == WM_MOUSEMOVE || message == WM_MOUSELEAVE ||
+                message == WM_MOUSEWHEEL || message == WM_KILLFOCUS || message == WM_KEYDOWN)) {
+                state->hovering = false;
+                state->pointer_message = WM_MOUSELEAVE;
+            }
+        }
     }
     if (state->rich && message == WM_PASTE)
         return DefSubclassProc(edit, EM_PASTESPECIAL, CF_UNICODETEXT, 0);
@@ -1192,6 +1217,23 @@ static bool edit_offset(const wchar_t *text, size_t offset, bool from_bytes, siz
     if ((from_bytes ? bytes : native) != offset) return false;
     *result = from_bytes ? native : bytes;
     return true;
+}
+
+UINT xui_win32_poll_edit_pointer(HWND edit, size_t *offset)
+{
+    window_edit *state = edit_state(edit);
+    if (!state || !state->rich || !offset) return 0;
+    state->track_pointer = true;
+    UINT message = state->pointer_message;
+    state->pointer_message = 0;
+    if (!message || state->composing) return 0;
+    if (message == WM_MOUSELEAVE) return message;
+    LRESULT native = SendMessageW(edit, EM_CHARFROMPOS, 0, (LPARAM)&state->pointer_point);
+    if (native < 0) return 0;
+    wchar_t *text = edit_value(edit);
+    bool ok = text && edit_offset(text, (size_t)native, false, offset);
+    free(text);
+    return ok ? message : 0;
 }
 
 bool _xui_window_host_get_edit_selection(xui_window_host *window, xui_widget_id slot, size_t *start, size_t *end)

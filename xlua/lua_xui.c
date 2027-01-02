@@ -1025,6 +1025,19 @@ static LRESULT CALLBACK edit_list_proc(HWND list, UINT msg, WPARAM wp, LPARAM lp
     return DefSubclassProc(list, msg, wp, lp);
 }
 
+static int widget_poll_edit_pointer(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    size_t offset = 0;
+    UINT message = xui_win32_poll_edit_pointer(xui_window_native_control(window, widget.id), &offset);
+    if (!message) return 0;
+    lua_pushstring(L, message == WM_MOUSEHOVER ? "hover" :
+        message == WM_LBUTTONDOWN ? "control_click" : "leave");
+    lua_pushinteger(L, (lua_Integer)offset);
+    return 2;
+}
+
 static int widget_list_choice(lua_State *L)
 {
     lua_widget widget;
@@ -2153,6 +2166,7 @@ int luaopen_xui(lua_State *L)
         {"get_text", widget_get_text}, {"set_text", widget_set_text}, {"attach_edit", widget_attach_edit},
         {"set_edit_spans", widget_set_edit_spans},
 #ifdef _WIN32
+        {"poll_edit_pointer", widget_poll_edit_pointer},
         {"edit_list", widget_edit_list}, {"list_choice", widget_list_choice},
 #endif
         {"get_edit_selection", widget_get_edit_selection}, {"set_edit_selection", widget_set_edit_selection},
