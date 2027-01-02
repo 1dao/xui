@@ -1067,6 +1067,13 @@ void xui_win32_edit_scrollbar_sync(xui_win32_edit_scrollbar *scrollbar)
     scrollbar->count = count;
     scrollbar->first = first;
     if (!scrollbar->bar) return;
+    // RichEdit scrolls its child windows together with the text.
+    RECT bounds;
+    if (GetWindowRect(scrollbar->bar, &bounds)) {
+        MapWindowPoints(NULL, scrollbar->editor, (POINT *)&bounds, 2);
+        if (bounds.top != 1)
+            SetWindowPos(scrollbar->bar, NULL, bounds.left, 1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     const bool visible = (GetWindowLongW(scrollbar->bar, GWL_STYLE) & WS_VISIBLE) != 0;
     if (visible != overflow) {
         if (!overflow && GetCapture() == scrollbar->bar) ReleaseCapture();
@@ -1103,6 +1110,13 @@ static void scrollbar_paint(const xui_win32_edit_scrollbar *scrollbar, HDC dc)
 
 static void scrollbar_scroll_to(xui_win32_edit_scrollbar *scrollbar, int line)
 {
+    // RichEdit can mix fonts and partial lines. Let the control resolve the
+    // endpoints instead of relying on the estimated number of visible lines.
+    if (line <= 0 || line >= scrollbar_limit(scrollbar)) {
+        SendMessageW(scrollbar->editor, WM_VSCROLL, line <= 0 ? SB_TOP : SB_BOTTOM, 0);
+        xui_win32_edit_scrollbar_sync(scrollbar);
+        return;
+    }
     const int delta = smaller(larger(line, 0), scrollbar_limit(scrollbar)) - scrollbar->first;
     if (delta) SendMessageW(scrollbar->editor, EM_LINESCROLL, 0, delta);
 }
