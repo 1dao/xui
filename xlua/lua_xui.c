@@ -1002,6 +1002,102 @@ static int widget_set_edit_spans(lua_State *L)
     return 1;
 }
 
+#ifdef _WIN32
+#include <commctrl.h>
+
+// A transient list owned by the top-level window. Never move focus out of
+// the edit: the caller owns key bindings and can keep filtering while typing.
+static const wchar_t list_property[] = L"xui.edit.list";
+
+static LRESULT CALLBACK edit_list_proc(HWND list, UINT msg, WPARAM wp, LPARAM lp,
+    UINT_PTR id, DWORD_PTR data)
+{
+    (void)id;
+    HWND edit = (HWND)data;
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (msg == WM_LBUTTONDOWN) {
+        LRESULT hit = SendMessageW(list, LB_ITEMFROMPOINT, 0, lp);
+        if (!HIWORD(hit)) SetPropW(list, L"xui.choice", (HANDLE)(UINT_PTR)(LOWORD(hit)+1));
+        return 0;
+    }
+    if (msg == WM_NCDESTROY && GetPropW(edit, list_property) == list)
+        RemovePropW(edit, list_property);
+    return DefSubclassProc(list, msg, wp, lp);
+}
+
+static int widget_list_choice(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    HWND edit = xui_window_native_control(window, widget.id);
+    HWND list = edit ? (HWND)GetPropW(edit, list_property) : NULL;
+    if (!list) return 0;
+    UINT_PTR choice = (UINT_PTR)RemovePropW(list, L"xui.choice");
+    if (!choice) return 0;
+    lua_pushinteger(L, (lua_Integer)choice);
+    return 1;
+}
+
+static int widget_edit_list(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    HWND edit = xui_window_native_control(window, widget.id);
+    if (!edit) return fail(L, "Expected a native edit");
+    HWND list = (HWND)GetPropW(edit, list_property);
+    if (lua_isnoneornil(L, 2)) {
+        if (list) DestroyWindow(list);
+        lua_pushboolean(L, true);
+        return 1;
+    }
+    luaL_checktype(L, 2, LUA_TTABLE);
+    const int rows = (int)lua_rawlen(L, 2);
+    luaL_argcheck(L, rows > 0 && rows <= 512, 2, "expected 1 to 512 rows");
+    const int selected = (int)luaL_checkinteger(L, 3);
+    POINT pt;
+    if (GetFocus() != edit || !GetCaretPos(&pt) || !ClientToScreen(edit, &pt))
+        return fail(L, "Edit has no caret");
+    if (!list) {
+        list = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"LISTBOX", NULL,
+            WS_POPUP | WS_BORDER | WS_VSCROLL | LBS_NOINTEGRALHEIGHT,
+            0, 0, 0, 0, GetAncestor(edit, GA_ROOT), NULL, GetModuleHandleW(NULL), NULL);
+        if (!list || !SetWindowSubclass(list, edit_list_proc, 1, (DWORD_PTR)edit) ||
+            !SetPropW(edit, list_property, list)) {
+            if (list) DestroyWindow(list);
+            return fail(L, "Cannot create edit list");
+        }
+    }
+    SendMessageW(list, WM_SETFONT, SendMessageW(edit, WM_GETFONT, 0, 0), FALSE);
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    for (int i = 1; i <= rows; ++i) {
+        lua_rawgeti(L, 2, i);
+        const char *label = c_string(L, -1);
+        wchar_t *wide = xui_utf8_to_utf16_alloc(label, strlen(label));
+        LRESULT result = wide ? SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)wide) : LB_ERR;
+        free(wide);
+        lua_pop(L, 1);
+        if (result < 0) {
+            DestroyWindow(list);
+            return fail(L, "Cannot add list row");
+        }
+    }
+    SendMessageW(list, LB_SETCURSEL, selected-1, 0);
+    const int line = (int)SendMessageW(list, LB_GETITEMHEIGHT, 0, 0);
+    MONITORINFO monitor = {0};
+    monitor.cbSize = sizeof(monitor);
+    GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &monitor);
+    RECT area = monitor.rcWork;
+    int height = line * (rows > 9 ? 9 : rows) + 2;
+    int width = MulDiv(420, (int)GetDpiForWindow(edit), 96);
+    int y = pt.y + line + 4;
+    if (y + height > area.bottom) y = pt.y - height;
+    if (pt.x + width > area.right) pt.x = area.right - width;
+    SetWindowPos(list, HWND_TOP, pt.x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    lua_pushboolean(L, true);
+    return 1;
+}
+#endif
+
 static int widget_get_edit_selection(lua_State *L)
 {
     lua_widget widget;
@@ -2056,6 +2152,9 @@ int luaopen_xui(lua_State *L)
         {"set_focus_enabled", widget_set_focus_enabled},
         {"get_text", widget_get_text}, {"set_text", widget_set_text}, {"attach_edit", widget_attach_edit},
         {"set_edit_spans", widget_set_edit_spans},
+#ifdef _WIN32
+        {"edit_list", widget_edit_list}, {"list_choice", widget_list_choice},
+#endif
         {"get_edit_selection", widget_get_edit_selection}, {"set_edit_selection", widget_set_edit_selection},
         {"replace_selection", widget_replace_selection},
         {"get_value", widget_get_value}, {"set_value", widget_set_value}, {"set_items", widget_set_items},
