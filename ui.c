@@ -954,9 +954,9 @@ static bool same_hit(hit a, hit b)
         a.scrollbar == b.scrollbar && a.text == b.text;
 }
 
-xui_widget_id _xui_widget_at(const xui_ui *ui, xui_point position)
+hit _xui_hit_at(const xui_ui *ui, xui_point position)
 {
-    return hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds).widget;
+    return hit_test(ui, XUI_ROOT, position, (xui_rect){0}, ui->widgets[XUI_ROOT].bounds);
 }
 
 static bool drag_panel_scrollbar(xui_ui *ui, float y)

@@ -310,7 +310,8 @@ static bool copy_tree(xui_window *window, xui_widget_id id)
 static void enqueue_context_menu(void *context, xui_point point)
 {
     xui_window *window = context;
-    const xui_widget_id id = _xui_widget_at(window->ui, point);
+    const hit target = _xui_hit_at(window->ui, point);
+    const xui_widget_id id = target.widget;
     if (can_copy_tree(window, id)) {
         const xui_popup_item item = {.label = "Copy", .enabled = true};
         size_t selected;
@@ -318,7 +319,9 @@ static void enqueue_context_menu(void *context, xui_point point)
         if (result == XUI_WINDOW_OK) copy_tree(window, id);
         if (result != XUI_WINDOW_ERROR) return;
     }
-    queue_event(window, XUI_WINDOW_CONTEXT_MENU, NULL, (xui_rect){.x = point.x, .y = point.y});
+    const xui_layout_event data = {.widget = id, .id = xui_layout_widget_name(window->layout, id),
+        .node_id = _xui_tree_hit_id(window->ui, target)};
+    queue_event(window, XUI_WINDOW_CONTEXT_MENU, &data, (xui_rect){.x = point.x, .y = point.y});
 }
 
 static bool enqueue_shortcut(void *context, const xui_input_event *key, xui_widget_id edit)

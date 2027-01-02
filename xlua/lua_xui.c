@@ -298,6 +298,20 @@ static int widget_bounds(lua_State *L)
     return 4;
 }
 
+static int widget_node_bounds(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    const char *node = c_string(L, 2);
+    xui_rect rect;
+    if (!xui_window_tree_node_bounds(window, widget.id, node, &rect)) return 0;
+    lua_pushnumber(L, rect.x);
+    lua_pushnumber(L, rect.y);
+    lua_pushnumber(L, rect.width);
+    lua_pushnumber(L, rect.height);
+    return 4;
+}
+
 static int widget_set_visible(lua_State *L)
 {
     lua_widget widget;
@@ -1230,7 +1244,13 @@ static int poll_event(lua_State *L)
     case XUI_WINDOW_FILE_DRAG_ENTER:
     case XUI_WINDOW_FILE_DRAG_LEAVE:
     case XUI_WINDOW_FILE_DROP:
-        if (event->kind == XUI_WINDOW_CONTEXT_MENU) lua_pushliteral(L, "context_menu");
+        if (event->kind == XUI_WINDOW_CONTEXT_MENU) {
+            lua_pushstring(L, event->data.id);
+            lua_setfield(L, -2, "id");
+            lua_pushstring(L, event->data.node_id);
+            lua_setfield(L, -2, "node_id");
+            lua_pushliteral(L, "context_menu");
+        }
         else if (event->kind == XUI_WINDOW_FILE_DRAG_ENTER) lua_pushliteral(L, "file_drag_enter");
         else if (event->kind == XUI_WINDOW_FILE_DRAG_LEAVE) lua_pushliteral(L, "file_drag_leave");
         else {
@@ -1984,7 +2004,7 @@ int luaopen_xui(lua_State *L)
     };
     static const luaL_Reg widget_methods[] = {
         {"set_color", widget_set_color},
-        {"bounds", widget_bounds}, {"set_bounds", widget_set_bounds},
+        {"bounds", widget_bounds}, {"set_bounds", widget_set_bounds}, {"node_bounds", widget_node_bounds},
         {"set_layout_insets", widget_set_layout_insets},
 #if defined(_WIN32) || defined(__APPLE__)
         {"set_image", widget_set_image}, {"set_image_fit", widget_set_image_fit}, {"image_bounds", widget_image_bounds},

@@ -127,7 +127,8 @@ struct xui_ui {
 bool _xui_pointer_move(xui_ui *ui, xui_point position);
 xui_color _xui_control_outline(const xui_theme *theme);
 xui_color _xui_native_background(const xui_ui *ui, xui_color override);
-xui_widget_id _xui_widget_at(const xui_ui *ui, xui_point position);
+hit _xui_hit_at(const xui_ui *ui, xui_point position);
+const char *_xui_tree_hit_id(const xui_ui *ui, hit target);
 bool _xui_valid_font_size(float size);
 xui_widget_id _xui_append_widget(xui_ui *ui, xui_widget_id parent, widget value);
 xui_rect _xui_intersect(xui_rect a, xui_rect b);

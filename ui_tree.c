@@ -1236,6 +1236,13 @@ void _xui_draw_tree(const xui_ui *ui, xui_widget_id id, const xui_renderer *rend
 
 /* Tree hit testing and interaction */
 
+const char *_xui_tree_hit_id(const xui_ui *ui, hit target)
+{
+    if (target.widget >= ui->count || target.scrollbar) return NULL;
+    const tree_data *tree = ui->widgets[target.widget].tree;
+    return tree && target.node < tree->count ? tree->nodes[target.node].id : NULL;
+}
+
 hit _xui_hit_test_tree(const xui_ui *ui, xui_widget_id id, const widget *value,
                          xui_point position, xui_rect bounds, xui_rect clip)
 {
