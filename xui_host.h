@@ -4,6 +4,7 @@
 #include "xui.h"
 
 typedef struct xui_window_host xui_window_host;
+xui_window_host *_xui_window_get_host(const xui_window *window);
 void *_xui_host_native(xui_window_host *host, xui_widget_id id);
 bool _xui_host_limits(xui_window_host *host, int min_w, int min_h, int max_w, int max_h);
 bool _xui_host_icon(xui_window_host *host, void *icon);

@@ -826,6 +826,10 @@ other entries. The operation rewrites formatting. Serialize concurrent writers
 in the host. The C equivalents are xui_layout_read_document, xui_layout_metadata
 and xui_layout_write_metadata. Free the document with json_doc_free.
 
+Splitter drags, position changes and collapse changes generate a single
+`splitter_change` event per step (`XUI_WINDOW_SPLITTER_CHANGE` in C). Read the
+updated pane bounds on this event or on resize instead of polling each frame.
+
 ### Application paths and window placement
 
 Include xui_app.h and compile xui_app_win32.c (User32, Shell32) or

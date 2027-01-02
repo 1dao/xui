@@ -1185,6 +1185,10 @@ static int poll_event(lua_State *L)
         lua_pushnumber(L, event->viewport.height);
         lua_setfield(L, -2, "height");
         break;
+    case XUI_WINDOW_SPLITTER_CHANGE:
+        lua_pushliteral(L, "splitter_change");
+        lua_setfield(L, -2, "type");
+        break;
     case XUI_WINDOW_CLOSE_REQUEST:
         lua_pushliteral(L, "close_request");
         lua_setfield(L, -2, "type");
@@ -2008,6 +2012,8 @@ int luaopen_xui(lua_State *L)
     lua_pop(L, 1);
     register_json_types(L);
     luaL_newlib(L, module);
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "splitter_change_events");
     xui_lua_open_markdown(L);
     lua_setfield(L, -2, "markdown");
     lua_pushlightuserdata(L, &json_null_token);

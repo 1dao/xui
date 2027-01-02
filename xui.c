@@ -32,6 +32,7 @@ struct xui_window {
     xui_ui *ui;
     xui_layout *layout;
     xui_window_host *host;
+    bool splitter_changed;
     queued_event *first, *last, *current;
     window_shortcut *shortcuts;
     window_splitter *splitters;
@@ -509,9 +510,13 @@ bool xui_window_step(xui_window *window, int wait_ms, char *error, size_t capaci
     if (!error || !capacity) { error = unused; capacity = sizeof(unused); }
     if (window->queue_failed) return window_error(error, capacity, "Could not enqueue the xui event");
     /* Return to the caller immediately when there are already events to consume. */
-    if (window->first) wait_ms = 0;
+    if (window->first || window->splitter_changed) wait_ms = 0;
     if (!_xui_window_host_step(window->host, wait_ms, error, capacity)) return false;
     if (window->host && !window->close_reported) {
+        if (window->splitter_changed) {
+            window->splitter_changed = false;
+            queue_event(window, XUI_WINDOW_SPLITTER_CHANGE, NULL, (xui_rect){0});
+        }
         if (_xui_window_host_take_close(window->host))
             queue_event(window, XUI_WINDOW_CLOSE_REQUEST, NULL, (xui_rect){0});
         xui_rect viewport;
@@ -771,6 +776,11 @@ xui_layout_control_type xui_window_control_type(const xui_window *window, xui_wi
 {
     const xui_layout_control *control = find_control(window, id);
     return control ? control->type : XUI_LAYOUT_CONTROL_NONE;
+}
+
+xui_window_host *_xui_window_get_host(const xui_window *window)
+{
+    return xui_window_closed(window) ? NULL : window->host;
 }
 
 void *xui_window_native_handle(const xui_window *window)
@@ -1195,9 +1205,10 @@ static void layout_splitters(void *context)
     }
 }
 
-static void apply_splitters(xui_window *window)
+static void apply_splitters(xui_window *window, bool notify)
 {
     layout_splitters(window);
+    if (notify) window->splitter_changed = true;
     _xui_window_host_sync_controls(window->host);
     _xui_window_host_redraw(window->host);
 }
@@ -1213,7 +1224,7 @@ static void drag_splitter(void *context, xui_point point)
     const float position = xui_splitter_clamp(&item->state, center - origin - gap / 2, space);
     if (item->requested != position) {
         item->requested = position;
-        apply_splitters(item->window);
+        apply_splitters(item->window, true);
     }
 }
 
@@ -1253,7 +1264,7 @@ bool xui_window_attach_splitter(xui_window *window, xui_widget_id divider, xui_w
         return false;
     }
     *entry = item;
-    apply_splitters(window);
+    apply_splitters(window, false);
     return true;
 }
 
@@ -1262,8 +1273,9 @@ bool xui_window_set_splitter_position(xui_window *window, xui_widget_id divider,
     if (xui_window_closed(window) || !isfinite(position) || position < 0) return false;
     for (window_splitter *item = window->splitters; item; item = item->next) {
         if (item->divider != divider) continue;
+        if (item->requested == position) return true;
         item->requested = position;
-        apply_splitters(window);
+        apply_splitters(window, true);
         return true;
     }
     return false;
@@ -1278,7 +1290,7 @@ bool xui_window_set_splitter_collapsed(xui_window *window, xui_widget_id divider
             item->collapsed = collapsed;
             xui_set_visible(window->ui, item->first, !collapsed);
             xui_set_visible(window->ui, item->divider, !collapsed);
-            apply_splitters(window);
+            apply_splitters(window, true);
         }
         return true;
     }

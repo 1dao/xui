@@ -284,9 +284,9 @@ static XUIWindowHost *native_window(const xui_window_host *host)
 
 bool xui_window_get_placement(xui_window *window, xui_window_placement *out)
 {
-    NSWindow *w = (__bridge NSWindow *)xui_window_native_handle(window);
+    XUIWindowHost *owner = native_window(_xui_window_get_host(window));
+    NSWindow *w = owner.window;
     if (!w || !out || (w.styleMask & NSWindowStyleMaskFullScreen)) return false;
-    XUIWindowHost *owner = (XUIWindowHost *)w.delegate;
     NSRect r = w.isZoomed && !NSIsEmptyRect(owner.normalFrame) ? owner.normalFrame : w.frame;
     *out = (xui_window_placement){(int)r.origin.x, (int)r.origin.y, (int)r.size.width,
         (int)r.size.height, w.isZoomed != NO};
