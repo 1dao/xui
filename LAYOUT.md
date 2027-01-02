@@ -529,6 +529,15 @@ nodes and keeps the selected ID if it still exists.
 `tree:set_selection(nil)` clears it. Programmatic selection does not
 scroll the tree or enqueue a `select` event.
 
+`edit:set_edit_spans(spans [, reload [, first, last]])` takes sorted color spans
+with zero-based, half-open UTF-8 byte offsets. Use `reload=true` only when loading
+a new document. With `reload=false`, optional bounds clear and recolor just that
+range. Span offsets remain relative to the whole document.
+
+`tree:patch_code_nodes(nodes)` replaces flat code rows by existing ID without
+changing their order. Submit the full list with `set_rich_nodes` if the structure
+changes or the patch fails.
+
 `tree:set_rich_nodes(nodes, scroll_mode)` draws wrapping, selectable text
 using the active platform renderer. Rows use the same `id` and `label`
 fields and can also set `kind` (`paragraph`, `heading`, `list`, `quote`,

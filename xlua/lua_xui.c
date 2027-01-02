@@ -521,7 +521,7 @@ static int set_splitter_collapsed(lua_State *L)
 }
 
 typedef enum {
-    TREE_REPLACE, TREE_REFRESH, TREE_RICH_TOP, TREE_RICH_END, TREE_RICH_PRESERVE, TREE_RICH_FOLLOW,
+    TREE_REPLACE, TREE_REFRESH, TREE_RICH_TOP, TREE_RICH_END, TREE_RICH_PRESERVE, TREE_RICH_FOLLOW, TREE_PATCH_CODE,
 } tree_update;
 
 static void raw_field(lua_State *L, int index, const char *key)
@@ -548,7 +548,7 @@ static void read_rich_colors(lua_State *L, xui_text_style *style, int keep, int 
         luaL_argcheck(L, lua_istable(L, -1), arg, "expected an array of color spans");
         const int spans = lua_gettop(L);
         const size_t count = lua_rawlen(L, spans);
-        luaL_argcheck(L, count <= 65536, arg, "too many color spans");
+        luaL_argcheck(L, count <= SIZE_MAX / sizeof(xui_text_color_span), arg, "too many color spans");
         if (count) {
             xui_text_color_span *values = lua_newuserdatauv(L, count * sizeof(*values), 0);
             lua_rawseti(L, keep, -key);
@@ -722,6 +722,13 @@ static int apply_tree_nodes(lua_State *L, xui_window *window, xui_widget_id widg
         lua_pop(L, 1);
     }
 
+    // Patches only accept code rows, so existing image references stay intact.
+    if (update == TREE_PATCH_CODE) {
+        if (!xui_window_patch_code_nodes(window, widget, nodes, count, styles))
+            return fail(L, "Cannot patch these code nodes");
+        lua_pushboolean(L, true);
+        return 1;
+    }
     const bool changed = rich
         ? xui_window_set_rich_nodes(window, widget, nodes, count, styles, (xui_window_scroll_mode)(update - TREE_RICH_TOP))
         : xui_window_set_nodes(window, widget, nodes, count, update == TREE_REFRESH);
@@ -755,6 +762,13 @@ static int widget_refresh_nodes(lua_State *L)
     lua_widget widget;
     xui_window *window = widget_window(L, &widget);
     return apply_tree_nodes(L, window, widget.id, 2, TREE_REFRESH);
+}
+
+static int widget_patch_code_nodes(lua_State *L)
+{
+    lua_widget widget;
+    xui_window *window = widget_window(L, &widget);
+    return apply_tree_nodes(L, window, widget.id, 2, TREE_PATCH_CODE);
 }
 
 static int widget_set_rich_nodes(lua_State *L)
@@ -963,6 +977,14 @@ static int widget_set_text(lua_State *L)
 
 static int widget_set_edit_spans(lua_State *L)
 {
+    const bool reload = lua_toboolean(L, 3);
+    const bool partial = !lua_isnoneornil(L, 4);
+    xui_text_span dirty = {0};
+    if (partial) {
+        const lua_Integer first = luaL_checkinteger(L, 4), end = luaL_checkinteger(L, 5);
+        luaL_argcheck(L, !reload && first >= 0 && end >= first && (uint64_t)end <= SIZE_MAX, 4, "invalid edit region");
+        dirty = (xui_text_span){(size_t)first, (size_t)end};
+    }
     lua_widget widget;
     xui_window *window = widget_window(L, &widget);
     luaL_checktype(L, 2, LUA_TTABLE);
@@ -974,7 +996,7 @@ static int widget_set_edit_spans(lua_State *L)
     xui_text_style style = {0};
     read_rich_colors(L, &style, keep, lua_gettop(L), 1, 2);
     if (!widget.slot || xui_window_closed(window) ||
-        !xui_window_set_edit_spans(window, widget.id, style.colors, style.color_count))
+        !xui_window_set_edit_spans_ex(window, widget.id, style.colors, style.color_count, reload, partial ? &dirty : NULL))
         return fail(L, "Cannot apply color ranges to this editor");
     lua_pushboolean(L, 1);
     return 1;
@@ -2038,7 +2060,7 @@ int luaopen_xui(lua_State *L)
         {"replace_selection", widget_replace_selection},
         {"get_value", widget_get_value}, {"set_value", widget_set_value}, {"set_items", widget_set_items},
         {"set_nodes", widget_set_nodes}, {"refresh_nodes", widget_refresh_nodes},
-        {"set_rich_nodes", widget_set_rich_nodes}, {"scroll_position", widget_scroll_position},
+        {"patch_code_nodes", widget_patch_code_nodes}, {"set_rich_nodes", widget_set_rich_nodes}, {"scroll_position", widget_scroll_position},
         {"scroll_to", widget_scroll_to}, {"get_selected_text", widget_get_selected_text},
         {"set_tree_copy_enabled", widget_set_tree_copy_enabled},
         {"set_folder_icons", widget_set_folder_icons},

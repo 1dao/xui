@@ -734,17 +734,32 @@ bool xui_window_set_edit_borderless(xui_window *window, xui_widget_id slot, bool
 
 bool xui_window_set_edit_spans(xui_window *window, xui_widget_id slot, const xui_text_color_span *spans, size_t count)
 {
-    if (!xui_window_is_slot(window, slot) || count > 65536 || (count && !spans)) return false;
-    char *text = count ? xui_window_get_edit_text(window, slot) : NULL;
-    if (count && !text) return false;
+    return xui_window_set_edit_spans_ex(window, slot, spans, count, false, NULL);
+}
+
+bool xui_window_set_edit_spans_ex(xui_window *window, xui_widget_id slot, const xui_text_color_span *spans, size_t count, bool reload, const xui_text_span *dirty)
+{
+    if (!xui_window_is_slot(window, slot) || count > SIZE_MAX / sizeof(*spans) || (count && !spans)) return false;
+    if (dirty && (reload || dirty->start > dirty->end)) return false;
+    char *text = (count || dirty) ? xui_window_get_edit_text(window, slot) : NULL;
+    if ((count || dirty) && !text) return false;
     const size_t length = text ? strlen(text) : 0;
     xui_text_color_span *ranges = count ? malloc(count * sizeof(*ranges)) : NULL;
     bool ok = !count || ranges;
     size_t offset = 0, units = 0;
+    xui_text_span region = {0};
+    if (dirty) {
+        size_t run;
+        ok = ok && dirty->end <= length &&
+            xui_utf8_utf16_length(text, dirty->start, &units) &&
+            xui_utf8_utf16_length(text + dirty->start, dirty->end - dirty->start, &run);
+        if (ok) region = (xui_text_span){units, units + run};
+        offset = dirty->start;
+    }
     for (size_t i = 0; ok && i < count; ++i) {
         const xui_text_span r = spans[i].range;
         size_t gap, run;
-        ok = offset <= r.start && r.start < r.end && r.end <= length &&
+        ok = offset <= r.start && r.start < r.end && r.end <= (dirty ? dirty->end : length) &&
             xui_utf8_utf16_length(text + offset, r.start - offset, &gap) &&
             xui_utf8_utf16_length(text + r.start, r.end - r.start, &run);
         if (ok) {
@@ -757,7 +772,7 @@ bool xui_window_set_edit_spans(xui_window *window, xui_widget_id slot, const xui
     free(text);
     if (ok) {
         window->setting_control = true;
-        ok = _xui_window_host_set_edit_spans(window->host, slot, ranges, count);
+        ok = _xui_window_host_set_edit_spans(window->host, slot, ranges, count, reload, dirty ? &region : NULL);
         window->setting_control = false;
     }
     free(ranges);
@@ -980,6 +995,11 @@ bool xui_window_append_lines(xui_window *window, xui_widget_id id, const char *c
     size_t limit, xui_window_scroll_mode mode)
 {
     return update_lines(window, id, lines, count, true, limit, mode);
+}
+
+bool xui_window_patch_code_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count, const xui_text_style *styles)
+{
+    return !xui_window_closed(window) && redraw(window, _xui_tree_patch_code(window->ui, id, nodes, count, styles));
 }
 
 bool xui_window_set_rich_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count,

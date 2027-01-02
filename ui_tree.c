@@ -561,6 +561,42 @@ bool xui_tree_set_selection(xui_ui *ui, xui_widget_id id, const char *node_id)
     return true;
 }
 
+bool _xui_tree_patch_code(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count, const xui_text_style *styles)
+{
+    if (!ui || id >= ui->count || !nodes || !styles || !count) return false;
+    tree_data *tree = ui->widgets[id].tree;
+    if (!tree || tree->references != 1 || tree->line_capacity) return false;
+    // Validate and allocate all replacements before touching the live tree.
+    tree_data *patch = create_tree(nodes, count, styles);
+    if (!patch) return false;
+    for (size_t i = 0; i < count; ++i) {
+        const tree_node *old = find_node(tree, nodes[i].id);
+        if (!old || old->depth || old->subtree_end != (size_t)(old - tree->nodes) + 1 ||
+            old->style.kind != XUI_TEXT_CODE || styles[i].kind != XUI_TEXT_CODE || nodes[i].depth) {
+            _xui_release_tree(patch);
+            return false;
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const size_t row = (size_t)(find_node(tree, nodes[i].id) - tree->nodes);
+        tree_node *old = &tree->nodes[row];
+        tree_node saved = *old;
+        *old = patch->nodes[i];
+        old->subtree_end = row + 1;
+        old->expanded = saved.expanded;
+        old->folder = saved.folder;
+        patch->nodes[i] = saved;
+        const text_selection sel = tree->selection;
+        if ((sel.anchor.row <= row && row <= sel.caret.row) || (sel.caret.row <= row && row <= sel.anchor.row))
+            xui_tree_clear_text_selection(ui, id);
+    }
+    _xui_release_tree(patch);
+    tree->layout_ready = false;
+    if (ui->hovered.widget == id) ui->hovered = _xui_no_hit;
+    if (ui->pressed.widget == id && !ui->pressed.scrollbar) ui->pressed = _xui_no_hit;
+    return true;
+}
+
 bool xui_set_tree_styled_nodes(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count,
                                const xui_text_style *styles, bool preserve_scroll, bool scroll_to_end)
 {

@@ -146,6 +146,7 @@ xui_rect _xui_vertical_scrollbar_thumb(xui_rect gutter, float content, float vie
 
 bool _xui_valid_tree_style(xui_tree_style style);
 void _xui_update_tree_style(xui_ui *ui, widget *item);
+bool _xui_tree_patch_code(xui_ui *ui, xui_widget_id id, const xui_tree_node *nodes, size_t count, const xui_text_style *styles);
 bool _xui_tree_lines(xui_ui *ui, xui_widget_id id, const char *const *lines, size_t count,
                      bool append, size_t limit, bool end, bool preserve);
 bool _xui_tree_action_bounds(const xui_ui *ui, const widget *button, xui_rect *bounds);

@@ -49,7 +49,7 @@ bool _xui_window_host_edit_borderless(xui_window_host *host, xui_widget_id slot,
 bool _xui_window_host_attach_edit(xui_window_host *host, xui_widget_id slot, const char *text,
     xui_edit_mode mode, const xui_edit_options *options);
 /* Host ranges use UTF-16 units and single-unit line breaks. */
-bool _xui_window_host_set_edit_spans(xui_window_host *host, xui_widget_id slot, const xui_text_color_span *spans, size_t count);
+bool _xui_window_host_set_edit_spans(xui_window_host *host, xui_widget_id slot, const xui_text_color_span *spans, size_t count, bool reload, const xui_text_span *dirty);
 bool _xui_window_host_set_edit_colors(xui_window_host *host, xui_widget_id slot, xui_color background, xui_color text);
 /* Returns a malloc-owned UTF-8 string, or NULL on failure. */
 char *_xui_window_host_get_edit_text(xui_window_host *host, xui_widget_id slot);

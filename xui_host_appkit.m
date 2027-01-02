@@ -847,13 +847,15 @@ static NSTextView *slot_text_view(xui_window_host *host, xui_widget_id slot)
     return nil;
 }
 
-bool _xui_window_host_set_edit_spans(xui_window_host *host, xui_widget_id slot, const xui_text_color_span *spans, size_t count)
+bool _xui_window_host_set_edit_spans(xui_window_host *host, xui_widget_id slot, const xui_text_color_span *spans, size_t count, bool reload, const xui_text_span *dirty)
 {
+    (void)reload;
     @autoreleasepool {
         NSTextView *edit = slot_text_view(host, slot);
         if (!edit || edit.hasMarkedText || !edit.layoutManager) return false;
         NSLayoutManager *layout = edit.layoutManager;
-        [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:NSMakeRange(0, edit.string.length)];
+        [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:(dirty
+            ? NSMakeRange(dirty->start, dirty->end - dirty->start) : NSMakeRange(0, edit.string.length))];
         for (size_t i = 0; i < count; ++i) {
             const xui_color c = spans[i].color;
             const xui_text_span r = spans[i].range;

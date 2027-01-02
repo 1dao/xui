@@ -995,8 +995,90 @@ static bool paint_range(ITextDocument *doc, LONG first, LONG end, COLORREF color
     return ok;
 }
 
+static wchar_t *edit_value(HWND edit);
+
+// Bulk formatting runs with TOM undo suspended. ST_KEEPUNDO retains both
+// stacks when the text is unchanged, e.g. when changing the syntax palette.
+static bool load_colors(HWND edit, COLORREF base, const xui_text_color_span *spans, size_t count, bool reload)
+{
+    wchar_t *text = edit_value(edit);
+    if (!text) return false;
+    size_t length = wcslen(text);
+    COLORREF colors[256] = {base};
+    size_t n = 1;
+    for (size_t i = 0; i < count; ++i) {
+        COLORREF c = xui_win32_color(spans[i].color);
+        size_t k = 0;
+        while (k < n && colors[k] != c) ++k;
+        if (k == n) {
+            if (n == 256) { free(text); return false; }
+            colors[n++] = c;
+        }
+    }
+    // Up to 9 bytes per UTF-16 unit, two color switches per span.
+    if (count > (SIZE_MAX - 128 - 40*n)/16) { free(text); return false; }
+    size_t extra = 128 + 40*n + 16*count;
+    char *rtf = length <= (SIZE_MAX-extra)/10 ? malloc(extra + length*10) : NULL;
+    if (!rtf) { free(text); return false; }
+    char *p = rtf;
+    p += sprintf(p, "{\\rtf1\\ansi\\uc1{\\colortbl;");
+    for (size_t i = 0; i < n; ++i)
+        p += sprintf(p, "\\red%d\\green%d\\blue%d;", GetRValue(colors[i]), GetGValue(colors[i]), GetBValue(colors[i]));
+    p += sprintf(p, "}\\cf1 ");
+    size_t i = 0;
+    for (size_t j = 0; j < length; ++j) {
+        if (i < count && j == spans[i].range.end) {
+            ++i;
+            p += sprintf(p, "\\cf1 ");
+        }
+        if (i < count && j == spans[i].range.start) {
+            COLORREF c = xui_win32_color(spans[i].color);
+            size_t k = 0;
+            while (colors[k] != c) ++k;
+            p += sprintf(p, "\\cf%d ", (int)k+1);
+        }
+        wchar_t c = text[j];
+        if (c == '\n') p += sprintf(p, "\\par ");
+        else if (c < 32 || c > 126) p += sprintf(p, "\\u%d?", (short)c);
+        else {
+            if (c == '\\' || c == '{' || c == '}') *p++ = '\\';
+            *p++ = (char)c;
+        }
+    }
+    // RichEdit consumes the final paragraph terminator on import.
+    strcpy(p, "\\par}");
+    CHARFORMAT2W format = {.cbSize = sizeof(format)};
+    SendMessageW(edit, EM_GETCHARFORMAT, SCF_DEFAULT, (LPARAM)&format);
+    CHARRANGE selection = {0};
+    POINT scroll = {0};
+    const LRESULT modified = SendMessageW(edit, EM_GETMODIFY, 0, 0);
+    SendMessageW(edit, EM_EXGETSEL, 0, (LPARAM)&selection);
+    SendMessageW(edit, EM_GETSCROLLPOS, 0, (LPARAM)&scroll);
+    SETTEXTEX opts = {reload ? ST_DEFAULT : ST_KEEPUNDO, CP_ACP};
+    LRESULT loaded = SendMessageW(edit, EM_SETTEXTEX, (WPARAM)&opts, (LPARAM)rtf);
+    free(rtf);
+    wchar_t *actual = edit_value(edit);
+    bool ok = loaded && actual && !wcscmp(actual, text);
+    if (ok) {
+        format.dwMask = CFM_FACE | CFM_SIZE;
+        SendMessageW(edit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&format);
+    } else {
+        // Restore literal text, even when the file itself starts with an RTF header.
+        SetWindowTextW(edit, text);
+    }
+    if (reload) SendMessageW(edit, EM_EMPTYUNDOBUFFER, 0, 0);
+    else {
+        SendMessageW(edit, EM_EXSETSEL, 0, (LPARAM)&selection);
+        SendMessageW(edit, EM_SETSCROLLPOS, 0, (LPARAM)&scroll);
+    }
+    SendMessageW(edit, EM_SETMODIFY, reload ? FALSE : modified, 0);
+    free(actual);
+    free(text);
+    return ok;
+}
+
 bool _xui_window_host_set_edit_spans(xui_window_host *host, xui_widget_id slot,
-    const xui_text_color_span *spans, size_t count)
+    const xui_text_color_span *spans, size_t count, bool reload, const xui_text_span *dirty)
 {
     const HWND edit = GetDlgItem(host->hwnd, (int)slot);
     const window_edit *state = edit_state(edit);
@@ -1012,8 +1094,12 @@ bool _xui_window_host_set_edit_spans(xui_window_host *host, xui_widget_id slot,
     LONG level = 0;
     const bool frozen = SUCCEEDED(doc->lpVtbl->Freeze(doc, &level));
     const bool suspended = SUCCEEDED(doc->lpVtbl->Undo(doc, tomSuspend, NULL));
-    bool ok = suspended && paint_range(doc, 0, tomForward, state->text);
-    for (size_t i = 0; ok && i < count; ++i)
+    const bool imported = suspended && !dirty && count && (reload || count > 128) &&
+        load_colors(edit, state->text, spans, count, reload);
+    bool ok = imported || (suspended && (dirty
+        ? (dirty->start == dirty->end || paint_range(doc, (LONG)dirty->start, (LONG)dirty->end, state->text))
+        : paint_range(doc, 0, tomForward, state->text)));
+    for (size_t i = 0; !imported && ok && i < count; ++i)
         ok = paint_range(doc, (LONG)spans[i].range.start, (LONG)spans[i].range.end,
             xui_win32_color(spans[i].color));
     if (suspended) doc->lpVtbl->Undo(doc, tomResume, NULL);

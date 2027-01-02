@@ -155,6 +155,9 @@ bool xui_window_set_edit_borderless(xui_window *window, xui_widget_id slot, bool
 /* Set the opaque background and text colors of an attached native edit. */
 /* Sorted, non-overlapping UTF-8 byte ranges, end exclusive. Pass zero to clear. */
 bool xui_window_set_edit_spans(xui_window *window, xui_widget_id slot, const xui_text_color_span *spans, size_t count);
+// reload permits resetting the selection and undo history. Otherwise dirty
+// optionally restricts clearing and formatting to [start, end) in UTF-8 bytes.
+bool xui_window_set_edit_spans_ex(xui_window *window, xui_widget_id slot, const xui_text_color_span *spans, size_t count, bool reload, const xui_text_span *dirty);
 bool xui_window_set_edit_colors(xui_window *window, xui_widget_id slot, xui_color background, xui_color text);
 /* Release owned text returned by edit, tree, dialog or clipboard calls with xui_window_free_text. */
 char *xui_window_get_edit_text(xui_window *window, xui_widget_id slot);
@@ -182,6 +185,7 @@ bool xui_window_attach_tree_action(xui_window *window, xui_widget_id tree, xui_w
 bool xui_window_attach_node_action(xui_window *window, xui_widget_id tree, const char *node,
     xui_widget_id button, float right, bool hover_only);
 bool xui_window_set_tree_folder_icons(xui_window *window, xui_widget_id id, const char *const *ids, size_t count);
+bool xui_window_patch_code_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count, const xui_text_style *styles);
 bool xui_window_set_rich_nodes(xui_window *window, xui_widget_id id, const xui_tree_node *nodes, size_t count,
     const xui_text_style *styles, xui_window_scroll_mode mode);
 bool xui_window_tree_at_end(const xui_window *window, xui_widget_id id);
