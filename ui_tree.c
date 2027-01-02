@@ -83,6 +83,7 @@ void _xui_release_tree(tree_data *tree)
         free(tree->nodes[index].id);
         free(tree->nodes[index].label);
         free(tree->nodes[index].cells);
+        free((void *)tree->nodes[index].style.table_widths);
         free((void *)tree->nodes[index].style.language);
         free((void *)tree->nodes[index].style.bold);
         free((void *)tree->nodes[index].style.colors);
@@ -180,6 +181,18 @@ static bool copy_text_style(xui_text_style *target, const xui_text_style *style,
     target->caption = style->caption;
     target->table_border = style->table_border;
     target->table_columns = style->table_columns;
+    if (style->table_widths) {
+        if (style->table_columns < 2 || style->table_columns > 128) return false;
+        const unsigned count = style->table_columns - 1;
+        float *widths = malloc(count * sizeof(*widths));
+        if (!widths) return false;
+        target->table_widths = widths;
+        for (unsigned i = 0; i < count; ++i) {
+            const float width = style->table_widths[i];
+            if (!(width > 0 && width <= 65535)) return false;
+            widths[i] = width;
+        }
+    }
     if (style->image && (style->kind != XUI_TEXT_PARAGRAPH || style->table_columns ||
         !isfinite(style->image_source.width) || !isfinite(style->image_source.height) ||
         style->image_source.width <= 0 || style->image_source.height <= 0)) return false;
@@ -353,6 +366,9 @@ static bool same_text_style(const xui_text_style *a, const xui_text_style *b)
         memcmp(&a->table_border, &b->table_border, sizeof(a->table_border)) ||
         a->table_columns != b->table_columns || a->color_count != b->color_count ||
         a->image != b->image || memcmp(&a->image_source, &b->image_source, sizeof(a->image_source))) return false;
+    if (!!a->table_widths != !!b->table_widths ||
+        (a->table_widths && memcmp(a->table_widths, b->table_widths,
+            (a->table_columns - 1) * sizeof(float)))) return false;
     for (size_t i = 0; i < a->color_count; ++i) {
         if (a->colors[i].range.start != b->colors[i].range.start ||
             a->colors[i].range.end != b->colors[i].range.end ||
@@ -720,11 +736,26 @@ static xui_rect row_image_bounds(xui_rect source, xui_rect text)
     return (xui_rect){text.x, text.y, source.width * scale, source.height * scale};
 }
 
-static xui_rect cell_bounds(xui_rect row, unsigned columns, unsigned column)
+static void table_edges(const xui_text_style *style, float width, float *edges)
 {
-    const float width = row.width / columns;
+    const unsigned n = style->table_columns;
+    edges[0] = 0;
+    edges[n] = width;
+    if (!style->table_widths) {
+        for (unsigned i = 1; i < n; ++i) edges[i] = width * i / n;
+        return;
+    }
+    for (unsigned i = 1; i < n; ++i) edges[i] = edges[i-1] + style->table_widths[i-1];
+    /* On narrow views keep at least one equal share for the flexible column. */
+    const float scale = fminf(1, (width - width / n) / edges[n-1]);
+    for (unsigned i = 1; i < n; ++i) edges[i] *= scale;
+}
+
+static xui_rect cell_bounds(xui_rect row, const float *edges, unsigned column)
+{
+    const float width = edges[column+1] - edges[column];
     const float padding = fminf(cell_padding_x, width * 0.2f);
-    return (xui_rect){row.x + column * width + padding, row.y + cell_padding_y,
+    return (xui_rect){row.x + edges[column] + padding, row.y + cell_padding_y,
         width - 2 * padding, fmaxf(0, row.height - 2 * cell_padding_y)};
 }
 
@@ -770,10 +801,12 @@ static void update_tree_layout(const widget *value, const xui_tree_style *style,
             node->text_height = node->style.image_source.height * image_scale(node->style.image_source, text_width);
         } else if (!node->text_height && text_width > 0 && node->cells) {
             const unsigned columns = node->style.table_columns;
-            const float cell_width = cell_bounds((xui_rect){0, 0, text_width, 0}, columns, 0).width;
+            float edges[129];
+            table_edges(&node->style, text_width, edges);
             const xui_text_style cell = cell_style(node);
             const char *label = node->cells;
             for (unsigned column = 0; column < columns; ++column) {
+                const float cell_width = cell_bounds((xui_rect){0}, edges, column).width;
                 const float measured = layout->styled.height
                     ? layout->styled.height(layout->geometry.context, label, style->text_size, cell_width, &cell)
                     : layout->height(layout->geometry.context, label, style->text_size, cell_width);
@@ -1003,8 +1036,10 @@ static void draw_table_row(const widget *value, const xui_renderer *renderer, co
     const xui_text_layout *layout = &value->text_layout;
     const xui_text_style cell = cell_style(node);
     const char *label = node->cells;
+    float edges[129];
+    table_edges(&node->style, row.width, edges);
     for (unsigned column = 0; column < columns; ++column) {
-        const xui_rect bounds = cell_bounds(row, columns, column);
+        const xui_rect bounds = cell_bounds(row, edges, column);
         const size_t offset = (size_t)(label - node->cells), length = strlen(label);
         if (start < offset + length && end > offset) {
             const size_t first = start > offset ? start - offset : 0;
@@ -1025,7 +1060,7 @@ static void draw_table_row(const widget *value, const xui_renderer *renderer, co
         } else {
             renderer->draw_text(context, bounds, label, style->text_size, ink, XUI_TEXT_LEADING);
         }
-        const float x = row.x + column * row.width / columns;
+        const float x = row.x + edges[column];
         renderer->fill_rectangle(context, (xui_rect){x, row.y, 1, row.height}, border);
         label += length + 1;
     }
@@ -1326,9 +1361,11 @@ static bool text_position(xui_ui *ui, xui_widget_id id, xui_point point, bool dr
         size_t cell_offset = 0;
         if (node->cells) {
             const unsigned columns = node->style.table_columns;
-            const float relative = (point.x - text_bounds.x) / text_bounds.width;
-            const unsigned column = (unsigned)fminf(columns - 1, fmaxf(0, relative * columns));
-            text_bounds = cell_bounds(text_bounds, columns, column);
+            float edges[129];
+            table_edges(&node->style, text_bounds.width, edges);
+            unsigned column = 0;
+            while (column + 1 < columns && point.x >= text_bounds.x + edges[column+1]) ++column;
+            text_bounds = cell_bounds(text_bounds, edges, column);
             label = node->cells;
             for (unsigned i = 0; i < column; ++i) label += strlen(label) + 1;
             cell_offset = (size_t)(label - node->cells);

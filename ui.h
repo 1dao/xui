@@ -105,13 +105,16 @@ typedef struct {
     xui_color foreground, background, caption;
     const struct xui_text_color_span *colors;
     size_t color_count;
-    unsigned table_columns; /* Tab-separated cells with equal column widths. */
+    unsigned table_columns; /* Tab-separated cells with equal widths by default. */
     xui_color table_border;
     xui_texture image; /* Borrowed for the lifetime of the installed rows. */
     xui_rect image_source;
     /* A grouped action appears while any row with the same nonzero group is hovered or focused.
        Group zero keeps action rows visible by default. Groups are local to a tree. */
     unsigned action_group;
+    /* Optional table_columns - 1 preferred widths in logical pixels.
+       The final column fills the remaining space. */
+    const float *table_widths;
 } xui_text_style;
 
 typedef struct xui_text_color_span {

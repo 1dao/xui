@@ -647,6 +647,23 @@ static void read_rich_row(lua_State *L, xui_text_style *style, int keep, lua_Int
     luaL_argcheck(L, columns >= 0 && columns <= 128, arg, "invalid table column count");
     style->table_columns = (unsigned)columns;
     lua_pop(L, 1);
+    raw_field(L, row, "table_widths");
+    if (!lua_isnil(L, -1)) {
+        luaL_argcheck(L, columns >= 2 && lua_istable(L, -1) &&
+            lua_rawlen(L, -1) == (size_t)columns - 1, arg, "expected widths for all but the last column");
+        float *widths = lua_newuserdatauv(L, (size_t)(columns - 1) * sizeof(*widths), 0);
+        /* Keep alive alongside bold and color spans until the tree copies the rows. */
+        lua_rawseti(L, keep, key + 131072);
+        for (lua_Integer i = 1; i < columns; ++i) {
+            lua_rawgeti(L, -1, i);
+            const lua_Integer width = luaL_checkinteger(L, -1);
+            luaL_argcheck(L, width > 0 && width <= 65535, arg, "invalid table column width");
+            widths[i - 1] = (float)width;
+            lua_pop(L, 1);
+        }
+        style->table_widths = widths;
+    }
+    lua_pop(L, 1);
     read_rich_colors(L, style, keep, row, key, arg);
 }
 
