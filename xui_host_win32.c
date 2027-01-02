@@ -1111,16 +1111,26 @@ bool _xui_window_host_set_edit_spans(xui_window_host *host, xui_widget_id slot,
 // RichEdit indexes a paragraph break as one UTF-16 unit, unlike EDIT.
 static wchar_t *edit_value(HWND edit)
 {
-    wchar_t *text = xui_win32_read_control_text(edit);
     const window_edit *state = edit_state(edit);
-    if (text && state && state->rich) {
-        wchar_t *out = text;
-        for (const wchar_t *p = text; *p; ++p) {
-            if (*p == L'\r' && p[1] == L'\n') continue;
-            *out++ = *p == L'\r' ? L'\n' : *p;
-        }
-        *out = 0;
+    if (!state || !state->rich) return xui_win32_read_control_text(edit);
+    const int length = GetWindowTextLengthW(edit);
+    if (length == INT_MAX) return NULL;
+    // WM_GETTEXT replaces U+FFFD with a space, shifting UTF-8 span offsets.
+    GETTEXTEX request = {((DWORD)length + 1) * sizeof(wchar_t), GT_RAWTEXT, 1200, NULL, NULL};
+    wchar_t *text = malloc(request.cb);
+    if (!text) return NULL;
+    const LRESULT copied = SendMessageW(edit, EM_GETTEXTEX, (WPARAM)&request, (LPARAM)text);
+    if (copied < 0 || copied > length) {
+        free(text);
+        return NULL;
     }
+    text[copied] = 0;
+    wchar_t *out = text;
+    for (const wchar_t *p = text; *p; ++p) {
+        if (*p == L'\r' && p[1] == L'\n') continue;
+        *out++ = *p == L'\r' ? L'\n' : *p;
+    }
+    *out = 0;
     return text;
 }
 
