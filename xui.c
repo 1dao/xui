@@ -489,14 +489,12 @@ rollback:
     return window_error(message, capacity, detail);
 }
 
-#ifdef _WIN32
 bool xui_window_defer_close(xui_window *window, bool enabled)
 {
     if (xui_window_closed(window)) return false;
     _xui_window_host_defer_close(window->host, enabled);
     return true;
 }
-#endif
 
 bool xui_window_closed(const xui_window *window)
 {
@@ -514,10 +512,8 @@ bool xui_window_step(xui_window *window, int wait_ms, char *error, size_t capaci
     if (window->first) wait_ms = 0;
     if (!_xui_window_host_step(window->host, wait_ms, error, capacity)) return false;
     if (window->host && !window->close_reported) {
-#ifdef _WIN32
         if (_xui_window_host_take_close(window->host))
             queue_event(window, XUI_WINDOW_CLOSE_REQUEST, NULL, (xui_rect){0});
-#endif
         xui_rect viewport;
         if (xui_get_bounds(window->ui, XUI_ROOT, &viewport) && viewport.width > 0 && viewport.height > 0 &&
             (viewport.width != window->viewport.width || viewport.height != window->viewport.height)) {

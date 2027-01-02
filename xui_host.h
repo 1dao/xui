@@ -22,10 +22,8 @@ xui_window_host *_xui_window_host_create(xui_ui *ui, int width, int height, cons
     xui_window_control_event control_event, xui_window_shortcut_event shortcut_event,
     xui_window_layout_update layout_update, xui_window_context_menu context_menu, void *context);
 void _xui_window_host_destroy(xui_window_host *host);
-#ifdef _WIN32
 void _xui_window_host_defer_close(xui_window_host *host, bool enabled);
 bool _xui_window_host_take_close(xui_window_host *host);
-#endif
 bool _xui_window_host_closed(const xui_window_host *host);
 bool _xui_window_host_set_file_drop(xui_window_host *host,
     xui_window_file_drag drag, xui_window_file_drop drop);

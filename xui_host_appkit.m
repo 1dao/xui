@@ -124,6 +124,8 @@ static xui_appkit_menu_style menu_palette(const xui_ui *ui)
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, assign) xui_metal_renderer *renderer;
 @property(nonatomic, assign) BOOL closed;
+@property(nonatomic, assign) BOOL deferClose;
+@property(nonatomic, assign) BOOL closeRequested;
 @property(nonatomic, assign) xui_window_control_event controlEvent;
 @property(nonatomic, assign) xui_window_shortcut_event shortcutEvent;
 @property(nonatomic, assign) xui_window_layout_update layoutUpdate;
@@ -141,6 +143,14 @@ static xui_appkit_menu_style menu_palette(const xui_ui *ui)
 {
     _canvas.ui = NULL;
     xui_metal_destroy(_renderer);
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)sender
+{
+    (void)sender;
+    if (!self.deferClose) return YES;
+    self.closeRequested = YES;
+    return NO;
 }
 
 - (void)windowWillClose:(NSNotification *)notification
@@ -546,6 +556,21 @@ void _xui_window_host_destroy(xui_window_host *host)
         window.window.delegate = nil;
         if (!window.closed) [window.window close];
     }
+}
+
+void _xui_window_host_defer_close(xui_window_host *host, bool enabled)
+{
+    XUIWindowHost *owner = native_window(host);
+    owner.deferClose = enabled;
+    if (!enabled) owner.closeRequested = NO;
+}
+
+bool _xui_window_host_take_close(xui_window_host *host)
+{
+    XUIWindowHost *owner = native_window(host);
+    bool requested = owner.closeRequested;
+    owner.closeRequested = NO;
+    return requested;
 }
 
 bool _xui_window_host_closed(const xui_window_host *host)

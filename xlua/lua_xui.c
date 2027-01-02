@@ -1903,14 +1903,12 @@ static int window_set_title_bar(lua_State *L)
     return 1;
 }
 
-#ifdef _WIN32
 static int defer_close(lua_State *L)
 {
     luaL_checktype(L, 2, LUA_TBOOLEAN);
     lua_pushboolean(L, xui_window_defer_close(get_window(L), lua_toboolean(L, 2)));
     return 1;
 }
-#endif
 
 static int close_window(lua_State *L)
 {
@@ -1936,9 +1934,7 @@ int luaopen_xui(lua_State *L)
     lua_pop(L, 1);
 #endif
     static const luaL_Reg methods[] = {
-#ifdef _WIN32
         {"defer_close", defer_close},
-#endif
         {"step", step}, {"should_close", should_close}, {"close", close_window}, {"size", window_size},
         {"get_placement", get_placement}, {"set_placement", set_placement},
         {"load_layout", load_layout}, {"load_layout_file", load_layout_file},
